@@ -12,10 +12,17 @@ import {
   buildProject,
   checkProject,
   diffProjects,
+  exportFigma,
   formatDocument,
+  importFigma,
+  importTokensStudio,
   inspectProjectToken,
   lintProject,
+  renderDiffMarkdown,
+  renderLintMarkdown,
+  renderTestMarkdown,
   resolveProject,
+  testProject,
 } from "../src/node.mjs";
 
 const USAGE = `kento (WASM CLI) — The specification-first design token toolchain (DTCG 2025.10)
@@ -26,8 +33,11 @@ Usage:
   kento resolve [--manifest <kento.toml>] [-c key=value ...] [-o <file>]
   kento build [--manifest <kento.toml>] [-c key=value ...]
   kento inspect <token> [--manifest <kento.toml>] [-c key=value ...] [--format text|json]
-  kento diff <base> <head> [-c key=value ...] [--base-context k=v] [--head-context k=v] [--fail-on-breaking] [--format text|json]
-  kento lint [--manifest <kento.toml>] [-c key=value ...] [--deny-warnings] [--format text|json]
+  kento diff <base> <head> [-c key=value ...] [--base-context k=v] [--head-context k=v] [--fail-on-breaking] [--format text|json|markdown]
+  kento lint [--manifest <kento.toml>] [-c key=value ...] [--deny-warnings] [--format text|json|markdown]
+  kento test [--manifest <kento.toml>] [-c key=value ...] [--format text|json|markdown]
+  kento import <figma|tokens-studio> <input.json> [--out <dir>]
+  kento export figma [--manifest <kento.toml>] [-c key=value ...] [-o <file>]
   kento format [--manifest <kento.toml>] [--check]
 `;
 
@@ -55,7 +65,7 @@ function parseArgs(argv) {
       flags.manifest = argv[++i];
     } else if (arg === "-f" || arg === "--format") {
       flags.format = argv[++i];
-    } else if (arg === "-o" || arg === "--output") {
+    } else if (arg === "-o" || arg === "--output" || arg === "--out") {
       flags.output = argv[++i];
     } else if (arg === "--name") {
       flags.name = argv[++i];
@@ -367,6 +377,8 @@ function main() {
     }
     if (flags.format === "json") {
       console.log(JSON.stringify(res.diff, null, 2));
+    } else if (flags.format === "markdown") {
+      process.stdout.write(renderDiffMarkdown(baseArg, headArg, res.diff));
     } else {
       const s = res.diff.summary;
       console.log(`Design system diff: ${baseArg} -> ${headArg}`);
@@ -389,6 +401,8 @@ function main() {
     const res = lintProject(manifestToml, files, contexts);
     if (flags.format === "json") {
       console.log(JSON.stringify(res.diagnostics, null, 2));
+    } else if (flags.format === "markdown") {
+      process.stdout.write(renderLintMarkdown(res.diagnostics));
     } else {
       for (const d of res.diagnostics) console.log(formatDiagnostic(d));
       console.log(
@@ -397,6 +411,99 @@ function main() {
     }
     if (res.errors > 0 || (flags.denyWarnings && res.warnings > 0)) {
       process.exit(1);
+    }
+    return;
+  }
+
+  if (command === "test") {
+    const { manifestToml, files } = loadVirtualProject(flags.manifest);
+    const res = testProject(manifestToml, files, contexts);
+    if (!res.report) {
+      console.error(`error: ${res.error ?? "test execution failed"}`);
+      process.exit(1);
+    }
+    if (flags.format === "json") {
+      console.log(JSON.stringify(res.report, null, 2));
+    } else if (flags.format === "markdown") {
+      process.stdout.write(renderTestMarkdown(res.report));
+    } else {
+      for (const c of res.report.cases) {
+        console.log(
+          `  [${c.passed ? "PASS" : "FAIL"}] ${c.name} — ${c.message}`,
+        );
+      }
+      console.log(
+        `Test summary · ${res.report.passed} passed · ${res.report.failed} failed`,
+      );
+    }
+    process.exit(res.ok ? 0 : 1);
+  }
+
+  if (command === "import") {
+    const [source, inputPath] = rest;
+    if (!source || !inputPath) {
+      throw new Error("Usage: kento import <figma|tokens-studio> <input.json> [--out <dir>]");
+    }
+    const raw = readFileSync(resolve(inputPath), "utf8");
+    const imported =
+      source === "figma"
+        ? importFigma(raw)
+        : source === "tokens-studio"
+          ? importTokensStudio(raw)
+          : (() => {
+              throw new Error(`Unsupported import source '${source}' (expected 'figma' or 'tokens-studio')`);
+            })();
+    if (!imported.ok) {
+      console.error(`error: ${imported.error}`);
+      process.exit(1);
+    }
+    const outDir = resolve(flags.output ?? ".");
+    for (const [rel, contents] of Object.entries(imported.files)) {
+      const dest = resolve(outDir, rel);
+      mkdirSync(dirname(dest), { recursive: true });
+      writeFileSync(dest, contents);
+    }
+    console.log(
+      `Imported ${imported.token_count} token(s) across ${imported.sets_imported} set(s) / ${imported.modes_imported} mode(s) into ${outDir}`,
+    );
+    return;
+  }
+
+  if (command === "export") {
+    const [target] = rest;
+    if (target !== "figma") {
+      throw new Error("Usage: kento export figma [--manifest <kento.toml>] [-o <file>]");
+    }
+    const { manifestToml, files } = loadVirtualProject(flags.manifest);
+    const resolved = resolveProject(manifestToml, files, contexts);
+    if (!resolved.ok) {
+      for (const d of resolved.diagnostics) console.error(formatDiagnostic(d));
+      process.exit(1);
+    }
+    // Reconstruct minimal flat token map or invoke buildProject with a synthetic figma target.
+    const figmaManifest = `${manifestToml}\n[targets.__figma_export]\nplugin = "figma"\noutput = "figma-variables.json"\ncontexts = true\npreserve_references = true\n`;
+    const built = buildProject(figmaManifest, files, contexts);
+    const figmaFile = built.files.find((f) => f.path.endsWith("figma-variables.json"));
+    if (!built.ok || !figmaFile) {
+      const fallback = exportFigma(JSON.stringify(resolved.tokens), { preserveReferences: false });
+      if (!fallback.ok) {
+        console.error("error: failed to export Figma Variables");
+        process.exit(1);
+      }
+      if (flags.output) {
+        mkdirSync(dirname(resolve(flags.output)), { recursive: true });
+        writeFileSync(flags.output, fallback.output);
+      } else {
+        process.stdout.write(fallback.output);
+      }
+      return;
+    }
+    if (flags.output) {
+      mkdirSync(dirname(resolve(flags.output)), { recursive: true });
+      writeFileSync(flags.output, figmaFile.contents);
+      console.log(`Exported Figma Variables -> ${flags.output}`);
+    } else {
+      process.stdout.write(figmaFile.contents);
     }
     return;
   }

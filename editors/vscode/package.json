@@ -1,0 +1,73 @@
+{
+  "name": "kento-vscode",
+  "displayName": "Kento Design Tokens (DTCG 2025.10)",
+  "description": "Diagnostics, {alias} autocomplete, hover previews, and go-to-definition for DTCG 2025.10 design tokens via kento lsp.",
+  "version": "0.1.0",
+  "publisher": "tamesystems",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/tamesystems/kento.git"
+  },
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "Linters",
+    "Formatters"
+  ],
+  "keywords": [
+    "design-tokens",
+    "dtcg",
+    "kento",
+    "css",
+    "design-systems",
+    "lsp"
+  ],
+  "activationEvents": [
+    "workspaceContains:**/kento.toml",
+    "workspaceContains:**/*.tokens.json",
+    "workspaceContains:**/*.resolver.json"
+  ],
+  "main": "./dist/extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "kento.restartLsp",
+        "title": "Kento: Restart Language Server"
+      },
+      {
+        "command": "kento.runTests",
+        "title": "Kento: Run Token Assertions"
+      }
+    ],
+    "configuration": {
+      "title": "Kento",
+      "properties": {
+        "kento.binaryPath": {
+          "type": "string",
+          "default": "kento",
+          "description": "Path to the `kento` CLI binary (must support `kento lsp`)."
+        },
+        "kento.manifestPath": {
+          "type": "string",
+          "default": "",
+          "description": "Optional path to `kento.toml` relative to the workspace root for cross-file resolution."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "build": "tsc -p ./",
+    "watch": "tsc -watch -p ./"
+  },
+  "dependencies": {
+    "vscode-languageclient": "^9.0.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/vscode": "^1.85.0",
+    "typescript": "^5.7.0"
+  }
+}

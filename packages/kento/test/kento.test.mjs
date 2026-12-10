@@ -17,8 +17,15 @@ import {
   compileTailwind,
   compileTypeScript,
   diffDocuments,
+  exportFigma,
   formatDocument,
+  importFigma,
+  importTokensStudio,
   parseAndResolve,
+  renderDiffMarkdown,
+  renderLintMarkdown,
+  renderTestMarkdown,
+  testProject,
 } from "../src/node.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -112,6 +119,30 @@ test("browser/Figma single-file WASM API compiles CSS, TypeScript, React Native,
   assert.equal(contrast.ok, true);
   assert.equal(contrast.aa_normal, true);
   assert.ok(contrast.ratio > 5.0);
+
+  const figma = exportFigma(v1, { preserveReferences: true });
+  assert.equal(figma.ok, true);
+  assert.match(figma.output, /VARIABLE_ALIAS/);
+
+  const importedFigma = importFigma(figma.output);
+  assert.equal(importedFigma.ok, true);
+  assert.ok(importedFigma.token_count >= 3);
+
+  const importedTs = importTokensStudio({
+    global: {
+      color: { brand: { value: "#2563eb", type: "color" } },
+      spacing: { md: { value: "16px", type: "spacing" } },
+    },
+  });
+  assert.equal(importedTs.ok, true);
+  assert.equal(importedTs.token_count, 2);
+
+  const diffMd = renderDiffMarkdown("v1", "v2", diff);
+  assert.match(diffMd, /### Kento Design Token Diff/);
+  assert.match(diffMd, /MAJOR/);
+
+  const lintMd = renderLintMarkdown([]);
+  assert.match(lintMd, /CLEAN/);
 });
 
 test("multi-file virtual buildProject produces CSS, TypeScript, React Native StyleSheet, and JSON", () => {
@@ -151,6 +182,15 @@ test("multi-file virtual buildProject produces CSS, TypeScript, React Native Sty
     f.path.endsWith("react-native/tokens.ts"),
   );
   assert.ok(rn.contents.includes("export function createStyles("));
+
+  const testRes = testProject(manifestToml, files);
+  assert.equal(testRes.ok, true);
+  assert.equal(testRes.report.failed, 0);
+  assert.ok(testRes.report.passed >= 10);
+
+  const testMd = renderTestMarkdown(testRes.report);
+  assert.match(testMd, /PASSED/);
+  assert.match(testMd, /theme=dark/);
 });
 
 test("npx kento CLI runs check, inspect, diff, lint, format --check, and init + build end-to-end", () => {
@@ -189,6 +229,20 @@ test("npx kento CLI runs check, inspect, diff, lint, format --check, and init + 
     { encoding: "utf8" },
   );
   assert.match(fmtOut, /properly formatted/);
+
+  const testMdOut = execFileSync(
+    process.execPath,
+    [cliBin, "test", "--manifest", exampleManifest, "--format", "markdown"],
+    { encoding: "utf8" },
+  );
+  assert.match(testMdOut, /### Kento Token Assertions — ✅ \*\*PASSED\*\*/);
+
+  const figmaExportOut = execFileSync(
+    process.execPath,
+    [cliBin, "export", "figma", "--manifest", exampleManifest],
+    { encoding: "utf8" },
+  );
+  assert.match(figmaExportOut, /variableCollections/);
 
   // Test `kento init` + `kento build` inside an isolated temp directory.
   const tmpDir = mkdtempSync(join(tmpdir(), "kento-npm-cli-"));

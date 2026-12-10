@@ -1,0 +1,143 @@
+name: "Kento Design Token CI"
+description: "Validate DTCG 2025.10 tokens, run WCAG contrast & contract tests, lint policies, and post a semantic diff PR impact report."
+branding:
+  icon: "layers"
+  color: "blue"
+
+inputs:
+  manifest:
+    description: "Path to kento.toml manifest"
+    required: false
+    default: "kento.toml"
+  base-ref:
+    description: "Optional base git ref (e.g. origin/main) for semantic PR diffing"
+    required: false
+    default: ""
+  fail-on-breaking:
+    description: "Fail the workflow if breaking token changes are detected against base-ref"
+    required: false
+    default: "false"
+  deny-warnings:
+    description: "Treat lint warnings as errors"
+    required: false
+    default: "false"
+  post-comment:
+    description: "Post or update a deduplicated PR impact comment (requires pull-requests: write)"
+    required: false
+    default: "true"
+  github-token:
+    description: "GitHub token used to post PR comments"
+    required: false
+    default: "${{ github.token }}"
+  kento-bin:
+    description: "Path to preinstalled kento binary (falls back to `cargo run --release` or `npx @tamesystems/kento`)"
+    required: false
+    default: ""
+
+outputs:
+  report-markdown:
+    description: "Combined Markdown impact report"
+    value: ${{ steps.run-kento.outputs.report }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Resolve Kento binary
+      id: resolve-bin
+      shell: bash
+      run: |
+        if [ -n "${{ inputs.kento-bin }}" ]; then
+          echo "bin=${{ inputs.kento-bin }}" >> "$GITHUB_OUTPUT"
+        elif command -v kento >/dev/null 2>&1; then
+          echo "bin=$(command -v kento)" >> "$GITHUB_OUTPUT"
+        elif [ -f "${{ github.action_path }}/Cargo.toml" ]; then
+          cargo build --release --manifest-path "${{ github.action_path }}/Cargo.toml" --bin kento
+          echo "bin=${{ github.action_path }}/target/release/kento" >> "$GITHUB_OUTPUT"
+        else
+          echo "error: kento binary not found on PATH; install kento or pass kento-bin" >&2
+          exit 1
+        fi
+
+    - name: Run Kento Check, Lint, Test, and Semantic Diff
+      id: run-kento
+      shell: bash
+      run: |
+        set -uo pipefail
+        KENTO="${{ steps.resolve-bin.outputs.bin }}"
+        MANIFEST="${{ inputs.manifest }}"
+        REPORT_FILE="${RUNNER_TEMP}/kento-report.md"
+        STATUS=0
+
+        echo "<!-- kento-impact-report -->" > "$REPORT_FILE"
+        echo "## Kento Design System Report" >> "$REPORT_FILE"
+        echo "" >> "$REPORT_FILE"
+
+        if ! "$KENTO" check --manifest "$MANIFEST"; then
+          STATUS=1
+        fi
+
+        echo "" >> "$REPORT_FILE"
+        LINT_FLAGS=(--manifest "$MANIFEST" --format markdown)
+        if [ "${{ inputs.deny-warnings }}" = "true" ]; then
+          LINT_FLAGS+=(--deny-warnings)
+        fi
+        if ! "$KENTO" lint "${LINT_FLAGS[@]}" >> "$REPORT_FILE"; then
+          STATUS=1
+        fi
+
+        echo "" >> "$REPORT_FILE"
+        if ! "$KENTO" test --manifest "$MANIFEST" --format markdown >> "$REPORT_FILE"; then
+          STATUS=1
+        fi
+
+        if [ -n "${{ inputs.base-ref }}" ]; then
+          BASE_DIR="${RUNNER_TEMP}/kento-base"
+          rm -rf "$BASE_DIR"
+          git worktree add --detach "$BASE_DIR" "${{ inputs.base-ref }}" >/dev/null 2>&1 || true
+          if [ -f "$BASE_DIR/$MANIFEST" ]; then
+            echo "" >> "$REPORT_FILE"
+            DIFF_FLAGS=("$BASE_DIR/$MANIFEST" "$MANIFEST" --format markdown)
+            if [ "${{ inputs.fail-on-breaking }}" = "true" ]; then
+              DIFF_FLAGS+=(--fail-on-breaking)
+            fi
+            if ! "$KENTO" diff "${DIFF_FLAGS[@]}" >> "$REPORT_FILE"; then
+              STATUS=1
+            fi
+          fi
+          git worktree remove --force "$BASE_DIR" >/dev/null 2>&1 || rm -rf "$BASE_DIR"
+        fi
+
+        {
+          echo "report<<KENTO_EOF"
+          cat "$REPORT_FILE"
+          echo "KENTO_EOF"
+        } >> "$GITHUB_OUTPUT"
+
+        if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+          cat "$REPORT_FILE" >> "$GITHUB_STEP_SUMMARY"
+        fi
+
+        echo "exit_code=$STATUS" >> "$GITHUB_OUTPUT"
+
+    - name: Post or Update PR Comment
+      if: ${{ inputs.post-comment == 'true' && github.event_name == 'pull_request' }}
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+      run: |
+        REPORT_FILE="${RUNNER_TEMP}/kento-report.md"
+        PR_NUMBER="${{ github.event.pull_request.number }}"
+        REPO="${{ github.repository }}"
+        EXISTING_ID=$(gh api "repos/${REPO}/issues/${PR_NUMBER}/comments" \
+          --jq '.[] | select(.body | contains("<!-- kento-impact-report -->")) | .id' \
+          | head -n 1 || true)
+
+        if [ -n "$EXISTING_ID" ]; then
+          gh api -X PATCH "repos/${REPO}/issues/comments/${EXISTING_ID}" -F body=@"$REPORT_FILE" >/dev/null
+        else
+          gh pr comment "$PR_NUMBER" --repo "$REPO" --body-file "$REPORT_FILE" >/dev/null
+        fi
+
+    - name: Enforce CI status
+      shell: bash
+      run: exit "${{ steps.run-kento.outputs.exit_code }}"

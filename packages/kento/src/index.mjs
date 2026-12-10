@@ -11,12 +11,19 @@ import wasmInit, {
   compileTypeScript as wasmCompileTypeScript,
   diffDocuments as wasmDiffDocuments,
   diffProjects as wasmDiffProjects,
+  exportFigma as wasmExportFigma,
   formatDocument as wasmFormatDocument,
+  importFigma as wasmImportFigma,
+  importTokensStudio as wasmImportTokensStudio,
   initSync,
   inspectProjectToken as wasmInspectProjectToken,
   lintProject as wasmLintProject,
   parseAndResolve as wasmParseAndResolve,
+  renderDiffMarkdown as wasmRenderDiffMarkdown,
+  renderLintMarkdown as wasmRenderLintMarkdown,
+  renderTestMarkdown as wasmRenderTestMarkdown,
   resolveProject as wasmResolveProject,
+  testProject as wasmTestProject,
 } from "../dist/wasm/kento_wasm.js";
 
 let initialized = false;
@@ -167,6 +174,39 @@ export function compileDocs(tokens) {
 }
 
 /**
+ * Export a DTCG 2025.10 document to Figma Variables REST API JSON.
+ * @param {string | Record<string, unknown>} tokens
+ * @param {{ preserveReferences?: boolean }} [options]
+ */
+export function exportFigma(tokens, options = {}) {
+  ensureInitialized();
+  return JSON.parse(
+    wasmExportFigma(
+      toJsonString(tokens),
+      Boolean(options.preserveReferences ?? true),
+    ),
+  );
+}
+
+/**
+ * Import a Figma Variables REST API JSON export into canonical DTCG 2025.10 virtual project files.
+ * @param {string | Record<string, unknown>} figmaPayload
+ */
+export function importFigma(figmaPayload) {
+  ensureInitialized();
+  return JSON.parse(wasmImportFigma(toJsonString(figmaPayload)));
+}
+
+/**
+ * Import a legacy or mixed Tokens Studio JSON export into canonical DTCG 2025.10 virtual project files.
+ * @param {string | Record<string, unknown>} tokensStudioPayload
+ */
+export function importTokensStudio(tokensStudioPayload) {
+  ensureInitialized();
+  return JSON.parse(wasmImportTokensStudio(toJsonString(tokensStudioPayload)));
+}
+
+/**
  * Compute a semantic diff and suggested SemVer bump between two DTCG JSON documents.
  * @param {string | Record<string, unknown>} base
  * @param {string | Record<string, unknown>} head
@@ -306,4 +346,50 @@ export function diffProjects(base, head) {
       JSON.stringify(head.contexts ?? {}),
     ),
   );
+}
+
+/**
+ * Run declarative `[tests]` assertions (context parity, WCAG contrast, contracts) on a virtual project.
+ * @param {string} manifestToml
+ * @param {Record<string, string>} files
+ * @param {Record<string, string>} [contexts]
+ */
+export function testProject(manifestToml, files, contexts = {}) {
+  ensureInitialized();
+  return JSON.parse(
+    wasmTestProject(
+      manifestToml,
+      JSON.stringify(files),
+      JSON.stringify(contexts),
+    ),
+  );
+}
+
+/**
+ * Render a `SemanticDiff` object as a GitHub-Flavored Markdown PR impact report.
+ * @param {string} baseLabel
+ * @param {string} headLabel
+ * @param {Record<string, unknown>} diff
+ */
+export function renderDiffMarkdown(baseLabel, headLabel, diff) {
+  ensureInitialized();
+  return wasmRenderDiffMarkdown(baseLabel, headLabel, toJsonString(diff));
+}
+
+/**
+ * Render a `TestReport` object as a GitHub-Flavored Markdown table.
+ * @param {Record<string, unknown>} report
+ */
+export function renderTestMarkdown(report) {
+  ensureInitialized();
+  return wasmRenderTestMarkdown(toJsonString(report));
+}
+
+/**
+ * Render a `Diagnostic[]` array as a GitHub-Flavored Markdown lint report.
+ * @param {unknown[]} diagnostics
+ */
+export function renderLintMarkdown(diagnostics) {
+  ensureInitialized();
+  return wasmRenderLintMarkdown(toJsonString(diagnostics));
 }

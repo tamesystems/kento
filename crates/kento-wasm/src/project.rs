@@ -2,19 +2,23 @@
 //! and the zero-Rust `@tamesystems/kento` Node CLI.
 
 use kento_compiler::{
-    CssGenerator, DocsGenerator, JsonGenerator, KotlinGenerator, ReactNativeGenerator,
-    SwiftGenerator, TailwindGenerator, TypeScriptGenerator, diff_snapshots, react_native,
+    CssGenerator, DeprecatedReferenceValidator, DocsGenerator, FigmaGenerator, JsonGenerator,
+    KotlinGenerator, ReactNativeGenerator, SwiftGenerator, TailwindGenerator, TestCaseResult,
+    TestReport, TypeScriptGenerator, diff_snapshots, export_figma_variables, react_native,
     run_default_lints,
 };
-use kento_core::{Config, Diagnostic, DiagnosticCode, Severity, TokenGraph, TokenPath, TokenValue};
+use kento_core::{
+    Config, Diagnostic, DiagnosticCode, Severity, TokenDeprecation, TokenGraph, TokenPath,
+    TokenValue, TypedValue,
+};
 use kento_parser::{merge_token_documents, parse_value_into};
-use kento_plugin::{GenerateContext, GeneratedFile, Generator};
+use kento_plugin::{GenerateContext, GeneratedFile, Generator, Validator};
 use kento_resolver::{
     ResolutionResult, ResolvedToken, ResolverDocument, resolve_document_in_memory, resolve_graph,
 };
 use serde::Serialize;
 use serde_json::{Map, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 struct VirtualProjectOutput {
@@ -358,6 +362,22 @@ fn generate_virtual_target(
         "swift" | "swiftui" => SwiftGenerator.generate(ctx),
         "kotlin" | "compose" => KotlinGenerator.generate(ctx),
         "docs" | "documentation" | "html" => DocsGenerator.generate(ctx),
+        "figma" | "figma-variables" => {
+            if ctx.target.contexts
+                && let Some(resolver_rel) = &config.project.resolver
+                && let Some(resolver_str) = lookup_vfs(vfs, &resolver_rel.to_string_lossy())
+            {
+                Ok(build_multi_context_figma_vfs(
+                    ctx,
+                    resolver_str,
+                    vfs,
+                    active_contexts,
+                    config.validation.strict,
+                ))
+            } else {
+                FigmaGenerator.generate(ctx)
+            }
+        }
         "react-native" | "react-native-stylesheet" => {
             if ctx.target.contexts
                 && let Some(resolver_rel) = &config.project.resolver
@@ -528,6 +548,56 @@ fn build_multi_context_rn_vfs(
     }]
 }
 
+fn build_multi_context_figma_vfs(
+    base_ctx: &GenerateContext<'_>,
+    resolver_str: &str,
+    vfs: &BTreeMap<String, String>,
+    base_contexts: &BTreeMap<String, String>,
+    strict: bool,
+) -> Vec<GeneratedFile> {
+    let Ok(doc) = ResolverDocument::parse_str(resolver_str) else {
+        return FigmaGenerator.generate(base_ctx).unwrap_or_default();
+    };
+    let modifiers = doc.modifiers_in_order();
+    let Some((primary_mod_name, primary_mod)) = modifiers.first() else {
+        return FigmaGenerator.generate(base_ctx).unwrap_or_default();
+    };
+    let default_name = base_contexts
+        .get(primary_mod_name)
+        .or(primary_mod.default.as_ref())
+        .or_else(|| primary_mod.contexts.keys().next())
+        .cloned()
+        .unwrap_or_else(|| "default".to_owned());
+
+    let mut modes = BTreeMap::new();
+    for ctx_name in primary_mod.contexts.keys() {
+        let mut inputs = base_contexts.clone();
+        inputs.insert(primary_mod_name.clone(), ctx_name.clone());
+        let run = resolve_document_in_memory(resolver_str, vfs, &inputs, strict);
+        if !run
+            .diagnostics
+            .iter()
+            .any(|d| d.severity == Severity::Error)
+        {
+            modes.insert(ctx_name.clone(), run.resolution.tokens);
+        }
+    }
+    if modes.is_empty() {
+        return FigmaGenerator.generate(base_ctx).unwrap_or_default();
+    }
+    let payload = export_figma_variables(
+        base_ctx.graph,
+        &default_name,
+        &modes,
+        base_ctx.target.preserve_references,
+    );
+    let contents = serde_json::to_string_pretty(&payload).unwrap_or_else(|_| "{}".to_owned());
+    vec![GeneratedFile {
+        path: base_ctx.target.output.clone(),
+        contents: format!("{contents}\n"),
+    }]
+}
+
 /// Inspects a single token's resolved value, alias chain, and dependency impact in a virtual project.
 #[must_use]
 pub fn inspect_project_token_json(
@@ -692,4 +762,371 @@ pub fn diff_projects_json(
         diagnostics,
     })
     .unwrap_or_default()
+}
+
+#[derive(Serialize)]
+struct ProjectTestResponse {
+    ok: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    report: Option<TestReport>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error: Option<String>,
+}
+
+/// Runs declarative `[tests]` assertions against an in-memory multi-file Kento project.
+#[must_use]
+#[allow(clippy::too_many_lines)]
+pub fn test_project_json(manifest_toml: &str, files_json: &str, contexts_json: &str) -> String {
+    let config: Config = match toml::from_str(manifest_toml) {
+        Ok(c) => c,
+        Err(err) => {
+            return serde_json::to_string(&ProjectTestResponse {
+                ok: false,
+                report: None,
+                error: Some(format!("failed to parse kento.toml: {err}")),
+            })
+            .unwrap_or_default();
+        }
+    };
+    let vfs = match parse_string_map(files_json) {
+        Ok(v) => v,
+        Err(err) => {
+            return serde_json::to_string(&ProjectTestResponse {
+                ok: false,
+                report: None,
+                error: Some(err),
+            })
+            .unwrap_or_default();
+        }
+    };
+    let explicit_contexts = match parse_string_map(contexts_json) {
+        Ok(c) => c,
+        Err(err) => {
+            return serde_json::to_string(&ProjectTestResponse {
+                ok: false,
+                report: None,
+                error: Some(err),
+            })
+            .unwrap_or_default();
+        }
+    };
+
+    let context_matrix = discover_vfs_test_contexts(&config, &vfs, &explicit_contexts);
+    let mut snapshots = Vec::new();
+    let mut cases = Vec::new();
+    let mut passed = 0usize;
+    let mut failed = 0usize;
+
+    let mut push_case = |case: TestCaseResult| {
+        if case.passed {
+            passed += 1;
+        } else {
+            failed += 1;
+        }
+        cases.push(case);
+    };
+
+    for ctx_map in context_matrix {
+        let label = format_ctx_label(&ctx_map);
+        let ctx_str = serde_json::to_string(&ctx_map).unwrap_or_else(|_| "{}".to_owned());
+        let out = match evaluate_virtual_project(manifest_toml, files_json, &ctx_str) {
+            Ok(o) => o,
+            Err(err) => {
+                return serde_json::to_string(&ProjectTestResponse {
+                    ok: false,
+                    report: None,
+                    error: Some(err),
+                })
+                .unwrap_or_default();
+            }
+        };
+        let err_count = out
+            .diagnostics
+            .iter()
+            .filter(|d| d.severity == Severity::Error)
+            .count();
+        push_case(TestCaseResult {
+            name: format!("resolve ({label})"),
+            kind: "resolution".to_owned(),
+            context: label.clone(),
+            passed: err_count == 0,
+            message: if err_count == 0 {
+                format!("resolved {} token(s) with 0 errors", out.resolved.len())
+            } else {
+                format!("{err_count} error(s)")
+            },
+        });
+        snapshots.push((label, ctx_map, out));
+    }
+
+    if config.tests.all_contexts && snapshots.len() > 1 {
+        let base_label = snapshots[0].0.clone();
+        let base_keys: BTreeSet<&TokenPath> = snapshots[0].2.resolved.keys().collect();
+        for (label, _, snap) in &snapshots[1..] {
+            let cur_keys: BTreeSet<&TokenPath> = snap.resolved.keys().collect();
+            let missing: Vec<String> = base_keys
+                .difference(&cur_keys)
+                .map(ToString::to_string)
+                .collect();
+            let ok = missing.is_empty();
+            push_case(TestCaseResult {
+                name: format!("context parity ({label} vs {base_label})"),
+                kind: "context_parity".to_owned(),
+                context: label.clone(),
+                passed: ok,
+                message: if ok {
+                    format!(
+                        "all {} baseline token(s) present in {label}",
+                        base_keys.len()
+                    )
+                } else {
+                    format!("missing {} token(s): {}", missing.len(), missing.join(", "))
+                },
+            });
+        }
+    }
+
+    for (label, ctx_map, snap) in &snapshots {
+        for contrast in &config.tests.contrast {
+            if !contrast.contexts.is_empty()
+                && !contrast.contexts.iter().any(|entry| {
+                    entry
+                        .split_once('=')
+                        .is_some_and(|(k, v)| ctx_map.get(k.trim()).is_some_and(|x| x == v.trim()))
+                })
+            {
+                continue;
+            }
+            push_case(eval_vfs_contrast(contrast, label, snap));
+        }
+
+        for req in &config.tests.require {
+            push_case(eval_vfs_required(req, label, snap));
+        }
+
+        if config.tests.no_deprecated_refs {
+            let diags = DeprecatedReferenceValidator.validate(&snap.graph, &snap.resolved);
+            let ok = diags.is_empty();
+            push_case(TestCaseResult {
+                name: format!("no deprecated references ({label})"),
+                kind: "no_deprecated_refs".to_owned(),
+                context: label.clone(),
+                passed: ok,
+                message: if ok {
+                    "no active token references a deprecated token".to_owned()
+                } else {
+                    format!("{} deprecated reference(s)", diags.len())
+                },
+            });
+        }
+    }
+
+    let report = TestReport {
+        passed,
+        failed,
+        cases,
+    };
+    serde_json::to_string(&ProjectTestResponse {
+        ok: report.all_passed(),
+        report: Some(report),
+        error: None,
+    })
+    .unwrap_or_default()
+}
+
+fn discover_vfs_test_contexts(
+    config: &Config,
+    vfs: &BTreeMap<String, String>,
+    explicit: &BTreeMap<String, String>,
+) -> Vec<BTreeMap<String, String>> {
+    if !explicit.is_empty() || !config.tests.all_contexts {
+        return vec![explicit.clone()];
+    }
+    let Some(resolver_rel) = &config.project.resolver else {
+        return vec![BTreeMap::new()];
+    };
+    let Some(resolver_str) = lookup_vfs(vfs, &resolver_rel.to_string_lossy()) else {
+        return vec![BTreeMap::new()];
+    };
+    let Ok(doc) = ResolverDocument::parse_str(resolver_str) else {
+        return vec![BTreeMap::new()];
+    };
+    let modifiers = doc.modifiers_in_order();
+    if modifiers.is_empty() {
+        return vec![BTreeMap::new()];
+    }
+    let mut combos = vec![BTreeMap::new()];
+    for (mod_name, modifier) in modifiers {
+        let mut ordered = Vec::new();
+        if let Some(def) = &modifier.default
+            && modifier.contexts.contains_key(def)
+        {
+            ordered.push(def.clone());
+        }
+        for key in modifier.contexts.keys() {
+            if !ordered.contains(key) {
+                ordered.push(key.clone());
+            }
+        }
+        let mut next = Vec::with_capacity(combos.len() * ordered.len().max(1));
+        for existing in &combos {
+            for val in &ordered {
+                let mut cloned = existing.clone();
+                cloned.insert(mod_name.clone(), val.clone());
+                next.push(cloned);
+            }
+        }
+        combos = next;
+    }
+    combos
+}
+
+fn format_ctx_label(ctx: &BTreeMap<String, String>) -> String {
+    if ctx.is_empty() {
+        "default".to_owned()
+    } else {
+        ctx.iter()
+            .map(|(k, v)| format!("{k}={v}"))
+            .collect::<Vec<_>>()
+            .join(",")
+    }
+}
+
+fn eval_vfs_contrast(
+    assertion: &kento_core::ContrastAssertion,
+    label: &str,
+    snap: &VirtualProjectOutput,
+) -> TestCaseResult {
+    let base = assertion
+        .name
+        .clone()
+        .unwrap_or_else(|| format!("{} on {}", assertion.foreground, assertion.background));
+    let name = format!("{base} ({label})");
+    let (Ok(fg_p), Ok(bg_p)) = (
+        TokenPath::parse(&assertion.foreground),
+        TokenPath::parse(&assertion.background),
+    ) else {
+        return TestCaseResult {
+            name,
+            kind: "contrast".to_owned(),
+            context: label.to_owned(),
+            passed: false,
+            message: "invalid token path".to_owned(),
+        };
+    };
+    let (Some(fg), Some(bg)) = (snap.resolved.get(&fg_p), snap.resolved.get(&bg_p)) else {
+        return TestCaseResult {
+            name,
+            kind: "contrast".to_owned(),
+            context: label.to_owned(),
+            passed: false,
+            message: "foreground or background token not found".to_owned(),
+        };
+    };
+    let (Some(TypedValue::Color(fc)), Some(TypedValue::Color(bc))) = (&fg.typed, &bg.typed) else {
+        return TestCaseResult {
+            name,
+            kind: "contrast".to_owned(),
+            context: label.to_owned(),
+            passed: false,
+            message: "tokens must resolve to colors".to_owned(),
+        };
+    };
+    match fc.contrast_ratio(bc) {
+        Ok(ratio) => TestCaseResult {
+            name,
+            kind: "contrast".to_owned(),
+            context: label.to_owned(),
+            passed: ratio >= assertion.min_ratio,
+            message: format!(
+                "{ratio:.2}:1 {} {:.2}:1 ({} vs {})",
+                if ratio >= assertion.min_ratio {
+                    ">="
+                } else {
+                    "< required"
+                },
+                assertion.min_ratio,
+                fc.to_css(),
+                bc.to_css()
+            ),
+        },
+        Err(err) => TestCaseResult {
+            name,
+            kind: "contrast".to_owned(),
+            context: label.to_owned(),
+            passed: false,
+            message: err.to_string(),
+        },
+    }
+}
+
+fn eval_vfs_required(
+    assertion: &kento_core::TokenAssertion,
+    label: &str,
+    snap: &VirtualProjectOutput,
+) -> TestCaseResult {
+    let base = assertion
+        .name
+        .clone()
+        .unwrap_or_else(|| format!("require {}", assertion.path));
+    let name = format!("{base} ({label})");
+    let Ok(path) = TokenPath::parse(&assertion.path) else {
+        return TestCaseResult {
+            name,
+            kind: "require".to_owned(),
+            context: label.to_owned(),
+            passed: false,
+            message: format!("invalid token path '{}'", assertion.path),
+        };
+    };
+    let Some(tok) = snap.resolved.get(&path) else {
+        return TestCaseResult {
+            name,
+            kind: "require".to_owned(),
+            context: label.to_owned(),
+            passed: false,
+            message: format!("required token '{}' is missing", assertion.path),
+        };
+    };
+    if let Some(expected) = &assertion.token_type {
+        let actual = tok
+            .token_type
+            .as_ref()
+            .map_or("untyped", kento_core::TokenType::as_dtcg_str);
+        if actual != expected {
+            return TestCaseResult {
+                name,
+                kind: "require".to_owned(),
+                context: label.to_owned(),
+                passed: false,
+                message: format!("expected type '{expected}', found '{actual}'"),
+            };
+        }
+    }
+    if assertion.not_deprecated
+        && matches!(
+            tok.deprecated,
+            Some(TokenDeprecation::Flag(true) | TokenDeprecation::Reason(_))
+        )
+    {
+        return TestCaseResult {
+            name,
+            kind: "require".to_owned(),
+            context: label.to_owned(),
+            passed: false,
+            message: format!("token '{}' is deprecated", assertion.path),
+        };
+    }
+    TestCaseResult {
+        name,
+        kind: "require".to_owned(),
+        context: label.to_owned(),
+        passed: true,
+        message: format!(
+            "present (type: {})",
+            tok.token_type
+                .as_ref()
+                .map_or("untyped", kento_core::TokenType::as_dtcg_str)
+        ),
+    }
 }

@@ -5,7 +5,7 @@ use kento_color::{ColorComponent, ColorSpace, ColorValue};
 use kento_core::{TokenDeprecation, TokenGraph, TokenPath, TypedValue};
 use kento_plugin::{GenerateContext, GeneratedFile, Generator, PluginError};
 use kento_resolver::ResolvedToken;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 /// Built-in static HTML documentation catalog generator (`plugin = "docs"`).
@@ -67,10 +67,101 @@ pub fn render_html_catalog(
     };
 
     let mut rows = String::new();
+    let mut types = BTreeSet::new();
     for (path, tok) in resolved {
-        write_token_row(&mut rows, graph, path, tok);
+        types.insert(tok.token_type.map_or("unknown", |t| t.as_dtcg_str()));
+        write_token_row(&mut rows, graph, path, tok, None);
     }
 
+    let mut type_pills = String::from(
+        "<button class=\"pill active\" data-type=\"all\" type=\"button\">All</button>",
+    );
+    for t in &types {
+        let esc = html_escape(t);
+        let _ = write!(
+            type_pills,
+            "<button class=\"pill\" data-type=\"{esc}\" type=\"button\">{esc}</button>"
+        );
+    }
+
+    render_catalog_shell(
+        &title,
+        &context_summary,
+        resolved.len(),
+        &type_pills,
+        "",
+        &rows,
+    )
+}
+
+/// Renders a multi-context static HTML token catalog where users can switch live between
+/// resolved modifier contexts (e.g. `light` vs `dark`) inside a single self-contained file.
+#[must_use]
+pub fn render_multi_context_html_catalog(
+    project_name: &str,
+    default_context: &str,
+    snapshots: &BTreeMap<String, (TokenGraph, BTreeMap<TokenPath, ResolvedToken>)>,
+) -> String {
+    let title = html_escape(project_name);
+    let mut rows = String::new();
+    let mut types = BTreeSet::new();
+    let mut default_count = 0usize;
+
+    for (ctx_name, (graph, resolved)) in snapshots {
+        if ctx_name == default_context || default_count == 0 {
+            default_count = resolved.len();
+        }
+        for (path, tok) in resolved {
+            types.insert(tok.token_type.map_or("unknown", |t| t.as_dtcg_str()));
+            write_token_row(&mut rows, graph, path, tok, Some(ctx_name));
+        }
+    }
+
+    let mut type_pills = String::from(
+        "<button class=\"pill active\" data-type=\"all\" type=\"button\">All</button>",
+    );
+    for t in &types {
+        let esc = html_escape(t);
+        let _ = write!(
+            type_pills,
+            "<button class=\"pill\" data-type=\"{esc}\" type=\"button\">{esc}</button>"
+        );
+    }
+
+    let mut ctx_selector = String::from("<select id=\"ctx\" aria-label=\"Token context\">");
+    for ctx_name in snapshots.keys() {
+        let esc = html_escape(ctx_name);
+        let selected = if ctx_name == default_context {
+            " selected"
+        } else {
+            ""
+        };
+        let _ = write!(
+            ctx_selector,
+            "<option value=\"{esc}\"{selected}>{esc}</option>"
+        );
+    }
+    ctx_selector.push_str("</select>");
+
+    render_catalog_shell(
+        &title,
+        default_context,
+        default_count,
+        &type_pills,
+        &ctx_selector,
+        &rows,
+    )
+}
+
+#[allow(clippy::too_many_lines)]
+fn render_catalog_shell(
+    title: &str,
+    context_summary: &str,
+    count: usize,
+    type_pills: &str,
+    ctx_selector: &str,
+    rows: &str,
+) -> String {
     format!(
         r##"<!doctype html>
 <html lang="en">
@@ -104,7 +195,7 @@ pub fn render_html_catalog(
     line-height: 1.5;
   }}
   header {{
-    padding: 28px 32px;
+    padding: 24px 32px;
     border-bottom: 1px solid var(--border);
     display: flex;
     flex-wrap: wrap;
@@ -114,24 +205,41 @@ pub fn render_html_catalog(
   }}
   h1 {{ margin: 0; font-size: 20px; font-weight: 650; letter-spacing: -0.02em; }}
   .meta {{ color: var(--muted); font-size: 13px; margin-top: 4px; }}
-  .controls {{ display: flex; gap: 10px; align-items: center; }}
-  input[type="search"] {{
+  .controls {{ display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }}
+  input[type="search"], select {{
     padding: 8px 12px;
     border: 1px solid var(--border);
     border-radius: 8px;
     background: var(--surface);
     color: var(--fg);
-    min-width: 240px;
     font-size: 13px;
   }}
+  input[type="search"] {{ min-width: 240px; }}
   button {{
-    padding: 8px 12px;
+    padding: 7px 12px;
     border: 1px solid var(--border);
     border-radius: 8px;
     background: var(--surface);
     color: var(--fg);
     cursor: pointer;
     font-size: 13px;
+  }}
+  .pills {{
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 16px;
+  }}
+  .pill {{
+    border-radius: 999px;
+    padding: 4px 12px;
+    font-size: 12px;
+    font-weight: 500;
+  }}
+  .pill.active {{
+    background: var(--accent);
+    color: #ffffff;
+    border-color: var(--accent);
   }}
   main {{ padding: 24px 32px 48px; max-width: 1200px; margin: 0 auto; }}
   table {{ width: 100%; border-collapse: collapse; font-size: 13px; }}
@@ -158,6 +266,8 @@ pub fn render_html_catalog(
     border-radius: 5px;
     border: 1px solid var(--border);
   }}
+  code.copyable {{ cursor: pointer; }}
+  code.copyable:hover {{ border-color: var(--accent); }}
   .swatch {{
     width: 36px;
     height: 24px;
@@ -196,14 +306,16 @@ pub fn render_html_catalog(
 <header>
   <div>
     <h1>{title}</h1>
-    <div class="meta">Generated by Kento · DTCG 2025.10 · {count} tokens · context: {ctx}</div>
+    <div class="meta">Generated by Kento · DTCG 2025.10 · {count} tokens · context: <span id="ctx-label">{ctx}</span></div>
   </div>
   <div class="controls">
+    {ctx_selector}
     <input id="q" type="search" placeholder="Filter tokens by name, type, value..." />
     <button id="toggle" type="button">Toggle Dark UI</button>
   </div>
 </header>
 <main>
+  <div class="pills" id="pills">{type_pills}</div>
   <table>
     <thead>
       <tr>
@@ -221,27 +333,58 @@ pub fn render_html_catalog(
 </main>
 <script>
   const q = document.getElementById("q");
+  const ctxSelect = document.getElementById("ctx");
+  const ctxLabel = document.getElementById("ctx-label");
   const rows = Array.from(document.querySelectorAll("#rows tr"));
-  q.addEventListener("input", () => {{
+  const pills = Array.from(document.querySelectorAll("#pills .pill"));
+  let activeType = "all";
+
+  function applyFilters() {{
     const term = q.value.trim().toLowerCase();
+    const activeCtx = ctxSelect ? ctxSelect.value : "";
+    if (ctxLabel && activeCtx) ctxLabel.textContent = activeCtx;
     for (const tr of rows) {{
-      tr.style.display = tr.dataset.search.includes(term) ? "" : "none";
+      const ctxOk = !activeCtx || !tr.dataset.ctx || tr.dataset.ctx === activeCtx;
+      const typeOk = activeType === "all" || tr.dataset.type === activeType;
+      const termOk = !term || tr.dataset.search.includes(term);
+      tr.style.display = ctxOk && typeOk && termOk ? "" : "none";
     }}
-  }});
+  }}
+
+  q.addEventListener("input", applyFilters);
+  if (ctxSelect) ctxSelect.addEventListener("change", applyFilters);
+  for (const pill of pills) {{
+    pill.addEventListener("click", () => {{
+      activeType = pill.dataset.type;
+      for (const p of pills) p.classList.toggle("active", p === pill);
+      applyFilters();
+    }});
+  }}
   document.getElementById("toggle").addEventListener("click", () => {{
     const root = document.documentElement;
     root.dataset.ui = root.dataset.ui === "dark" ? "" : "dark";
   }});
+  for (const el of document.querySelectorAll("code.copyable")) {{
+    el.addEventListener("click", () => {{
+      if (navigator.clipboard) navigator.clipboard.writeText(el.textContent || "");
+    }});
+  }}
+  applyFilters();
 </script>
 </body>
 </html>
 "##,
-        count = resolved.len(),
-        ctx = html_escape(&context_summary),
+        ctx = html_escape(context_summary),
     )
 }
 
-fn write_token_row(buf: &mut String, graph: &TokenGraph, path: &TokenPath, tok: &ResolvedToken) {
+fn write_token_row(
+    buf: &mut String,
+    graph: &TokenGraph,
+    path: &TokenPath,
+    tok: &ResolvedToken,
+    ctx_name: Option<&str>,
+) {
     let css_val = format_css_value(tok);
     let var_name = to_css_var(path);
     let type_name = tok.token_type.map_or("unknown", |t| t.as_dtcg_str());
@@ -293,18 +436,20 @@ fn write_token_row(buf: &mut String, graph: &TokenGraph, path: &TokenPath, tok: 
         .to_lowercase(),
     );
 
+    let ctx_attr =
+        ctx_name.map_or_else(String::new, |c| format!(" data-ctx=\"{}\"", html_escape(c)));
+    let safe_type = html_escape(type_name);
     let _ = writeln!(
         buf,
-        "      <tr data-search=\"{search_blob}\">\
+        "      <tr data-search=\"{search_blob}\" data-type=\"{safe_type}\"{ctx_attr}>\
          <td>{preview}</td>\
-         <td><code>{}</code><div class=\"desc\"><code>{}</code></div>{desc_html}</td>\
-         <td><span class=\"badge\">{}</span></td>\
+         <td><code class=\"copyable\" title=\"Click to copy\">{}</code><div class=\"desc\"><code class=\"copyable\" title=\"Click to copy\">{}</code></div>{desc_html}</td>\
+         <td><span class=\"badge\">{safe_type}</span></td>\
          <td><code>{}</code></td>\
          <td>{lineage}</td>\
          </tr>",
         html_escape(path.as_str()),
         html_escape(&var_name),
-        html_escape(type_name),
         html_escape(&css_val),
     );
 }

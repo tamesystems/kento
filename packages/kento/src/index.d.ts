@@ -124,6 +124,35 @@ export interface ProjectDiffResponse {
   diagnostics: Diagnostic[];
 }
 
+export interface ImportResponse {
+  ok: boolean;
+  token_count: number;
+  sets_imported: number;
+  modes_imported: number;
+  files: Record<string, string>;
+  error?: string;
+}
+
+export interface TestCaseResult {
+  name: string;
+  kind: string;
+  context: string;
+  passed: boolean;
+  message: string;
+}
+
+export interface TestReport {
+  passed: number;
+  failed: number;
+  cases: TestCaseResult[];
+}
+
+export interface ProjectTestResponse {
+  ok: boolean;
+  report?: TestReport;
+  error?: string;
+}
+
 export function init(
   moduleOrPath?: RequestInfo | URL | Response | BufferSource | WebAssembly.Module,
 ): Promise<void>;
@@ -164,6 +193,19 @@ export function compileKotlin(
 export function compileDocs(
   tokens: string | Record<string, unknown>,
 ): CompileTextResponse;
+
+export function exportFigma(
+  tokens: string | Record<string, unknown>,
+  options?: { preserveReferences?: boolean },
+): CompileTextResponse;
+
+export function importFigma(
+  figmaPayload: string | Record<string, unknown>,
+): ImportResponse;
+
+export function importTokensStudio(
+  tokensStudioPayload: string | Record<string, unknown>,
+): ImportResponse;
 
 export function diffDocuments(
   base: string | Record<string, unknown>,
@@ -222,3 +264,19 @@ export function diffProjects(
     contexts?: Record<string, string>;
   },
 ): ProjectDiffResponse;
+
+export function testProject(
+  manifestToml: string,
+  files: Record<string, string>,
+  contexts?: Record<string, string>,
+): ProjectTestResponse;
+
+export function renderDiffMarkdown(
+  baseLabel: string,
+  headLabel: string,
+  diff: SemanticDiff,
+): string;
+
+export function renderTestMarkdown(report: TestReport): string;
+
+export function renderLintMarkdown(diagnostics: Diagnostic[]): string;

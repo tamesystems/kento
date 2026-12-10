@@ -1,7 +1,9 @@
 use kento_color::ColorValue;
 use kento_compiler::{
-    check_project, export_figma_variables, generate_targets, import_figma_variables,
-    import_tokens_studio, parse_legacy_hex_to_dtcg, run_project_lints, run_project_tests,
+    check_project, diff_snapshots, export_figma_variables, generate_targets,
+    import_figma_variables, import_tokens_studio, parse_legacy_hex_to_dtcg, render_diff_markdown,
+    render_lint_markdown, render_multi_context_html_catalog, render_test_markdown,
+    run_project_lints, run_project_tests,
 };
 use kento_core::{
     Config, ContrastAssertion, ProjectConfig, TargetConfig, TestsConfig, TokenAssertion, TokenPath,
@@ -389,4 +391,45 @@ fn tear_sha256_is_always_64_lowercase_hex_and_deterministic() {
         );
     })
     .check();
+}
+
+#[test]
+fn markdown_reporters_and_multi_context_html_catalog_render_cleanly() {
+    let example_dir = workspace_root().join("examples/basic");
+    let config = Config::load(&example_dir.join("kento.toml")).unwrap();
+
+    let light = check_project(
+        &config,
+        &example_dir,
+        &BTreeMap::from([("theme".to_owned(), "light".to_owned())]),
+    )
+    .unwrap();
+    let dark = check_project(
+        &config,
+        &example_dir,
+        &BTreeMap::from([("theme".to_owned(), "dark".to_owned())]),
+    )
+    .unwrap();
+
+    let diff = diff_snapshots(&light.graph, &light.resolved, &dark.resolved);
+    let diff_md = render_diff_markdown("theme=light", "theme=dark", &diff);
+    assert!(diff_md.contains("### Kento Design Token Diff"));
+    assert!(diff_md.contains("color.button.primary.background"));
+
+    let test_report = run_project_tests(&config, &example_dir, &BTreeMap::new()).unwrap();
+    let test_md = render_test_markdown(&test_report);
+    assert!(test_md.contains("### Kento Token Assertions — ✅ **PASSED**"));
+    assert!(test_md.contains("context parity"));
+
+    let lint_diags = run_project_lints(&config, &example_dir, &light.graph, &light.resolved);
+    let lint_md = render_lint_markdown(&lint_diags);
+    assert!(lint_md.contains("### Kento Policy Lint"));
+
+    let mut snapshots = BTreeMap::new();
+    snapshots.insert("light".to_owned(), (light.graph, light.resolved));
+    snapshots.insert("dark".to_owned(), (dark.graph, dark.resolved));
+    let html = render_multi_context_html_catalog("acme-design-system", "light", &snapshots);
+    assert!(html.contains("<select id=\"ctx\""));
+    assert!(html.contains("data-ctx=\"dark\""));
+    assert!(html.contains("data-type=\"color\""));
 }

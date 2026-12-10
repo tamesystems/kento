@@ -10,8 +10,10 @@ pub use project::{
 
 use kento_color::ColorValue;
 use kento_compiler::{
-    CssGenerator, DocsGenerator, KotlinGenerator, ReactNativeGenerator, SwiftGenerator,
-    TailwindGenerator, TypeScriptGenerator, diff_snapshots, format_dtcg_str,
+    CssGenerator, DocsGenerator, FigmaGenerator, KotlinGenerator, ReactNativeGenerator,
+    SwiftGenerator, TailwindGenerator, TypeScriptGenerator, diff_snapshots, format_dtcg_str,
+    import_figma_variables, import_tokens_studio, render_diff_markdown, render_lint_markdown,
+    render_test_markdown,
 };
 use kento_core::{Diagnostic, Severity, TargetConfig, TokenPath};
 use kento_parser::parse_str;
@@ -261,6 +263,90 @@ pub fn compile_docs_json(tokens_json: &str) -> String {
     compile_single_target(tokens_json, "docs", "index.html", false, &DocsGenerator)
 }
 
+/// Exports a DTCG JSON string to Figma Variables REST API JSON (`meta.variableCollections` + `meta.variables`).
+#[must_use]
+#[wasm_bindgen(js_name = exportFigma)]
+pub fn export_figma_json(tokens_json: &str, preserve_references: bool) -> String {
+    compile_single_target(
+        tokens_json,
+        "figma",
+        "figma-variables.json",
+        preserve_references,
+        &FigmaGenerator,
+    )
+}
+
+#[derive(Serialize)]
+struct ImportResponse {
+    ok: bool,
+    token_count: usize,
+    sets_imported: usize,
+    modes_imported: usize,
+    files: BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error: Option<String>,
+}
+
+/// Imports a Figma Variables REST API JSON export into canonical DTCG 2025.10 virtual project files.
+#[must_use]
+#[wasm_bindgen(js_name = importFigma)]
+pub fn import_figma_json(figma_json: &str) -> String {
+    match import_figma_variables(figma_json) {
+        Ok(imported) => serde_json::to_string(&ImportResponse {
+            ok: true,
+            token_count: imported.token_count,
+            sets_imported: imported.sets_imported,
+            modes_imported: imported.modes_imported,
+            files: imported
+                .files
+                .into_iter()
+                .map(|(p, c)| (p.to_string_lossy().into_owned(), c))
+                .collect(),
+            error: None,
+        })
+        .unwrap_or_default(),
+        Err(err) => serde_json::to_string(&ImportResponse {
+            ok: false,
+            token_count: 0,
+            sets_imported: 0,
+            modes_imported: 0,
+            files: BTreeMap::new(),
+            error: Some(err.to_string()),
+        })
+        .unwrap_or_default(),
+    }
+}
+
+/// Imports a legacy or mixed Tokens Studio JSON export into canonical DTCG 2025.10 virtual project files.
+#[must_use]
+#[wasm_bindgen(js_name = importTokensStudio)]
+pub fn import_tokens_studio_json(tokens_studio_json: &str) -> String {
+    match import_tokens_studio(tokens_studio_json) {
+        Ok(imported) => serde_json::to_string(&ImportResponse {
+            ok: true,
+            token_count: imported.token_count,
+            sets_imported: imported.sets_imported,
+            modes_imported: imported.modes_imported,
+            files: imported
+                .files
+                .into_iter()
+                .map(|(p, c)| (p.to_string_lossy().into_owned(), c))
+                .collect(),
+            error: None,
+        })
+        .unwrap_or_default(),
+        Err(err) => serde_json::to_string(&ImportResponse {
+            ok: false,
+            token_count: 0,
+            sets_imported: 0,
+            modes_imported: 0,
+            files: BTreeMap::new(),
+            error: Some(err.to_string()),
+        })
+        .unwrap_or_default(),
+    }
+}
+
 fn compile_single_target<G: Generator>(
     tokens_json: &str,
     plugin: &str,
@@ -425,5 +511,42 @@ pub fn diff_projects_wasm(
         head_files_json,
         base_contexts_json,
         head_contexts_json,
+    )
+}
+
+/// Runs declarative `[tests]` assertions against an in-memory Kento project.
+#[must_use]
+#[wasm_bindgen(js_name = testProject)]
+pub fn test_project_wasm(manifest_toml: &str, files_json: &str, contexts_json: &str) -> String {
+    project::test_project_json(manifest_toml, files_json, contexts_json)
+}
+
+/// Renders a `SemanticDiff` JSON payload as a GitHub-Flavored Markdown PR impact report.
+#[must_use]
+#[wasm_bindgen(js_name = renderDiffMarkdown)]
+pub fn render_diff_markdown_wasm(base_label: &str, head_label: &str, diff_json: &str) -> String {
+    serde_json::from_str::<kento_compiler::SemanticDiff>(diff_json).map_or_else(
+        |e| format!("<!-- invalid diff JSON: {e} -->"),
+        |d| render_diff_markdown(base_label, head_label, &d),
+    )
+}
+
+/// Renders a `TestReport` JSON payload as a GitHub-Flavored Markdown summary table.
+#[must_use]
+#[wasm_bindgen(js_name = renderTestMarkdown)]
+pub fn render_test_markdown_wasm(report_json: &str) -> String {
+    serde_json::from_str::<kento_compiler::TestReport>(report_json).map_or_else(
+        |e| format!("<!-- invalid test report JSON: {e} -->"),
+        |r| render_test_markdown(&r),
+    )
+}
+
+/// Renders a `Diagnostic[]` JSON payload as a GitHub-Flavored Markdown lint table.
+#[must_use]
+#[wasm_bindgen(js_name = renderLintMarkdown)]
+pub fn render_lint_markdown_wasm(diagnostics_json: &str) -> String {
+    serde_json::from_str::<Vec<Diagnostic>>(diagnostics_json).map_or_else(
+        |e| format!("<!-- invalid diagnostics JSON: {e} -->"),
+        |d| render_lint_markdown(&d),
     )
 }

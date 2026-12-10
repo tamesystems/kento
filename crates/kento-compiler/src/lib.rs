@@ -8,6 +8,7 @@ pub mod interop;
 pub mod kotlin;
 pub mod lint;
 pub mod react_native;
+pub mod report;
 pub mod swift;
 pub mod tailwind;
 pub mod test_runner;
@@ -18,7 +19,9 @@ pub use diff::{
     ChangeSeverity, DiffSummary, SemVerBump, SemanticDiff, TokenChange, TokenChangeKind,
     diff_snapshots,
 };
-pub use docs::{DocsGenerator, html_escape, render_html_catalog};
+pub use docs::{
+    DocsGenerator, html_escape, render_html_catalog, render_multi_context_html_catalog,
+};
 pub use format::{canonicalize_json, format_dtcg_str};
 pub use interop::{
     FigmaGenerator, ImportedProject, InteropError, export_figma_variables, import_figma_variables,
@@ -29,6 +32,7 @@ pub use lint::{
     DeprecatedReferenceValidator, UnusedPrimitiveValidator, run_default_lints, run_project_lints,
 };
 pub use react_native::ReactNativeGenerator;
+pub use report::{render_diff_markdown, render_lint_markdown, render_test_markdown};
 pub use swift::SwiftGenerator;
 pub use tailwind::TailwindGenerator;
 pub use test_runner::{TestCaseResult, TestReport, run_project_tests};

@@ -137,6 +137,12 @@ kento plugin verify --manifest kento.toml
 
 See [`examples/plugins/scss-generator`](examples/plugins/scss-generator) and [`examples/plugins/naming-policy`](examples/plugins/naming-policy).
 
+## GitHub Action, Editor Extension & Browser Playground
+
+- **GitHub Action ([`action.yml`](action.yml)):** Validate tokens, run WCAG contrast assertions (`kento test --format markdown`), lint policies, and post deduplicated semantic diff PR impact comments (`--fail-on-breaking`, `--deny-warnings`).
+- **VS Code & Cursor Extension ([`editors/vscode`](editors/vscode)):** Wraps `kento lsp` for inline diagnostics, `{alias}` autocomplete, hover previews, and go-to-definition across `*.tokens.json` and `*.resolver.json`.
+- **Browser Playground ([`apps/playground`](apps/playground)):** Zero-backend client-side DTCG 2025.10 / Figma / Tokens Studio playground powered by `@tamesystems/kento` WebAssembly.
+
 ## License
 
 Dual-licensed under MIT or Apache-2.0.

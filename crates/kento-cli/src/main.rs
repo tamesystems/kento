@@ -2,8 +2,9 @@ use clap::{Parser, Subcommand, ValueEnum};
 use kento_compiler::{
     CheckOutput, TokenChangeKind, WatchEngine, check_project, collect_watch_paths, diff_snapshots,
     discover_project_json_files, export_figma_variables, format_dtcg_str, generate_targets,
-    import_figma_variables, import_tokens_studio, load_snapshot, render_html_catalog,
-    run_project_lints, run_project_tests, snapshot_files, write_outputs,
+    import_figma_variables, import_tokens_studio, load_snapshot, render_diff_markdown,
+    render_html_catalog, render_lint_markdown, render_multi_context_html_catalog,
+    render_test_markdown, run_project_lints, run_project_tests, snapshot_files, write_outputs,
 };
 use kento_core::{Config, Severity, TokenPath};
 use kento_lsp::LspServer;
@@ -31,6 +32,7 @@ struct Cli {
 enum OutputFormat {
     Text,
     Json,
+    Markdown,
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -516,6 +518,9 @@ fn run_check(manifest: &Path, contexts: &[String], format: OutputFormat) -> Exit
                 println!("{json}");
             }
         }
+        OutputFormat::Markdown => {
+            print!("{}", render_lint_markdown(&output.diagnostics));
+        }
         OutputFormat::Text => {
             for diag in &output.diagnostics {
                 eprintln!("{diag}");
@@ -700,7 +705,7 @@ fn run_inspect(
                 println!("{json}");
             }
         }
-        OutputFormat::Text => {
+        OutputFormat::Text | OutputFormat::Markdown => {
             println!("{path}");
             if !output.active_contexts.is_empty() {
                 let ctx_list: Vec<String> = output
@@ -802,6 +807,16 @@ fn run_diff(
                 println!("{json}");
             }
         }
+        OutputFormat::Markdown => {
+            print!(
+                "{}",
+                render_diff_markdown(
+                    &base_path.display().to_string(),
+                    &head_path.display().to_string(),
+                    &report
+                )
+            );
+        }
         OutputFormat::Text => print_diff_text(base_path, head_path, &report),
     }
 
@@ -902,6 +917,9 @@ fn run_lint(
             if let Ok(json) = serde_json::to_string_pretty(&all_diags) {
                 println!("{json}");
             }
+        }
+        OutputFormat::Markdown => {
+            print!("{}", render_lint_markdown(&all_diags));
         }
         OutputFormat::Text => {
             for diag in &all_diags {
@@ -1040,12 +1058,40 @@ fn run_docs(manifest: &Path, contexts: &[String], output_path: &Path) -> ExitCod
         return ExitCode::FAILURE;
     }
 
-    let html = render_html_catalog(
-        &config.project.name,
-        &output.graph,
-        &output.resolved,
-        &output.active_contexts,
-    );
+    let mut multi_snapshots = BTreeMap::new();
+    let mut default_ctx_name = String::new();
+    if contexts.is_empty()
+        && let Some(resolver_rel) = &config.project.resolver
+        && let Ok(doc) = ResolverDocument::load(&base_dir.join(resolver_rel))
+        && let Some((mod_name, modifier)) = doc.modifiers_in_order().first()
+        && modifier.contexts.len() > 1
+    {
+        default_ctx_name = modifier
+            .default
+            .clone()
+            .or_else(|| modifier.contexts.keys().next().cloned())
+            .unwrap_or_else(|| "default".to_owned());
+        for ctx_name in modifier.contexts.keys() {
+            let mut inputs = BTreeMap::new();
+            inputs.insert(mod_name.clone(), ctx_name.clone());
+            if let Ok(snap) = check_project(&config, &base_dir, &inputs)
+                && snap.error_count() == 0
+            {
+                multi_snapshots.insert(ctx_name.clone(), (snap.graph, snap.resolved));
+            }
+        }
+    }
+
+    let html = if multi_snapshots.len() > 1 {
+        render_multi_context_html_catalog(&config.project.name, &default_ctx_name, &multi_snapshots)
+    } else {
+        render_html_catalog(
+            &config.project.name,
+            &output.graph,
+            &output.resolved,
+            &output.active_contexts,
+        )
+    };
 
     let dest = if output_path.is_absolute() {
         output_path.to_path_buf()
@@ -1101,6 +1147,9 @@ fn run_test(manifest: &Path, contexts: &[String], format: OutputFormat) -> ExitC
             if let Ok(json) = serde_json::to_string_pretty(&report) {
                 println!("{json}");
             }
+        }
+        OutputFormat::Markdown => {
+            print!("{}", render_test_markdown(&report));
         }
         OutputFormat::Text => {
             for case in &report.cases {
