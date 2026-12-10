@@ -4,11 +4,13 @@
 pub mod diff;
 pub mod docs;
 pub mod format;
+pub mod interop;
 pub mod kotlin;
 pub mod lint;
 pub mod react_native;
 pub mod swift;
 pub mod tailwind;
+pub mod test_runner;
 pub mod typescript;
 pub mod watch;
 
@@ -18,6 +20,10 @@ pub use diff::{
 };
 pub use docs::{DocsGenerator, html_escape, render_html_catalog};
 pub use format::{canonicalize_json, format_dtcg_str};
+pub use interop::{
+    FigmaGenerator, ImportedProject, InteropError, export_figma_variables, import_figma_variables,
+    import_tokens_studio, parse_legacy_hex_to_dtcg,
+};
 pub use kotlin::KotlinGenerator;
 pub use lint::{
     DeprecatedReferenceValidator, UnusedPrimitiveValidator, run_default_lints, run_project_lints,
@@ -25,6 +31,7 @@ pub use lint::{
 pub use react_native::ReactNativeGenerator;
 pub use swift::SwiftGenerator;
 pub use tailwind::TailwindGenerator;
+pub use test_runner::{TestCaseResult, TestReport, run_project_tests};
 pub use typescript::TypeScriptGenerator;
 pub use watch::{WatchDiff, WatchEngine, collect_watch_paths, fnv1a_64, snapshot_files};
 
@@ -302,6 +309,21 @@ pub fn generate_targets(
             "swift" | "swiftui" => SwiftGenerator.generate(&ctx)?,
             "kotlin" | "compose" => KotlinGenerator.generate(&ctx)?,
             "docs" | "documentation" | "html" => DocsGenerator.generate(&ctx)?,
+            "figma" | "figma-variables" => {
+                if target.contexts
+                    && let Some(resolver_rel) = &config.project.resolver
+                {
+                    let resolver_path = base_dir.join(resolver_rel);
+                    generate_multi_context_figma(
+                        &ctx,
+                        &resolver_path,
+                        &check.active_contexts,
+                        config.validation.strict,
+                    )?
+                } else {
+                    FigmaGenerator.generate(&ctx)?
+                }
+            }
             "react-native" | "react-native-stylesheet" => {
                 if target.contexts
                     && let Some(resolver_rel) = &config.project.resolver
@@ -331,12 +353,13 @@ fn generate_external_or_err(
     base_dir: &Path,
     ctx: &GenerateContext<'_>,
 ) -> Result<Vec<GeneratedFile>, CompileError> {
-    let wasm_rel = plugin_spec.strip_prefix("wasm:").or_else(|| {
-        if Path::new(plugin_spec)
+    let (raw_path_spec, inline_sha256) = kento_plugin_wasm::split_plugin_checksum(plugin_spec);
+    let wasm_rel = raw_path_spec.strip_prefix("wasm:").or_else(|| {
+        if Path::new(raw_path_spec)
             .extension()
             .is_some_and(|ext| ext.eq_ignore_ascii_case("wasm"))
         {
-            Some(plugin_spec)
+            Some(raw_path_spec)
         } else {
             None
         }
@@ -351,7 +374,8 @@ fn generate_external_or_err(
     } else {
         base_dir.join(rel_path)
     };
-    let plugin = kento_plugin_wasm::WasmPlugin::from_file(&full_path)?;
+    let expected_sha256 = ctx.target.sha256.as_deref().or(inline_sha256);
+    let plugin = kento_plugin_wasm::WasmPlugin::from_file_verified(&full_path, expected_sha256)?;
     Ok(plugin.generate(ctx)?)
 }
 
@@ -472,6 +496,63 @@ fn generate_multi_context_rn(
     Ok(vec![GeneratedFile {
         path: base_ctx.target.output.clone(),
         contents,
+    }])
+}
+
+fn generate_multi_context_figma(
+    base_ctx: &GenerateContext<'_>,
+    resolver_path: &Path,
+    base_contexts: &BTreeMap<String, String>,
+    strict: bool,
+) -> Result<Vec<GeneratedFile>, CompileError> {
+    let Ok(doc) = ResolverDocument::load(resolver_path) else {
+        return Ok(FigmaGenerator.generate(base_ctx)?);
+    };
+
+    let modifiers = doc.modifiers_in_order();
+    let Some((primary_mod_name, primary_mod)) = modifiers.first() else {
+        return Ok(FigmaGenerator.generate(base_ctx)?);
+    };
+
+    let default_name = base_contexts
+        .get(primary_mod_name)
+        .or(primary_mod.default.as_ref())
+        .or_else(|| primary_mod.contexts.keys().next())
+        .cloned()
+        .unwrap_or_else(|| "default".to_owned());
+
+    let mut modes = BTreeMap::new();
+    for ctx_name in primary_mod.contexts.keys() {
+        let mut inputs = base_contexts.clone();
+        inputs.insert(primary_mod_name.clone(), ctx_name.clone());
+        let run = resolve_document_file(resolver_path, &inputs, strict);
+        if !run
+            .diagnostics
+            .iter()
+            .any(|d| d.severity == Severity::Error)
+        {
+            modes.insert(ctx_name.clone(), run.resolution.tokens);
+        }
+    }
+
+    if modes.is_empty() {
+        return Ok(FigmaGenerator.generate(base_ctx)?);
+    }
+
+    let payload = interop::export_figma_variables(
+        base_ctx.graph,
+        &default_name,
+        &modes,
+        base_ctx.target.preserve_references,
+    );
+    let contents =
+        serde_json::to_string_pretty(&payload).map_err(|err| PluginError::Generation {
+            plugin: "figma".to_owned(),
+            message: err.to_string(),
+        })?;
+    Ok(vec![GeneratedFile {
+        path: base_ctx.target.output.clone(),
+        contents: format!("{contents}\n"),
     }])
 }
 

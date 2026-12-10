@@ -1,12 +1,15 @@
 use clap::{Parser, Subcommand, ValueEnum};
 use kento_compiler::{
     CheckOutput, TokenChangeKind, WatchEngine, check_project, collect_watch_paths, diff_snapshots,
-    discover_project_json_files, format_dtcg_str, generate_targets, load_snapshot,
-    render_html_catalog, run_project_lints, snapshot_files, write_outputs,
+    discover_project_json_files, export_figma_variables, format_dtcg_str, generate_targets,
+    import_figma_variables, import_tokens_studio, load_snapshot, render_html_catalog,
+    run_project_lints, run_project_tests, snapshot_files, write_outputs,
 };
 use kento_core::{Config, Severity, TokenPath};
 use kento_lsp::LspServer;
 use kento_mcp::McpServer;
+use kento_plugin_wasm::{WasmPlugin, sha256_hex, split_plugin_checksum};
+use kento_resolver::ResolverDocument;
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -28,6 +31,49 @@ struct Cli {
 enum OutputFormat {
     Text,
     Json,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum ImportSource {
+    Figma,
+    TokensStudio,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum ExportTarget {
+    Figma,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum PluginKind {
+    Generator,
+    Validator,
+}
+
+#[derive(Debug, Subcommand)]
+enum PluginCommand {
+    /// Scaffold a zero-`unsafe` Rust WASM plugin using `kento-plugin-sdk`.
+    New {
+        /// Destination directory for the new plugin crate.
+        dir: PathBuf,
+        /// Plugin type (`generator` or `validator`).
+        #[arg(short, long, value_enum, default_value = "generator")]
+        kind: PluginKind,
+        /// Optional path to a local `kento-plugin-sdk` crate (defaults to crates.io version).
+        #[arg(long)]
+        sdk_path: Option<PathBuf>,
+    },
+    /// Compute the SHA-256 checksum of a compiled `.wasm` plugin for pinning in `kento.toml`.
+    Hash {
+        /// Path to a `.wasm` plugin file.
+        file: PathBuf,
+    },
+    /// Verify all external `.wasm` plugins referenced by `kento.toml` (ABI exports + SHA-256).
+    Verify {
+        /// Path to `kento.toml` manifest.
+        #[arg(short, long, default_value = "kento.toml")]
+        manifest: PathBuf,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -167,8 +213,55 @@ enum Command {
         #[arg(short, long, default_value = "dist/docs/index.html")]
         output: PathBuf,
     },
-    /// Run token assertions and conformance checks (planned).
-    Test,
+    /// Run declarative token assertions (context parity, WCAG contrast, required contracts).
+    Test {
+        /// Path to `kento.toml` manifest.
+        #[arg(short, long, default_value = "kento.toml")]
+        manifest: PathBuf,
+        /// Restrict tests to a specific modifier context (`key=value`, repeatable).
+        #[arg(short = 'c', long = "context")]
+        contexts: Vec<String>,
+        /// Output format (`text` or `json`).
+        #[arg(short, long, value_enum, default_value = "text")]
+        format: OutputFormat,
+    },
+    /// Import Figma Variables or Tokens Studio JSON into canonical DTCG 2025.10 files.
+    Import {
+        /// Source format (`figma` or `tokens-studio`).
+        #[arg(value_enum)]
+        source: ImportSource,
+        /// Path to the exported Figma Variables or Tokens Studio JSON file.
+        input: PathBuf,
+        /// Destination directory where `kento.toml`, `system.resolver.json`, and `tokens/` will be written.
+        #[arg(short, long, default_value = ".")]
+        out: PathBuf,
+    },
+    /// Export resolved Kento tokens to an external design tool format (e.g. Figma Variables JSON).
+    Export {
+        /// Target format (`figma`).
+        #[arg(value_enum)]
+        target: ExportTarget,
+        /// Path to `kento.toml` manifest.
+        #[arg(short, long, default_value = "kento.toml")]
+        manifest: PathBuf,
+        /// Modifier context override (`key=value`, repeatable).
+        #[arg(short = 'c', long = "context")]
+        contexts: Vec<String>,
+        /// Include all modes from the primary resolver modifier.
+        #[arg(long)]
+        all_contexts: bool,
+        /// Preserve direct token aliases as Figma `VARIABLE_ALIAS` entries.
+        #[arg(long)]
+        preserve_references: bool,
+        /// Optional output file path (writes to stdout if omitted).
+        #[arg(short, long)]
+        output: Option<PathBuf>,
+    },
+    /// Scaffold, hash, and verify portable external `.wasm` plugins.
+    Plugin {
+        #[command(subcommand)]
+        action: PluginCommand,
+    },
 }
 
 fn main() -> ExitCode {
@@ -229,10 +322,28 @@ fn main() -> ExitCode {
             contexts,
             output,
         } => run_docs(&manifest, &contexts, &output),
-        Command::Test => {
-            eprintln!("This subcommand is planned for an upcoming phase.");
-            ExitCode::FAILURE
-        }
+        Command::Test {
+            manifest,
+            contexts,
+            format,
+        } => run_test(&manifest, &contexts, format),
+        Command::Import { source, input, out } => run_import(source, &input, &out),
+        Command::Export {
+            target,
+            manifest,
+            contexts,
+            all_contexts,
+            preserve_references,
+            output,
+        } => run_export(
+            target,
+            &manifest,
+            &contexts,
+            all_contexts,
+            preserve_references,
+            output.as_deref(),
+        ),
+        Command::Plugin { action } => run_plugin(action),
     }
 }
 
@@ -958,4 +1069,446 @@ fn run_docs(manifest: &Path, contexts: &[String], output_path: &Path) -> ExitCod
         dest.display()
     );
     ExitCode::SUCCESS
+}
+
+fn run_test(manifest: &Path, contexts: &[String], format: OutputFormat) -> ExitCode {
+    let Ok(ctx_map) = parse_contexts(contexts) else {
+        return ExitCode::FAILURE;
+    };
+    let config = match Config::load(manifest) {
+        Ok(cfg) => cfg,
+        Err(err) => {
+            eprintln!("error: {err}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let base_dir = manifest
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."))
+        .to_path_buf();
+
+    let report = match run_project_tests(&config, &base_dir, &ctx_map) {
+        Ok(r) => r,
+        Err(err) => {
+            eprintln!("error: {err}");
+            return ExitCode::FAILURE;
+        }
+    };
+
+    match format {
+        OutputFormat::Json => {
+            if let Ok(json) = serde_json::to_string_pretty(&report) {
+                println!("{json}");
+            }
+        }
+        OutputFormat::Text => {
+            for case in &report.cases {
+                let badge = if case.passed { "PASS" } else { "FAIL" };
+                println!("  [{badge}] {} — {}", case.name, case.message);
+            }
+            println!(
+                "Test summary · {} passed · {} failed",
+                report.passed, report.failed
+            );
+        }
+    }
+
+    if report.all_passed() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
+}
+
+fn run_import(source: ImportSource, input: &Path, out_dir: &Path) -> ExitCode {
+    let raw = match std::fs::read_to_string(input) {
+        Ok(s) => s,
+        Err(err) => {
+            eprintln!("error: failed to read '{}': {err}", input.display());
+            return ExitCode::FAILURE;
+        }
+    };
+
+    let imported = match source {
+        ImportSource::Figma => import_figma_variables(&raw),
+        ImportSource::TokensStudio => import_tokens_studio(&raw),
+    };
+
+    let imported = match imported {
+        Ok(p) => p,
+        Err(err) => {
+            eprintln!("error: {err}");
+            return ExitCode::FAILURE;
+        }
+    };
+
+    for (rel_path, contents) in &imported.files {
+        let dest = out_dir.join(rel_path);
+        if let Some(parent) = dest.parent()
+            && let Err(err) = std::fs::create_dir_all(parent)
+        {
+            eprintln!("error: failed to create '{}': {err}", parent.display());
+            return ExitCode::FAILURE;
+        }
+        if let Err(err) = std::fs::write(&dest, contents) {
+            eprintln!("error: failed to write '{}': {err}", dest.display());
+            return ExitCode::FAILURE;
+        }
+    }
+
+    println!(
+        "Imported {} token(s) across {} set(s) / {} mode(s) into {} ({} files written)",
+        imported.token_count,
+        imported.sets_imported,
+        imported.modes_imported,
+        out_dir.display(),
+        imported.files.len()
+    );
+    ExitCode::SUCCESS
+}
+
+fn run_export(
+    target: ExportTarget,
+    manifest: &Path,
+    contexts: &[String],
+    all_contexts: bool,
+    preserve_references: bool,
+    output_path: Option<&Path>,
+) -> ExitCode {
+    let Ok((config, base_dir, output)) = load_and_check(manifest, contexts) else {
+        return ExitCode::FAILURE;
+    };
+
+    for diag in &output.diagnostics {
+        eprintln!("{diag}");
+    }
+    if output.error_count() > 0 {
+        eprintln!("Export aborted · {} error(s)", output.error_count());
+        return ExitCode::FAILURE;
+    }
+
+    let ExportTarget::Figma = target;
+    let mut default_mode = "default".to_owned();
+    let mut modes = BTreeMap::new();
+
+    if all_contexts
+        && let Some(resolver_rel) = &config.project.resolver
+        && let Ok(doc) = ResolverDocument::load(&base_dir.join(resolver_rel))
+        && let Some((mod_name, modifier)) = doc.modifiers_in_order().first()
+    {
+        if let Some(def) = output
+            .active_contexts
+            .get(mod_name)
+            .or(modifier.default.as_ref())
+            .or_else(|| modifier.contexts.keys().next())
+        {
+            default_mode.clone_from(def);
+        }
+        for ctx_name in modifier.contexts.keys() {
+            let mut inputs = output.active_contexts.clone();
+            inputs.insert(mod_name.clone(), ctx_name.clone());
+            if let Ok(ctx_check) = check_project(&config, &base_dir, &inputs)
+                && ctx_check.error_count() == 0
+            {
+                modes.insert(ctx_name.clone(), ctx_check.resolved);
+            }
+        }
+    }
+
+    if modes.is_empty() {
+        modes.insert(default_mode.clone(), output.resolved.clone());
+    }
+
+    let payload = export_figma_variables(&output.graph, &default_mode, &modes, preserve_references);
+    let rendered = match serde_json::to_string_pretty(&payload) {
+        Ok(s) => format!("{s}\n"),
+        Err(err) => {
+            eprintln!("error: failed to serialize Figma JSON: {err}");
+            return ExitCode::FAILURE;
+        }
+    };
+
+    if let Some(path) = output_path {
+        if let Some(parent) = path.parent()
+            && !parent.as_os_str().is_empty()
+            && let Err(err) = std::fs::create_dir_all(parent)
+        {
+            eprintln!("error: failed to create '{}': {err}", parent.display());
+            return ExitCode::FAILURE;
+        }
+        if let Err(err) = std::fs::write(path, &rendered) {
+            eprintln!("error: failed to write '{}': {err}", path.display());
+            return ExitCode::FAILURE;
+        }
+        println!(
+            "Exported Figma Variables ({} mode(s)) -> {}",
+            modes.len(),
+            path.display()
+        );
+    } else {
+        print!("{rendered}");
+    }
+
+    ExitCode::SUCCESS
+}
+
+fn run_plugin(action: PluginCommand) -> ExitCode {
+    match action {
+        PluginCommand::New {
+            dir,
+            kind,
+            sdk_path,
+        } => run_plugin_new(&dir, kind, sdk_path.as_deref()),
+        PluginCommand::Hash { file } => run_plugin_hash(&file),
+        PluginCommand::Verify { manifest } => run_plugin_verify(&manifest),
+    }
+}
+
+fn run_plugin_new(dir: &Path, kind: PluginKind, sdk_path: Option<&Path>) -> ExitCode {
+    let crate_name = dir
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("kento-custom-plugin")
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c.to_ascii_lowercase()
+            } else {
+                '-'
+            }
+        })
+        .collect::<String>();
+
+    let sdk_dep = sdk_path.map_or_else(
+        || "kento-plugin-sdk = \"0.1\"".to_owned(),
+        |p| format!("kento-plugin-sdk = {{ path = \"{}\" }}", p.display()),
+    );
+
+    let cargo_toml = format!(
+        r#"[workspace]
+
+[package]
+name = "{crate_name}"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+{sdk_dep}
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+"#
+    );
+
+    let lib_rs = match kind {
+        PluginKind::Generator => {
+            r#"use kento_plugin_sdk::{
+    GenerateRequest, GenerateResponse, GeneratedFile, kento_generator,
+};
+use std::fmt::Write as _;
+
+kento_generator!(generate);
+
+fn generate(req: GenerateRequest) -> GenerateResponse {
+    let mut out = String::from("// Generated by custom Kento WASM plugin\n");
+    for (path, token) in &req.tokens {
+        let _ = writeln!(out, "{path} = {}", token.value);
+    }
+    GenerateResponse::ok(vec![GeneratedFile {
+        path: req.target.output,
+        contents: out,
+    }])
+}
+"#
+        }
+        PluginKind::Validator => {
+            r#"use kento_plugin_sdk::{
+    Diagnostic, ValidateRequest, ValidateResponse, kento_validator,
+};
+
+kento_validator!(validate);
+
+fn validate(req: ValidateRequest) -> ValidateResponse {
+    let mut diagnostics = Vec::new();
+    for path in req.tokens.keys() {
+        if path.chars().any(char::is_uppercase) {
+            diagnostics.push(Diagnostic::warning(
+                path.clone(),
+                format!("token '{path}' must be lowercase"),
+            ));
+        }
+    }
+    ValidateResponse::ok(diagnostics)
+}
+"#
+        }
+    };
+
+    let src_dir = dir.join("src");
+    if let Err(err) = std::fs::create_dir_all(&src_dir) {
+        eprintln!("error: failed to create '{}': {err}", src_dir.display());
+        return ExitCode::FAILURE;
+    }
+    if let Err(err) = std::fs::write(dir.join("Cargo.toml"), cargo_toml) {
+        eprintln!("error: failed to write Cargo.toml: {err}");
+        return ExitCode::FAILURE;
+    }
+    if let Err(err) = std::fs::write(src_dir.join("lib.rs"), lib_rs) {
+        eprintln!("error: failed to write src/lib.rs: {err}");
+        return ExitCode::FAILURE;
+    }
+
+    println!("Scaffolded Kento WASM plugin in {}", dir.display());
+    println!("Build with:");
+    println!(
+        "  cargo build --manifest-path {}/Cargo.toml --target wasm32-unknown-unknown --release",
+        dir.display()
+    );
+    ExitCode::SUCCESS
+}
+
+fn run_plugin_hash(file: &Path) -> ExitCode {
+    let bytes = match std::fs::read(file) {
+        Ok(b) => b,
+        Err(err) => {
+            eprintln!("error: failed to read '{}': {err}", file.display());
+            return ExitCode::FAILURE;
+        }
+    };
+    let digest = sha256_hex(&bytes);
+    println!("{digest}  {}", file.display());
+    println!("sha256 = \"{digest}\"");
+    ExitCode::SUCCESS
+}
+
+#[allow(clippy::too_many_lines)]
+fn run_plugin_verify(manifest: &Path) -> ExitCode {
+    let config = match Config::load(manifest) {
+        Ok(cfg) => cfg,
+        Err(err) => {
+            eprintln!("error: {err}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let base_dir = manifest
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+
+    let mut checked = 0usize;
+    let mut failed = 0usize;
+
+    // 1. External WASM target generators
+    for (target_name, target) in &config.targets {
+        let (path_part, inline_sha) = split_plugin_checksum(&target.plugin);
+        let wasm_rel = path_part.strip_prefix("wasm:").or_else(|| {
+            if Path::new(path_part)
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("wasm"))
+            {
+                Some(path_part)
+            } else {
+                None
+            }
+        });
+        let Some(rel) = wasm_rel else {
+            continue;
+        };
+        checked += 1;
+        let full_path = if Path::new(rel).is_absolute() {
+            PathBuf::from(rel)
+        } else {
+            base_dir.join(rel)
+        };
+        let expected = target.sha256.as_deref().or(inline_sha);
+        match WasmPlugin::from_file_verified(&full_path, expected).and_then(|p| p.verify_contract())
+        {
+            Ok(info) if info.has_generate => {
+                println!(
+                    "  [OK] target.{target_name} ({}) · sha256:{} · generator",
+                    full_path.display(),
+                    &info.sha256[..12]
+                );
+            }
+            Ok(_) => {
+                failed += 1;
+                eprintln!(
+                    "  [FAIL] target.{target_name} ({}) does not export 'kento_generate'",
+                    full_path.display()
+                );
+            }
+            Err(err) => {
+                failed += 1;
+                eprintln!("  [FAIL] target.{target_name}: {err}");
+            }
+        }
+    }
+
+    // 2. External WASM validators in [validation]
+    for raw_path in &config.validation.plugins {
+        checked += 1;
+        let raw_str = raw_path.to_string_lossy();
+        let (path_part, inline_sha) = split_plugin_checksum(&raw_str);
+        let stripped = path_part.strip_prefix("wasm:").unwrap_or(path_part);
+        let full_path = if Path::new(stripped).is_absolute() {
+            PathBuf::from(stripped)
+        } else {
+            base_dir.join(stripped)
+        };
+        let expected = config
+            .validation
+            .checksums
+            .get(raw_str.as_ref())
+            .or_else(|| config.validation.checksums.get(path_part))
+            .map(String::as_str)
+            .or(inline_sha);
+
+        match WasmPlugin::from_file_verified(&full_path, expected).and_then(|p| p.verify_contract())
+        {
+            Ok(info) if info.has_validate => {
+                println!(
+                    "  [OK] validation.plugin ({}) · sha256:{} · validator",
+                    full_path.display(),
+                    &info.sha256[..12]
+                );
+            }
+            Ok(_) => {
+                failed += 1;
+                eprintln!(
+                    "  [FAIL] validation.plugin ({}) does not export 'kento_validate'",
+                    full_path.display()
+                );
+            }
+            Err(err) => {
+                failed += 1;
+                eprintln!("  [FAIL] validation.plugin: {err}");
+            }
+        }
+    }
+
+    if checked == 0 {
+        println!(
+            "No external .wasm plugins configured in {}",
+            manifest.display()
+        );
+        return ExitCode::SUCCESS;
+    }
+
+    println!(
+        "Plugin verification · {} verified · {} failed",
+        checked - failed,
+        failed
+    );
+    if failed == 0 {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
 }

@@ -136,6 +136,7 @@ pub fn compile_css_json(tokens_json: &str, preserve_references: bool) -> String 
         output: PathBuf::from("tokens.css"),
         preserve_references,
         contexts: false,
+        sha256: None,
     };
     let ctx = GenerateContext {
         graph: &parsed.graph,
@@ -180,6 +181,7 @@ pub fn compile_typescript_json(tokens_json: &str) -> String {
         output: PathBuf::from("tokens.ts"),
         preserve_references: false,
         contexts: false,
+        sha256: None,
     };
     let ctx = GenerateContext {
         graph: &parsed.graph,
@@ -286,6 +288,7 @@ fn compile_single_target<G: Generator>(
         output: PathBuf::from(output_name),
         preserve_references,
         contexts: false,
+        sha256: None,
     };
     let ctx = GenerateContext {
         graph: &parsed.graph,

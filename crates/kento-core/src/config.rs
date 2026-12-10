@@ -26,6 +26,8 @@ pub struct Config {
     pub targets: BTreeMap<String, TargetConfig>,
     #[serde(default)]
     pub validation: ValidationConfig,
+    #[serde(default)]
+    pub tests: TestsConfig,
 }
 
 impl Config {
@@ -72,6 +74,9 @@ pub struct TargetConfig {
     /// emits layered context overrides (e.g. `[data-theme="dark"]`) alongside defaults.
     #[serde(default)]
     pub contexts: bool,
+    /// Optional expected lowercase hex SHA-256 checksum for external `.wasm` plugins.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sha256: Option<String>,
 }
 
 /// `[validation]` section of `kento.toml`.
@@ -82,4 +87,64 @@ pub struct ValidationConfig {
     /// Optional paths to external `.wasm` validator plugins executed by `kento lint`.
     #[serde(default)]
     pub plugins: Vec<PathBuf>,
+    /// Optional map of validator plugin path -> expected SHA-256 hex digest.
+    #[serde(default)]
+    pub checksums: BTreeMap<String, String>,
+}
+
+/// `[tests]` section of `kento.toml` for declarative `kento test` assertions.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TestsConfig {
+    /// When true, verifies every modifier context resolves with zero errors and full token parity.
+    #[serde(default = "default_true")]
+    pub all_contexts: bool,
+    /// When true, fails `kento test` if any non-deprecated token references a deprecated token.
+    #[serde(default)]
+    pub no_deprecated_refs: bool,
+    /// WCAG 2.1 contrast ratio assertions between foreground and background color tokens.
+    #[serde(default)]
+    pub contrast: Vec<ContrastAssertion>,
+    /// Required token contract assertions (existence, `$type`, non-deprecated).
+    #[serde(default)]
+    pub require: Vec<TokenAssertion>,
+}
+
+impl Default for TestsConfig {
+    fn default() -> Self {
+        Self {
+            all_contexts: true,
+            no_deprecated_refs: false,
+            contrast: Vec::new(),
+            require: Vec::new(),
+        }
+    }
+}
+
+const fn default_true() -> bool {
+    true
+}
+
+/// A WCAG 2.1 contrast assertion between two color tokens.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ContrastAssertion {
+    #[serde(default)]
+    pub name: Option<String>,
+    pub foreground: String,
+    pub background: String,
+    pub min_ratio: f64,
+    /// Optional `key=value` context filters (empty = check across every evaluated context).
+    #[serde(default)]
+    pub contexts: Vec<String>,
+}
+
+/// A required token contract assertion.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TokenAssertion {
+    #[serde(default)]
+    pub name: Option<String>,
+    pub path: String,
+    #[serde(default, rename = "type")]
+    pub token_type: Option<String>,
+    #[serde(default)]
+    pub not_deprecated: bool,
 }

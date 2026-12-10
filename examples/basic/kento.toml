@@ -24,3 +24,29 @@ output = "dist/json/tokens.resolved.json"
 
 [validation]
 strict = true
+
+[tests]
+all_contexts = true
+no_deprecated_refs = true
+
+[[tests.contrast]]
+name = "Primary button label meets WCAG AA (light)"
+foreground = "color.button.primary.foreground"
+background = "color.button.primary.background"
+min_ratio = 4.5
+contexts = ["theme=light"]
+
+[[tests.contrast]]
+name = "Primary button label meets WCAG AA large text"
+foreground = "color.button.primary.foreground"
+background = "color.button.primary.background"
+min_ratio = 3.0
+
+[[tests.require]]
+path = "color.button.primary.background"
+type = "color"
+not_deprecated = true
+
+[[tests.require]]
+path = "spacing.button.paddingX"
+type = "dimension"

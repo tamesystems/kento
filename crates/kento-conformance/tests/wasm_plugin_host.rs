@@ -2,7 +2,9 @@
 //! (`kento-plugin-wasm`).
 
 use kento_compiler::{check_project, generate_targets, run_project_lints};
-use kento_core::{Config, DiagnosticCode, ProjectConfig, Severity, TargetConfig, ValidationConfig};
+use kento_core::{
+    Config, DiagnosticCode, ProjectConfig, Severity, TargetConfig, TestsConfig, ValidationConfig,
+};
 use kento_plugin::{PluginError, pack_ptr_len, unpack_ptr_len};
 use kento_plugin_wasm::WasmPlugin;
 use std::collections::BTreeMap;
@@ -155,12 +157,15 @@ fn executes_real_compiled_scss_wasm_plugin_through_kento_compiler() {
                 output: PathBuf::from("dist/scss/_tokens.scss"),
                 preserve_references: false,
                 contexts: false,
+                sha256: None,
             },
         )]),
         validation: ValidationConfig {
             strict: true,
             plugins: Vec::new(),
+            checksums: BTreeMap::new(),
         },
+        tests: TestsConfig::default(),
     };
 
     let check = check_project(&config, &example_dir, &BTreeMap::new()).unwrap();
@@ -213,7 +218,9 @@ fn executes_real_compiled_naming_policy_wasm_validator_through_project_lints() {
         validation: ValidationConfig {
             strict: true,
             plugins: vec![wasm_path],
+            checksums: BTreeMap::new(),
         },
+        tests: TestsConfig::default(),
     };
 
     let check = check_project(&config, &example_dir, &BTreeMap::new()).unwrap();

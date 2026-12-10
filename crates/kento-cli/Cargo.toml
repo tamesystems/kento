@@ -16,6 +16,7 @@ kento-compiler.workspace = true
 kento-core.workspace = true
 kento-lsp.workspace = true
 kento-mcp.workspace = true
+kento-plugin-wasm.workspace = true
 kento-resolver.workspace = true
 serde.workspace = true
 serde_json.workspace = true

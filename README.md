@@ -60,6 +60,15 @@ cargo run -- lint --manifest examples/basic/kento.toml
 
 # Format all DTCG token & resolver JSON files canonically
 cargo run -- format --manifest examples/basic/kento.toml --check
+
+# Run declarative token tests (context parity, WCAG contrast, required contracts)
+cargo run -- test --manifest examples/basic/kento.toml
+
+# Export resolved multi-mode tokens to Figma Variables JSON
+cargo run -- export figma --manifest examples/basic/kento.toml --all-contexts --preserve-references -o dist/figma.json
+
+# Import Figma Variables or Tokens Studio JSON into canonical DTCG 2025.10
+cargo run -- import figma dist/figma.json --out ./imported-design-system
 ```
 
 ## CLI Commands
@@ -68,16 +77,19 @@ cargo run -- format --manifest examples/basic/kento.toml --check
 kento init       Initialize a new Kento design token project
 kento check      Parse, validate, and resolve tokens against DTCG 2025.10 (`--format text|json`)
 kento resolve    Resolve a DTCG 2025.10 resolver for any context (`-c key=value`) to JSON
-kento build      Compile tokens into CSS, Tailwind v4, TypeScript, React Native, SwiftUI, Compose, Docs, and JSON
+kento build      Compile tokens into CSS, Tailwind v4, TypeScript, React Native, SwiftUI, Compose, Figma, Docs, and JSON
 kento inspect    Inspect a token's resolved value, provenance, and dependents (`--format text|json`)
 kento diff       Semantic diff, blast radius, and SemVer bump (`--fail-on-breaking`, `--format json`)
-kento lint       Enforce design system policy rules (`--deny-warnings`, `--format json`)
+kento lint       Enforce built-in and `.wasm` policy rules (`--deny-warnings`, `--format json`)
 kento format     Canonically format DTCG 2025.10 JSON documents (`--check`)
+kento test       Run declarative token assertions (context parity, WCAG 2.1 contrast, contracts)
+kento import     Import Figma Variables or Tokens Studio JSON into canonical DTCG 2025.10
+kento export     Export resolved single- or multi-mode tokens to Figma Variables JSON
+kento plugin     Scaffold (`new`), fingerprint (`hash`), and verify (`verify`) external `.wasm` plugins
 kento docs       Generate a self-contained static HTML token catalog
 kento watch      Watch token & resolver files and rebuild automatically on change
 kento mcp        Start MCP JSON-RPC 2.0 stdio server for AI coding agents
 kento lsp        Start Language Server (LSP) over stdio for editor diagnostics, completion, hover, and definitions
-kento test       Run token & conformance assertions (planned)
 ```
 
 ## JavaScript / TypeScript / React Native (`@tamesystems/kento`)
@@ -104,11 +116,23 @@ Author custom generators or policy validators in Rust (zero `unsafe` via [`kento
 ```toml
 [targets.scss]
 plugin = "./plugins/scss_generator.wasm"
+sha256 = "e3b0c442..." # optional integrity pin (verified before instantiation)
 output = "dist/scss/_tokens.scss"
 
 [validation]
 strict = true
 plugins = ["./plugins/naming_policy.wasm"]
+
+[validation.checksums]
+"./plugins/naming_policy.wasm" = "e3b0c442..."
+```
+
+Scaffold, fingerprint, and verify plugins with the CLI:
+
+```bash
+kento plugin new ./my-plugin --kind generator
+kento plugin hash ./plugins/scss_generator.wasm
+kento plugin verify --manifest kento.toml
 ```
 
 See [`examples/plugins/scss-generator`](examples/plugins/scss-generator) and [`examples/plugins/naming-policy`](examples/plugins/naming-policy).

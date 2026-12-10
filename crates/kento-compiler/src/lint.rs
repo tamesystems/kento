@@ -134,14 +134,22 @@ pub fn run_project_lints(
 
         for raw_path in &config.validation.plugins {
             let raw_str = raw_path.to_string_lossy();
-            let stripped = raw_str.strip_prefix("wasm:").unwrap_or(&raw_str);
+            let (path_part, inline_sha256) = kento_plugin_wasm::split_plugin_checksum(&raw_str);
+            let stripped = path_part.strip_prefix("wasm:").unwrap_or(path_part);
             let full_path = if std::path::Path::new(stripped).is_absolute() {
                 std::path::PathBuf::from(stripped)
             } else {
                 base_dir.join(stripped)
             };
+            let expected_sha256 = config
+                .validation
+                .checksums
+                .get(raw_str.as_ref())
+                .or_else(|| config.validation.checksums.get(path_part))
+                .map(String::as_str)
+                .or(inline_sha256);
 
-            match kento_plugin_wasm::WasmPlugin::from_file(&full_path) {
+            match kento_plugin_wasm::WasmPlugin::from_file_verified(&full_path, expected_sha256) {
                 Ok(plugin) => diagnostics.extend(plugin.validate(graph, resolved)),
                 Err(err) => diagnostics.push(
                     Diagnostic::error(

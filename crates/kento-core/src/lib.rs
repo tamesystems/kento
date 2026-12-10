@@ -7,7 +7,10 @@ pub mod graph;
 pub mod token;
 pub mod typed;
 
-pub use config::{Config, ProjectConfig, TargetConfig, ValidationConfig};
+pub use config::{
+    Config, ContrastAssertion, ProjectConfig, TargetConfig, TestsConfig, TokenAssertion,
+    ValidationConfig,
+};
 pub use diagnostic::{Diagnostic, DiagnosticCode, Severity};
 pub use graph::TokenGraph;
 pub use token::{

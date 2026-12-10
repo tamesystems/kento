@@ -186,6 +186,7 @@ dependencies = [
  "kento-core",
  "kento-lsp",
  "kento-mcp",
+ "kento-plugin-wasm",
  "kento-resolver",
  "serde",
  "serde_json",

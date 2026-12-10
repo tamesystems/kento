@@ -10,6 +10,10 @@
 //! No filesystem, network, clock, or environment imports are exposed to plugins, and every
 //! invocation is bounded by deterministic `wasmi` instruction fuel.
 
+pub mod sha256;
+
+pub use sha256::{sha256_bytes, sha256_hex};
+
 use kento_core::{Diagnostic, DiagnosticCode, TokenGraph, TokenPath};
 use kento_plugin::{
     GenerateContext, GeneratedFile, Generator, PLUGIN_ABI_VERSION, PluginError,
@@ -27,9 +31,29 @@ pub const DEFAULT_FUEL_LIMIT: u64 = 50_000_000;
 /// Maximum response payload size accepted from a plugin (16 MiB).
 pub const MAX_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
 
+/// Summary of a verified `.wasm` plugin's ABI exports and digest.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginVerification {
+    pub sha256: String,
+    pub abi_version: Option<i32>,
+    pub has_generate: bool,
+    pub has_validate: bool,
+}
+
+/// Splits an inline `path@sha256:<hex>` plugin reference into `(path, Option<hex>)`.
+#[must_use]
+pub fn split_plugin_checksum(spec: &str) -> (&str, Option<&str>) {
+    if let Some((path, digest)) = spec.rsplit_once("@sha256:") {
+        (path, Some(digest.trim()))
+    } else {
+        (spec, None)
+    }
+}
+
 /// A validated, compiled external WebAssembly plugin ready to execute in a fuel-bounded sandbox.
 pub struct WasmPlugin {
     plugin_id: String,
+    sha256: String,
     engine: Engine,
     module: Module,
     fuel_limit: u64,
@@ -38,17 +62,50 @@ pub struct WasmPlugin {
 impl WasmPlugin {
     /// Loads and validates a `.wasm` plugin file from disk.
     pub fn from_file(path: &Path) -> Result<Self, PluginError> {
+        Self::from_file_verified(path, None)
+    }
+
+    /// Loads a `.wasm` plugin file from disk and verifies its SHA-256 digest when provided.
+    pub fn from_file_verified(
+        path: &Path,
+        expected_sha256: Option<&str>,
+    ) -> Result<Self, PluginError> {
         let plugin_id = path.display().to_string();
         let bytes = std::fs::read(path).map_err(|err| PluginError::Generation {
             plugin: plugin_id.clone(),
             message: format!("failed to read WASM plugin: {err}"),
         })?;
-        Self::from_bytes(plugin_id, &bytes)
+        Self::from_bytes_verified(plugin_id, &bytes, expected_sha256)
     }
 
     /// Compiles and validates raw `.wasm` module bytes.
     pub fn from_bytes(plugin_id: impl Into<String>, bytes: &[u8]) -> Result<Self, PluginError> {
+        Self::from_bytes_verified(plugin_id, bytes, None)
+    }
+
+    /// Compiles raw `.wasm` bytes and verifies their SHA-256 digest when `expected_sha256` is set.
+    pub fn from_bytes_verified(
+        plugin_id: impl Into<String>,
+        bytes: &[u8],
+        expected_sha256: Option<&str>,
+    ) -> Result<Self, PluginError> {
         let plugin_id = plugin_id.into();
+        let actual_sha256 = sha256_hex(bytes);
+        if let Some(expected_raw) = expected_sha256 {
+            let normalized = expected_raw
+                .trim()
+                .strip_prefix("sha256:")
+                .unwrap_or(expected_raw.trim())
+                .to_ascii_lowercase();
+            if actual_sha256 != normalized {
+                return Err(PluginError::ChecksumMismatch {
+                    plugin: plugin_id,
+                    expected: normalized,
+                    actual: actual_sha256,
+                });
+            }
+        }
+
         let mut cfg = WasmiConfig::default();
         cfg.consume_fuel(true);
         let engine = Engine::new(&cfg);
@@ -60,9 +117,90 @@ impl WasmPlugin {
 
         Ok(Self {
             plugin_id,
+            sha256: actual_sha256,
             engine,
             module,
             fuel_limit: DEFAULT_FUEL_LIMIT,
+        })
+    }
+
+    /// Returns the lowercase hex SHA-256 digest of the loaded WASM module bytes.
+    #[must_use]
+    pub fn sha256(&self) -> &str {
+        &self.sha256
+    }
+
+    /// Inspects the module's `kento_plugin_v1` exports (`memory`, `kento_alloc`,
+    /// `kento_abi_version`, `kento_generate`, `kento_validate`) inside a sandboxed store.
+    pub fn verify_contract(&self) -> Result<PluginVerification, PluginError> {
+        let mut store = Store::new(&self.engine, ());
+        store
+            .set_fuel(self.fuel_limit)
+            .map_err(|err| PluginError::Generation {
+                plugin: self.plugin_id.clone(),
+                message: format!("failed to set fuel: {err}"),
+            })?;
+
+        let linker = Linker::<()>::new(&self.engine);
+        let instance = linker
+            .instantiate_and_start(&mut store, &self.module)
+            .map_err(|err| self.map_trap(&err, "module instantiation failed"))?;
+
+        let abi_version = if let Ok(abi_fn) =
+            instance.get_typed_func::<(), i32>(&store, "kento_abi_version")
+        {
+            let version = abi_fn
+                .call(&mut store, ())
+                .map_err(|err| self.map_trap(&err, "kento_abi_version failed"))?;
+            if version != PLUGIN_ABI_VERSION {
+                return Err(PluginError::AbiViolation {
+                    plugin: self.plugin_id.clone(),
+                    message: format!(
+                        "unsupported plugin ABI version {version}; host expects {PLUGIN_ABI_VERSION}"
+                    ),
+                });
+            }
+            Some(version)
+        } else {
+            None
+        };
+
+        if instance.get_memory(&store, "memory").is_none() {
+            return Err(PluginError::AbiViolation {
+                plugin: self.plugin_id.clone(),
+                message: "plugin must export linear 'memory'".to_owned(),
+            });
+        }
+        if instance
+            .get_typed_func::<i32, i32>(&store, "kento_alloc")
+            .is_err()
+        {
+            return Err(PluginError::AbiViolation {
+                plugin: self.plugin_id.clone(),
+                message: "plugin missing required export 'kento_alloc(i32) -> i32'".to_owned(),
+            });
+        }
+
+        let has_generate = instance
+            .get_typed_func::<(i32, i32), i64>(&store, "kento_generate")
+            .is_ok();
+        let has_validate = instance
+            .get_typed_func::<(i32, i32), i64>(&store, "kento_validate")
+            .is_ok();
+
+        if !has_generate && !has_validate {
+            return Err(PluginError::AbiViolation {
+                plugin: self.plugin_id.clone(),
+                message: "plugin must export at least one of 'kento_generate' or 'kento_validate'"
+                    .to_owned(),
+            });
+        }
+
+        Ok(PluginVerification {
+            sha256: self.sha256.clone(),
+            abi_version,
+            has_generate,
+            has_validate,
         })
     }
 

@@ -20,6 +20,12 @@ pub enum PluginError {
     FuelExhausted { plugin: String, limit: u64 },
     #[error("plugin '{plugin}' violated ABI contract: {message}")]
     AbiViolation { plugin: String, message: String },
+    #[error("plugin '{plugin}' SHA-256 mismatch: expected {expected}, got {actual}")]
+    ChecksumMismatch {
+        plugin: String,
+        expected: String,
+        actual: String,
+    },
 }
 
 /// An artifact produced by a [`Generator`] plugin.
