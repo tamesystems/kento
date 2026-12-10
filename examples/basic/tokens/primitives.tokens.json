@@ -1,0 +1,91 @@
+{
+  "color": {
+    "$type": "color",
+    "blue": {
+      "$root": {
+        "$description": "Default brand blue",
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [0.145, 0.388, 0.922],
+          "hex": "#2563EB"
+        }
+      },
+      "500": {
+        "$value": {
+          "colorSpace": "oklch",
+          "components": [0.623, 0.214, 259.815]
+        }
+      },
+      "600": {
+        "$description": "Primary brand blue",
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [0.145, 0.388, 0.922],
+          "hex": "#2563EB"
+        }
+      }
+    },
+    "neutral": {
+      "0": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [1.0, 1.0, 1.0],
+          "hex": "#FFFFFF"
+        }
+      },
+      "900": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [0.067, 0.094, 0.153],
+          "hex": "#111827"
+        }
+      }
+    },
+    "shadow": {
+      "ambient": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [0.0, 0.0, 0.0],
+          "alpha": 0.12
+        }
+      }
+    }
+  },
+  "spacing": {
+    "$type": "dimension",
+    "xs": {
+      "$value": { "value": 4, "unit": "px" }
+    },
+    "md": {
+      "$value": { "value": 16, "unit": "px" }
+    }
+  },
+  "font": {
+    "family": {
+      "$type": "fontFamily",
+      "sans": {
+        "$value": ["Inter", "system-ui", "sans-serif"]
+      }
+    },
+    "weight": {
+      "$type": "fontWeight",
+      "medium": {
+        "$value": "medium"
+      }
+    }
+  },
+  "motion": {
+    "duration": {
+      "$type": "duration",
+      "fast": {
+        "$value": { "value": 150, "unit": "ms" }
+      }
+    },
+    "easing": {
+      "$type": "cubicBezier",
+      "standard": {
+        "$value": [0.2, 0.0, 0.0, 1.0]
+      }
+    }
+  }
+}

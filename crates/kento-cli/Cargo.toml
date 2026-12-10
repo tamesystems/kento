@@ -1,0 +1,22 @@
+[package]
+name = "kento-cli"
+description = "Command-line interface for the Kento design token toolchain"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "kento"
+path = "src/main.rs"
+
+[dependencies]
+clap.workspace = true
+kento-compiler.workspace = true
+kento-core.workspace = true
+kento-resolver.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,17 @@
+# Rust / Cargo
+/target
+**/*.rs.bk
+
+# Build artifacts
+/dist
+examples/*/dist
+
+# Tear property-test failure replays
+.tear-failures/
+
+# OS & editors
+.DS_Store
+.vscode/
+.idea/
+*.swp
+*.swo

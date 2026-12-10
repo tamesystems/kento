@@ -1,0 +1,325 @@
+//! DTCG 2025.10 Format parser for JSON design token documents.
+
+pub mod extends;
+pub mod validate;
+
+pub use extends::{expand_extends, merge_token_documents, resolve_json_pointer};
+pub use validate::validate_typed_value;
+
+use kento_core::token::parse_inline_ref;
+use kento_core::{
+    Diagnostic, DiagnosticCode, GroupMetadata, TokenDeprecation, TokenGraph, TokenNode, TokenPath,
+    TokenType, TokenValue,
+};
+use serde_json::{Map, Value};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+/// Output of parsing one or more DTCG token documents.
+#[derive(Debug, Default)]
+pub struct ParseOutput {
+    pub graph: TokenGraph,
+    pub diagnostics: Vec<Diagnostic>,
+}
+
+/// Parses a single DTCG JSON string into an existing [`TokenGraph`], expanding `$extends`
+/// and appending diagnostics.
+pub fn parse_str_into(
+    input: &str,
+    source: Option<&Path>,
+    graph: &mut TokenGraph,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    let mut root: Value = match serde_json::from_str(input) {
+        Ok(v) => v,
+        Err(err) => {
+            let mut diag = Diagnostic::error(
+                DiagnosticCode::InvalidJson,
+                format!("invalid JSON document: {err}"),
+            );
+            if let Some(src) = source {
+                diag = diag.with_source(src);
+            }
+            diagnostics.push(diag);
+            return;
+        }
+    };
+
+    parse_value_into(&mut root, source, graph, diagnostics);
+}
+
+/// Parses an already-deserialized (and optionally pre-merged) DTCG JSON [`Value`]
+/// into an existing [`TokenGraph`], expanding `$extends` group inheritance first.
+pub fn parse_value_into(
+    root: &mut Value,
+    source: Option<&Path>,
+    graph: &mut TokenGraph,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    if !root.is_object() {
+        let mut diag = Diagnostic::error(
+            DiagnosticCode::InvalidJson,
+            "DTCG token document root must be a JSON object",
+        );
+        if let Some(src) = source {
+            diag = diag.with_source(src);
+        }
+        diagnostics.push(diag);
+        return;
+    }
+
+    expand_extends(root, source, diagnostics);
+
+    let Some(obj) = root.as_object() else {
+        return;
+    };
+
+    let src_buf = source.map(Path::to_path_buf);
+    walk_group(obj, None, None, src_buf.as_ref(), graph, diagnostics);
+}
+
+/// Parses a single DTCG JSON string into a new [`ParseOutput`].
+#[must_use]
+pub fn parse_str(input: &str, source: Option<&Path>) -> ParseOutput {
+    let mut output = ParseOutput::default();
+    parse_str_into(input, source, &mut output.graph, &mut output.diagnostics);
+    output
+}
+
+fn walk_group(
+    obj: &Map<String, Value>,
+    prefix: Option<&TokenPath>,
+    inherited_type: Option<TokenType>,
+    source: Option<&PathBuf>,
+    graph: &mut TokenGraph,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    let group_type = parse_type_field(obj, prefix, source, diagnostics).or(inherited_type);
+
+    if let Some(group_path) = prefix {
+        let meta = GroupMetadata {
+            token_type: group_type,
+            description: obj
+                .get("$description")
+                .and_then(Value::as_str)
+                .map(ToOwned::to_owned),
+            deprecated: parse_deprecated_field(obj),
+            extends: obj
+                .get("$extends")
+                .and_then(Value::as_str)
+                .map(ToOwned::to_owned),
+            extensions: parse_extensions_field(obj),
+        };
+        graph.insert_group(group_path.clone(), meta);
+    }
+
+    // Per DTCG 2025.10, a group may declare a `$root` token alongside sibling tokens/subgroups.
+    if let Some(root_val) = obj.get("$root") {
+        let root_path_res = match prefix {
+            Some(parent) => parent.join("$root"),
+            None => TokenPath::parse("$root"),
+        };
+        match root_path_res {
+            Ok(root_path) => {
+                if let Some(root_obj) = root_val.as_object()
+                    && root_obj.contains_key("$value")
+                {
+                    parse_token(root_obj, &root_path, group_type, source, graph, diagnostics);
+                } else {
+                    let mut diag = Diagnostic::error(
+                        DiagnosticCode::InvalidJson,
+                        format!("'$root' at '{root_path}' must be a token object with '$value'"),
+                    )
+                    .with_token_path(root_path.as_str());
+                    if let Some(src) = source {
+                        diag = diag.with_source(src);
+                    }
+                    diagnostics.push(diag);
+                }
+            }
+            Err(err) => {
+                let mut diag = Diagnostic::error(DiagnosticCode::InvalidPath, err.to_string());
+                if let Some(src) = source {
+                    diag = diag.with_source(src);
+                }
+                diagnostics.push(diag);
+            }
+        }
+    }
+
+    for (key, value) in obj {
+        // Group-level DTCG metadata properties start with '$' (`$root` is handled above).
+        if key.starts_with('$') {
+            continue;
+        }
+
+        let path_result = match prefix {
+            Some(parent) => parent.join(key),
+            None => TokenPath::parse(key),
+        };
+
+        let path = match path_result {
+            Ok(p) => p,
+            Err(err) => {
+                let mut diag = Diagnostic::error(DiagnosticCode::InvalidPath, err.to_string());
+                if let Some(src) = source {
+                    diag = diag.with_source(src);
+                }
+                diagnostics.push(diag);
+                continue;
+            }
+        };
+
+        let Some(child_obj) = value.as_object() else {
+            let mut diag = Diagnostic::error(
+                DiagnosticCode::InvalidJson,
+                format!("expected token or group object at '{path}'"),
+            )
+            .with_token_path(path.as_str());
+            if let Some(src) = source {
+                diag = diag.with_source(src);
+            }
+            diagnostics.push(diag);
+            continue;
+        };
+
+        if child_obj.contains_key("$value") {
+            parse_token(child_obj, &path, group_type, source, graph, diagnostics);
+        } else {
+            walk_group(
+                child_obj,
+                Some(&path),
+                group_type,
+                source,
+                graph,
+                diagnostics,
+            );
+        }
+    }
+}
+
+fn parse_token(
+    obj: &Map<String, Value>,
+    path: &TokenPath,
+    inherited_type: Option<TokenType>,
+    source: Option<&PathBuf>,
+    graph: &mut TokenGraph,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    let token_type = parse_type_field(obj, Some(path), source, diagnostics).or(inherited_type);
+    let raw_val = &obj["$value"];
+
+    let value = parse_value(raw_val, path, source, diagnostics);
+
+    let description = obj
+        .get("$description")
+        .and_then(Value::as_str)
+        .map(ToOwned::to_owned);
+
+    let deprecated = parse_deprecated_field(obj);
+    let extensions = parse_extensions_field(obj);
+
+    let node = TokenNode {
+        path: path.clone(),
+        token_type,
+        value,
+        description,
+        deprecated,
+        extensions,
+        source: source.cloned(),
+    };
+
+    if graph.insert(node).is_some() {
+        let mut diag = Diagnostic::warning(
+            DiagnosticCode::DuplicateToken,
+            format!("token '{path}' was redefined; later definition takes precedence"),
+        )
+        .with_token_path(path.as_str());
+        if let Some(src) = source {
+            diag = diag.with_source(src);
+        }
+        diagnostics.push(diag);
+    }
+}
+
+fn parse_deprecated_field(obj: &Map<String, Value>) -> Option<TokenDeprecation> {
+    obj.get("$deprecated").and_then(|v| match v {
+        Value::Bool(b) => Some(TokenDeprecation::Flag(*b)),
+        Value::String(s) => Some(TokenDeprecation::Reason(s.clone())),
+        _ => None,
+    })
+}
+
+fn parse_extensions_field(obj: &Map<String, Value>) -> BTreeMap<String, Value> {
+    obj.get("$extensions")
+        .and_then(Value::as_object)
+        .map_or_else(BTreeMap::new, |m| {
+            m.iter().map(|(k, v)| (k.clone(), v.clone())).collect()
+        })
+}
+
+fn parse_type_field(
+    obj: &Map<String, Value>,
+    path: Option<&TokenPath>,
+    source: Option<&PathBuf>,
+    diagnostics: &mut Vec<Diagnostic>,
+) -> Option<TokenType> {
+    let type_val = obj.get("$type")?;
+    let Some(type_str) = type_val.as_str() else {
+        let mut diag = Diagnostic::error(
+            DiagnosticCode::UnknownType,
+            "$type property must be a string",
+        );
+        if let Some(p) = path {
+            diag = diag.with_token_path(p.as_str());
+        }
+        if let Some(src) = source {
+            diag = diag.with_source(src);
+        }
+        diagnostics.push(diag);
+        return None;
+    };
+
+    if let Some(parsed) = TokenType::from_dtcg_str(type_str) {
+        Some(parsed)
+    } else {
+        let mut diag = Diagnostic::error(
+            DiagnosticCode::UnknownType,
+            format!("unknown DTCG token type '{type_str}'"),
+        );
+        if let Some(p) = path {
+            diag = diag.with_token_path(p.as_str());
+        }
+        if let Some(src) = source {
+            diag = diag.with_source(src);
+        }
+        diagnostics.push(diag);
+        None
+    }
+}
+
+fn parse_value(
+    raw: &Value,
+    path: &TokenPath,
+    source: Option<&PathBuf>,
+    diagnostics: &mut Vec<Diagnostic>,
+) -> TokenValue {
+    if let Some(ref_res) = parse_inline_ref(raw) {
+        match ref_res {
+            Ok(r) => return TokenValue::Alias(r.target().clone()),
+            Err(err) => {
+                let mut diag = Diagnostic::error(
+                    DiagnosticCode::InvalidPath,
+                    format!("invalid token reference: {err}"),
+                )
+                .with_token_path(path.as_str());
+                if let Some(src) = source {
+                    diag = diag.with_source(src);
+                }
+                diagnostics.push(diag);
+            }
+        }
+    }
+
+    TokenValue::Raw(raw.clone())
+}

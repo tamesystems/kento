@@ -1,0 +1,14 @@
+[package]
+name = "kento-color"
+description = "DTCG 2025.10 Color module types, color spaces, and formatting for Kento"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+serde.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,10 @@
+{
+  "color": {
+    "$type": "color",
+    "surface": {
+      "canvas": {
+        "$value": "{color.neutral.0}"
+      }
+    }
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "color": {
+    "$type": "color",
+    "surface": {
+      "canvas": {
+        "$value": "{color.neutral.900}"
+      }
+    },
+    "button": {
+      "primary": {
+        "background": {
+          "$value": "{color.blue.500}"
+        }
+      }
+    }
+  }
+}

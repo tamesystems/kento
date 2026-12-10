@@ -1,0 +1,15 @@
+[package]
+name = "kento-parser"
+description = "DTCG 2025.10 design token document parser for Kento"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+kento-color.workspace = true
+kento-core.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

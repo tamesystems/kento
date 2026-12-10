@@ -1,0 +1,16 @@
+[project]
+name = "acme-design-system"
+spec = "2025.10"
+resolver = "system.resolver.json"
+
+[targets.css]
+plugin = "css"
+output = "dist/css/tokens.css"
+preserve_references = true
+
+[targets.json]
+plugin = "json"
+output = "dist/json/tokens.resolved.json"
+
+[validation]
+strict = true
