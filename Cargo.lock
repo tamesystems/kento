@@ -173,6 +173,7 @@ dependencies = [
  "kento-parser",
  "kento-plugin",
  "kento-resolver",
+ "serde",
  "serde_json",
  "thiserror",
 ]

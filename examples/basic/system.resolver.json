@@ -1,38 +1,52 @@
 {
-  "version": "2025.10",
-  "name": "Acme Design System",
   "description": "DTCG 2025.10 example resolver with light and dark theme modifiers",
+  "modifiers": {
+    "theme": {
+      "contexts": {
+        "dark": [
+          {
+            "$ref": "tokens/themes/dark.tokens.json"
+          }
+        ],
+        "light": [
+          {
+            "$ref": "tokens/themes/light.tokens.json"
+          }
+        ]
+      },
+      "default": "light",
+      "description": "Active color theme"
+    }
+  },
+  "name": "Acme Design System",
+  "resolutionOrder": [
+    {
+      "$ref": "#/sets/primitives"
+    },
+    {
+      "$ref": "#/sets/semantic"
+    },
+    {
+      "$ref": "#/modifiers/theme"
+    }
+  ],
   "sets": {
     "primitives": {
       "description": "Raw primitive tokens",
       "sources": [
-        { "$ref": "tokens/primitives.tokens.json" }
+        {
+          "$ref": "tokens/primitives.tokens.json"
+        }
       ]
     },
     "semantic": {
       "description": "Semantic and composite tokens",
       "sources": [
-        { "$ref": "tokens/semantic.tokens.json" }
+        {
+          "$ref": "tokens/semantic.tokens.json"
+        }
       ]
     }
   },
-  "modifiers": {
-    "theme": {
-      "description": "Active color theme",
-      "contexts": {
-        "light": [
-          { "$ref": "tokens/themes/light.tokens.json" }
-        ],
-        "dark": [
-          { "$ref": "tokens/themes/dark.tokens.json" }
-        ]
-      },
-      "default": "light"
-    }
-  },
-  "resolutionOrder": [
-    { "$ref": "#/sets/primitives" },
-    { "$ref": "#/sets/semantic" },
-    { "$ref": "#/modifiers/theme" }
-  ]
+  "version": "2025.10"
 }

@@ -1,6 +1,9 @@
 use clap::{Parser, Subcommand, ValueEnum};
-use kento_compiler::{CheckOutput, check_project, generate_targets, write_outputs};
-use kento_core::{Config, TokenPath};
+use kento_compiler::{
+    CheckOutput, TokenChangeKind, check_project, diff_snapshots, discover_project_json_files,
+    format_dtcg_str, generate_targets, load_snapshot, run_default_lints, write_outputs,
+};
+use kento_core::{Config, Severity, TokenPath};
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -78,14 +81,54 @@ enum Command {
         #[arg(short, long, value_enum, default_value = "text")]
         format: OutputFormat,
     },
+    /// Compute semantic diffs, blast radius, and suggested `SemVer` bump between two token sources.
+    Diff {
+        /// Base (older) kento.toml, .resolver.json, or .tokens.json file.
+        base: PathBuf,
+        /// Head (newer) kento.toml, .resolver.json, or .tokens.json file.
+        head: PathBuf,
+        /// Shared modifier context override applied to both base and head (`key=value`).
+        #[arg(short = 'c', long = "context")]
+        contexts: Vec<String>,
+        /// Modifier context override applied only to base (`key=value`).
+        #[arg(long = "base-context")]
+        base_contexts: Vec<String>,
+        /// Modifier context override applied only to head (`key=value`).
+        #[arg(long = "head-context")]
+        head_contexts: Vec<String>,
+        /// Exit with status code 1 if any breaking change is detected (for CI gates).
+        #[arg(long)]
+        fail_on_breaking: bool,
+        /// Output format (`text` or `json`).
+        #[arg(short, long, value_enum, default_value = "text")]
+        format: OutputFormat,
+    },
+    /// Run built-in design system policy lints (deprecated references, unused primitives).
+    Lint {
+        /// Path to kento.toml manifest.
+        #[arg(short, long, default_value = "kento.toml")]
+        manifest: PathBuf,
+        /// Modifier context override in `key=value` format (repeatable).
+        #[arg(short = 'c', long = "context")]
+        contexts: Vec<String>,
+        /// Treat warnings as errors (exit non-zero).
+        #[arg(long)]
+        deny_warnings: bool,
+        /// Output format (`text` or `json`).
+        #[arg(short, long, value_enum, default_value = "text")]
+        format: OutputFormat,
+    },
+    /// Canonically format DTCG 2025.10 JSON documents in the project.
+    Format {
+        /// Path to kento.toml manifest.
+        #[arg(short, long, default_value = "kento.toml")]
+        manifest: PathBuf,
+        /// Check whether files are formatted without writing changes (exits 1 if unformatted).
+        #[arg(long)]
+        check: bool,
+    },
     /// Watch token files and rebuild on change (planned).
     Watch,
-    /// Format DTCG token documents (planned).
-    Format,
-    /// Run naming and policy lint rules (planned).
-    Lint,
-    /// Compute semantic diffs and breaking changes between token sets (planned).
-    Diff,
     /// Run token assertions and conformance checks (planned).
     Test,
     /// Generate token catalog documentation (planned).
@@ -114,12 +157,31 @@ fn main() -> ExitCode {
             contexts,
             format,
         } => run_inspect(&token, &manifest, &contexts, format),
-        Command::Watch
-        | Command::Format
-        | Command::Lint
-        | Command::Diff
-        | Command::Test
-        | Command::Docs => {
+        Command::Diff {
+            base,
+            head,
+            contexts,
+            base_contexts,
+            head_contexts,
+            fail_on_breaking,
+            format,
+        } => run_diff(
+            &base,
+            &head,
+            &contexts,
+            &base_contexts,
+            &head_contexts,
+            fail_on_breaking,
+            format,
+        ),
+        Command::Lint {
+            manifest,
+            contexts,
+            deny_warnings,
+            format,
+        } => run_lint(&manifest, &contexts, deny_warnings, format),
+        Command::Format { manifest, check } => run_format(&manifest, check),
+        Command::Watch | Command::Test | Command::Docs => {
             eprintln!("This subcommand is planned for an upcoming phase.");
             ExitCode::FAILURE
         }
@@ -159,6 +221,11 @@ resolver = "system.resolver.json"
 plugin = "css"
 output = "dist/css/tokens.css"
 preserve_references = true
+contexts = true
+
+[targets.typescript]
+plugin = "typescript"
+output = "dist/typescript/tokens.ts"
 
 [targets.json]
 plugin = "json"
@@ -512,4 +579,241 @@ fn run_inspect(
     }
 
     ExitCode::SUCCESS
+}
+
+fn run_diff(
+    base_path: &Path,
+    head_path: &Path,
+    shared_contexts: &[String],
+    base_only: &[String],
+    head_only: &[String],
+    fail_on_breaking: bool,
+    format: OutputFormat,
+) -> ExitCode {
+    let Ok(shared) = parse_contexts(shared_contexts) else {
+        return ExitCode::FAILURE;
+    };
+    let Ok(base_extra) = parse_contexts(base_only) else {
+        return ExitCode::FAILURE;
+    };
+    let Ok(head_extra) = parse_contexts(head_only) else {
+        return ExitCode::FAILURE;
+    };
+
+    let mut base_ctx = shared.clone();
+    base_ctx.extend(base_extra);
+    let mut head_ctx = shared;
+    head_ctx.extend(head_extra);
+
+    let base = match load_snapshot(base_path, &base_ctx, false) {
+        Ok(s) => s,
+        Err(err) => {
+            eprintln!("error loading base '{}': {err}", base_path.display());
+            return ExitCode::FAILURE;
+        }
+    };
+    let head = match load_snapshot(head_path, &head_ctx, false) {
+        Ok(s) => s,
+        Err(err) => {
+            eprintln!("error loading head '{}': {err}", head_path.display());
+            return ExitCode::FAILURE;
+        }
+    };
+
+    if base.error_count() > 0 || head.error_count() > 0 {
+        for diag in &base.diagnostics {
+            eprintln!("base {diag}");
+        }
+        for diag in &head.diagnostics {
+            eprintln!("head {diag}");
+        }
+        eprintln!(
+            "Diff aborted · base has {} error(s), head has {} error(s)",
+            base.error_count(),
+            head.error_count()
+        );
+        return ExitCode::FAILURE;
+    }
+
+    let report = diff_snapshots(&base.graph, &base.resolved, &head.resolved);
+
+    match format {
+        OutputFormat::Json => {
+            if let Ok(json) = serde_json::to_string_pretty(&report) {
+                println!("{json}");
+            }
+        }
+        OutputFormat::Text => print_diff_text(base_path, head_path, &report),
+    }
+
+    if fail_on_breaking && report.has_breaking() {
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
+    }
+}
+
+fn print_diff_text(base_path: &Path, head_path: &Path, report: &kento_compiler::SemanticDiff) {
+    println!(
+        "Design system diff: {} -> {}",
+        base_path.display(),
+        head_path.display()
+    );
+    println!(
+        "  Breaking: {} · Added: {} · Modified: {} · Removed: {} · Deprecated: {}",
+        report.summary.breaking,
+        report.summary.added,
+        report.summary.modified,
+        report.summary.removed,
+        report.summary.deprecated
+    );
+    for change in &report.changes {
+        match &change.kind {
+            TokenChangeKind::Removed {
+                dependent_count, ..
+            } => println!(
+                "  [BREAKING] {} — removed ({dependent_count} dependent token(s))",
+                change.path
+            ),
+            TokenChangeKind::TypeChanged {
+                old_type,
+                new_type,
+                dependent_count,
+                ..
+            } => println!(
+                "  [BREAKING] {} — type changed {:?} -> {:?} ({dependent_count} dependent token(s))",
+                change.path, old_type, new_type
+            ),
+            TokenChangeKind::Added { token_type, .. } => {
+                println!("  [ADDED]    {} ({:?})", change.path, token_type);
+            }
+            TokenChangeKind::ValueChanged {
+                dependent_count, ..
+            } => println!(
+                "  [MODIFIED] {} — value changed ({dependent_count} dependent token(s))",
+                change.path
+            ),
+            TokenChangeKind::Deprecated {
+                reason,
+                dependent_count,
+            } => {
+                let msg = reason.as_deref().unwrap_or("marked deprecated");
+                println!(
+                    "  [DEPREC.]  {} — {msg} ({dependent_count} dependent token(s))",
+                    change.path
+                );
+            }
+            TokenChangeKind::Undeprecated => {
+                println!("  [RESTORED] {} — deprecation removed", change.path);
+            }
+        }
+    }
+    println!("Suggested release bump: {}", report.suggested_bump);
+}
+
+fn run_lint(
+    manifest: &Path,
+    contexts: &[String],
+    deny_warnings: bool,
+    format: OutputFormat,
+) -> ExitCode {
+    let Ok((_config, _base_dir, output)) = load_and_check(manifest, contexts) else {
+        return ExitCode::FAILURE;
+    };
+
+    let lint_diags = run_default_lints(&output.graph, &output.resolved);
+    let mut all_diags = output.diagnostics;
+    all_diags.extend(lint_diags);
+
+    let errors = all_diags
+        .iter()
+        .filter(|d| d.severity == Severity::Error)
+        .count();
+    let warnings = all_diags
+        .iter()
+        .filter(|d| d.severity == Severity::Warning)
+        .count();
+    let infos = all_diags
+        .iter()
+        .filter(|d| d.severity == Severity::Info)
+        .count();
+
+    match format {
+        OutputFormat::Json => {
+            if let Ok(json) = serde_json::to_string_pretty(&all_diags) {
+                println!("{json}");
+            }
+        }
+        OutputFormat::Text => {
+            for diag in &all_diags {
+                println!("{diag}");
+            }
+            println!("Lint complete · {errors} error(s) · {warnings} warning(s) · {infos} info(s)");
+        }
+    }
+
+    if errors > 0 || (deny_warnings && warnings > 0) {
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
+    }
+}
+
+fn run_format(manifest: &Path, check_only: bool) -> ExitCode {
+    let config = match Config::load(manifest) {
+        Ok(c) => c,
+        Err(err) => {
+            eprintln!("error: {err}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let base_dir = manifest
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+
+    let files = discover_project_json_files(&config, base_dir);
+    let mut changed = 0usize;
+
+    for file in &files {
+        let raw = match std::fs::read_to_string(file) {
+            Ok(s) => s,
+            Err(err) => {
+                eprintln!("error: failed to read '{}': {err}", file.display());
+                return ExitCode::FAILURE;
+            }
+        };
+        let formatted = match format_dtcg_str(&raw) {
+            Ok(s) => s,
+            Err(err) => {
+                eprintln!("error: failed to format '{}': {err}", file.display());
+                return ExitCode::FAILURE;
+            }
+        };
+
+        if raw != formatted {
+            changed += 1;
+            if check_only {
+                println!("Would format {}", file.display());
+            } else if let Err(err) = std::fs::write(file, formatted) {
+                eprintln!("error: failed to write '{}': {err}", file.display());
+                return ExitCode::FAILURE;
+            } else {
+                println!("Formatted {}", file.display());
+            }
+        }
+    }
+
+    if check_only {
+        if changed > 0 {
+            eprintln!("{changed} file(s) need formatting");
+            ExitCode::FAILURE
+        } else {
+            println!("All {} file(s) properly formatted", files.len());
+            ExitCode::SUCCESS
+        }
+    } else {
+        println!("Checked {} file(s) · {} formatted", files.len(), changed);
+        ExitCode::SUCCESS
+    }
 }

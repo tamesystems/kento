@@ -7,6 +7,11 @@ resolver = "system.resolver.json"
 plugin = "css"
 output = "dist/css/tokens.css"
 preserve_references = true
+contexts = true
+
+[targets.typescript]
+plugin = "typescript"
+output = "dist/typescript/tokens.ts"
 
 [targets.json]
 plugin = "json"

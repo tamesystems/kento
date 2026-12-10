@@ -1,4 +1,18 @@
-//! End-to-end compilation pipeline and built-in target generators.
+//! End-to-end compilation pipeline, semantic diff, formatting, linting,
+//! and built-in target generators.
+
+pub mod diff;
+pub mod format;
+pub mod lint;
+pub mod typescript;
+
+pub use diff::{
+    ChangeSeverity, DiffSummary, SemVerBump, SemanticDiff, TokenChange, TokenChangeKind,
+    diff_snapshots,
+};
+pub use format::{canonicalize_json, format_dtcg_str};
+pub use lint::{DeprecatedReferenceValidator, UnusedPrimitiveValidator, run_default_lints};
+pub use typescript::TypeScriptGenerator;
 
 use kento_core::{
     Config, Diagnostic, FontFamilyValue, Severity, StrokeStyleValue, TokenGraph, TokenPath,
@@ -6,7 +20,9 @@ use kento_core::{
 };
 use kento_parser::{merge_token_documents, parse_value_into};
 use kento_plugin::{GenerateContext, GeneratedFile, Generator, PluginError};
-use kento_resolver::{ResolutionResult, ResolvedToken, resolve_document_file, resolve_graph};
+use kento_resolver::{
+    ResolutionResult, ResolvedToken, ResolverDocument, resolve_document_file, resolve_graph,
+};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -20,6 +36,8 @@ pub enum CompileError {
         path: PathBuf,
         source: std::io::Error,
     },
+    #[error("failed to load manifest '{0}'")]
+    LoadManifest(String),
     #[error("project manifest must configure either 'project.resolver' or 'project.sources'")]
     NoSourcesConfigured,
     #[error("unknown target plugin '{0}'")]
@@ -58,6 +76,68 @@ impl CheckOutput {
             .filter(|d| d.severity == Severity::Warning)
             .count()
     }
+}
+
+/// Loads a token snapshot from a `kento.toml` manifest, a DTCG `.resolver.json` file,
+/// or a standalone DTCG `.tokens.json` document.
+pub fn load_snapshot(
+    path: &Path,
+    contexts: &BTreeMap<String, String>,
+    strict: bool,
+) -> Result<CheckOutput, CompileError> {
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+    let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+
+    if ext == "toml" {
+        let config = Config::load(path).map_err(|e| CompileError::LoadManifest(e.to_string()))?;
+        let base_dir = path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        return check_project(&config, base_dir, contexts);
+    }
+
+    if file_name.ends_with(".resolver.json") {
+        let run = resolve_document_file(path, contexts, strict);
+        return Ok(CheckOutput {
+            loaded_files: run.loaded_files,
+            active_contexts: run.active_contexts,
+            graph: run.graph,
+            resolved: run.resolution.tokens,
+            diagnostics: run.diagnostics,
+        });
+    }
+
+    let raw = std::fs::read_to_string(path).map_err(|source| CompileError::ReadSource {
+        path: path.to_path_buf(),
+        source,
+    })?;
+    let mut graph = TokenGraph::new();
+    let mut diagnostics = Vec::new();
+    match serde_json::from_str::<Value>(&raw) {
+        Ok(mut val) => parse_value_into(&mut val, Some(path), &mut graph, &mut diagnostics),
+        Err(err) => diagnostics.push(
+            Diagnostic::error(
+                kento_core::DiagnosticCode::InvalidJson,
+                format!("invalid JSON document: {err}"),
+            )
+            .with_source(path),
+        ),
+    }
+
+    let ResolutionResult {
+        tokens: resolved,
+        diagnostics: resolve_diags,
+    } = resolve_graph(&graph, strict);
+    diagnostics.extend(resolve_diags);
+
+    Ok(CheckOutput {
+        loaded_files: 1,
+        active_contexts: BTreeMap::new(),
+        graph,
+        resolved,
+        diagnostics,
+    })
 }
 
 /// Loads all configured token documents (via a DTCG 2025.10 `.resolver.json` or direct
@@ -130,6 +210,30 @@ pub fn check_project(
     })
 }
 
+/// Discovers all JSON token/resolver files belonging to a project (used by `kento format`).
+#[must_use]
+pub fn discover_project_json_files(config: &Config, base_dir: &Path) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    if let Some(resolver_rel) = &config.project.resolver {
+        let resolver_path = base_dir.join(resolver_rel);
+        let resolver_base = resolver_path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(base_dir);
+        files.push(resolver_path.clone());
+        if let Ok(doc) = ResolverDocument::load(&resolver_path) {
+            files.extend(doc.referenced_files(resolver_base));
+        }
+    }
+    for rel in &config.project.sources {
+        let full = base_dir.join(rel);
+        if !files.contains(&full) {
+            files.push(full);
+        }
+    }
+    files
+}
+
 /// Runs all configured target generators and returns the generated artifacts.
 pub fn generate_targets(
     config: &Config,
@@ -149,14 +253,93 @@ pub fn generate_targets(
         };
 
         let files = match target.plugin.as_str() {
-            "css" => CssGenerator.generate(&ctx)?,
+            "css" => {
+                if target.contexts
+                    && let Some(resolver_rel) = &config.project.resolver
+                {
+                    let resolver_path = base_dir.join(resolver_rel);
+                    generate_multi_context_css(
+                        &ctx,
+                        &resolver_path,
+                        &check.active_contexts,
+                        config.validation.strict,
+                    )?
+                } else {
+                    CssGenerator.generate(&ctx)?
+                }
+            }
             "json" => JsonGenerator.generate(&ctx)?,
+            "typescript" => TypeScriptGenerator.generate(&ctx)?,
             other => return Err(CompileError::UnknownPlugin(other.to_owned())),
         };
         outputs.extend(files);
     }
 
     Ok(outputs)
+}
+
+fn generate_multi_context_css(
+    base_ctx: &GenerateContext<'_>,
+    resolver_path: &Path,
+    base_contexts: &BTreeMap<String, String>,
+    strict: bool,
+) -> Result<Vec<GeneratedFile>, CompileError> {
+    let mut base_files = CssGenerator.generate(base_ctx)?;
+    let Ok(doc) = ResolverDocument::load(resolver_path) else {
+        return Ok(base_files);
+    };
+
+    let Some(file) = base_files.first_mut() else {
+        return Ok(base_files);
+    };
+
+    let base_entries = render_css_entries(base_ctx);
+
+    for (mod_name, modifier) in doc.modifiers_in_order() {
+        let active_default = base_contexts
+            .get(&mod_name)
+            .or(modifier.default.as_ref())
+            .cloned();
+
+        for ctx_name in modifier.contexts.keys() {
+            if active_default.as_deref() == Some(ctx_name.as_str()) {
+                continue;
+            }
+
+            let mut override_inputs = base_contexts.clone();
+            override_inputs.insert(mod_name.clone(), ctx_name.clone());
+            let run = resolve_document_file(resolver_path, &override_inputs, strict);
+            if run
+                .diagnostics
+                .iter()
+                .any(|d| d.severity == Severity::Error)
+            {
+                continue;
+            }
+
+            let override_ctx = GenerateContext {
+                graph: &run.graph,
+                resolved: &run.resolution.tokens,
+                target: base_ctx.target,
+            };
+            let override_entries = render_css_entries(&override_ctx);
+
+            let diffs: Vec<(&String, &String)> = override_entries
+                .iter()
+                .filter(|(k, v)| base_entries.get(*k) != Some(*v))
+                .collect();
+
+            if !diffs.is_empty() {
+                let _ = writeln!(file.contents, "\n[data-{mod_name}=\"{ctx_name}\"] {{");
+                for (var_name, css_val) in diffs {
+                    let _ = writeln!(file.contents, "  {var_name}: {css_val};");
+                }
+                file.contents.push_str("}\n");
+            }
+        }
+    }
+
+    Ok(base_files)
 }
 
 /// Writes generated artifacts to disk, creating parent directories as needed.
@@ -187,16 +370,7 @@ impl Generator for CssGenerator {
     fn generate(&self, ctx: &GenerateContext<'_>) -> Result<Vec<GeneratedFile>, PluginError> {
         let mut buf = String::from("/* Generated by Kento — do not edit manually */\n:root {\n");
 
-        for (path, resolved) in ctx.resolved {
-            let var_name = to_css_var(path);
-            let css_val = if ctx.target.preserve_references
-                && let Some(node) = ctx.graph.get(path)
-                && let TokenValue::Alias(alias_target) = &node.value
-            {
-                format!("var({})", to_css_var(alias_target))
-            } else {
-                format_css_value(resolved)
-            };
+        for (var_name, css_val) in render_css_entries(ctx) {
             let _ = writeln!(buf, "  {var_name}: {css_val};");
         }
 
@@ -207,6 +381,23 @@ impl Generator for CssGenerator {
             contents: buf,
         }])
     }
+}
+
+fn render_css_entries(ctx: &GenerateContext<'_>) -> BTreeMap<String, String> {
+    let mut entries = BTreeMap::new();
+    for (path, resolved) in ctx.resolved {
+        let var_name = to_css_var(path);
+        let css_val = if ctx.target.preserve_references
+            && let Some(node) = ctx.graph.get(path)
+            && let TokenValue::Alias(alias_target) = &node.value
+        {
+            format!("var({})", to_css_var(alias_target))
+        } else {
+            format_css_value(resolved)
+        };
+        entries.insert(var_name, css_val);
+    }
+    entries
 }
 
 /// Built-in resolved JSON generator (`plugin = "json"`).
@@ -231,7 +422,7 @@ impl Generator for JsonGenerator {
     }
 }
 
-fn to_css_var(path: &TokenPath) -> String {
+pub(crate) fn to_css_var(path: &TokenPath) -> String {
     let raw = path.as_str();
     let trimmed = raw.strip_suffix(".$root").unwrap_or(raw);
     format!("--{}", trimmed.replace('.', "-"))
@@ -263,7 +454,7 @@ fn format_stroke_style(style: &StrokeStyleValue) -> String {
     }
 }
 
-fn format_css_value(resolved: &ResolvedToken) -> String {
+pub(crate) fn format_css_value(resolved: &ResolvedToken) -> String {
     let Some(typed) = &resolved.typed else {
         return match &resolved.value {
             Value::String(s) => s.clone(),

@@ -215,6 +215,23 @@ impl ColorValue {
         ))
     }
 
+    /// Computes WCAG 2.1 relative luminance (`0.0` for black .. `1.0` for white).
+    pub fn relative_luminance(&self) -> Result<f64, ColorError> {
+        let [r, g, b] = self.to_srgb()?;
+        let lr = srgb_to_linear(r.clamp(0.0, 1.0));
+        let lg = srgb_to_linear(g.clamp(0.0, 1.0));
+        let lb = srgb_to_linear(b.clamp(0.0, 1.0));
+        Ok(0.2126 * lr + 0.7152 * lg + 0.0722 * lb)
+    }
+
+    /// Computes the WCAG 2.1 contrast ratio (`1.0` .. `21.0`) between two opaque colors.
+    pub fn contrast_ratio(&self, other: &Self) -> Result<f64, ColorError> {
+        let l1 = self.relative_luminance()?;
+        let l2 = other.relative_luminance()?;
+        let (lighter, darker) = if l1 >= l2 { (l1, l2) } else { (l2, l1) };
+        Ok((lighter + 0.05) / (darker + 0.05))
+    }
+
     /// Formats the color into a CSS Color 4 representation.
     #[must_use]
     pub fn to_css(&self) -> String {

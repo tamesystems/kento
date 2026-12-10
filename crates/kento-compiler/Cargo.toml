@@ -1,6 +1,6 @@
 [package]
 name = "kento-compiler"
-description = "Compilation pipeline and built-in target generators for Kento"
+description = "Compilation pipeline, semantic diff, formatting, linting, and built-in generators for Kento"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -12,6 +12,7 @@ kento-core.workspace = true
 kento-parser.workspace = true
 kento-plugin.workspace = true
 kento-resolver.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 

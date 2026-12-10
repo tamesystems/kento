@@ -68,6 +68,10 @@ pub struct TargetConfig {
     pub output: PathBuf,
     #[serde(default)]
     pub preserve_references: bool,
+    /// When true and the project uses a DTCG 2025.10 resolver with modifiers,
+    /// emits layered context overrides (e.g. `[data-theme="dark"]`) alongside defaults.
+    #[serde(default)]
+    pub contexts: bool,
 }
 
 /// `[validation]` section of `kento.toml`.

@@ -42,6 +42,9 @@ pub enum DiagnosticCode {
     MissingModifierContext,
     UnresolvedRef,
     CircularRef,
+    DeprecatedReference,
+    UnusedToken,
+    LowContrast,
 }
 
 impl fmt::Display for DiagnosticCode {
@@ -64,6 +67,9 @@ impl fmt::Display for DiagnosticCode {
             Self::MissingModifierContext => "K304",
             Self::UnresolvedRef => "K305",
             Self::CircularRef => "K306",
+            Self::DeprecatedReference => "K401",
+            Self::UnusedToken => "K402",
+            Self::LowContrast => "K403",
         };
         f.write_str(code)
     }

@@ -43,8 +43,18 @@ cargo run -- resolve --manifest examples/basic/kento.toml -c theme=dark
 # Inspect a token and its dependency chain in dark mode
 cargo run -- inspect color.button.primary.background --manifest examples/basic/kento.toml -c theme=dark
 
-# Compile targets (CSS, JSON)
-cargo run -- build --manifest examples/basic/kento.toml -c theme=dark
+# Compile targets (multi-context CSS, TypeScript, JSON)
+cargo run -- build --manifest examples/basic/kento.toml
+
+# Semantic diff across contexts or versions (with SemVer bump & CI gate)
+cargo run -- diff examples/basic/kento.toml examples/basic/kento.toml \
+  --base-context theme=light --head-context theme=dark
+
+# Lint for deprecated references and policy checks
+cargo run -- lint --manifest examples/basic/kento.toml
+
+# Format all DTCG token & resolver JSON files canonically
+cargo run -- format --manifest examples/basic/kento.toml --check
 ```
 
 ## CLI Commands
@@ -53,12 +63,12 @@ cargo run -- build --manifest examples/basic/kento.toml -c theme=dark
 kento init       Initialize a new Kento design token project
 kento check      Parse, validate, and resolve tokens against DTCG 2025.10 (`--format text|json`)
 kento resolve    Resolve a DTCG 2025.10 resolver for any context (`-c key=value`) to JSON
-kento build      Compile tokens into configured target outputs
+kento build      Compile tokens into CSS (single or multi-context), TypeScript, and JSON
 kento inspect    Inspect a token's resolved value, provenance, and dependents (`--format text|json`)
-kento diff       Semantic diff & breaking-change detection (planned)
+kento diff       Semantic diff, blast radius, and SemVer bump (`--fail-on-breaking`, `--format json`)
+kento lint       Enforce design system policy rules (`--deny-warnings`, `--format json`)
+kento format     Canonically format DTCG 2025.10 JSON documents (`--check`)
 kento watch      Rebuild on token file changes (planned)
-kento format     Format token documents (planned)
-kento lint       Enforce design system naming & policy rules (planned)
 kento test       Run token & conformance assertions (planned)
 kento docs       Generate token catalog documentation (planned)
 ```

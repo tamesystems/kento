@@ -71,6 +71,73 @@ impl ResolverDocument {
         Self::parse_str(&raw)
             .map_err(|e| format!("failed to parse resolver '{}': {e}", path.display()))
     }
+
+    /// Returns all modifiers referenced or declared inline in `resolutionOrder`, preserving order.
+    #[must_use]
+    pub fn modifiers_in_order(&self) -> Vec<(String, ResolverModifier)> {
+        let mut out = Vec::new();
+        for item in &self.resolution_order {
+            let Some(obj) = item.as_object() else {
+                continue;
+            };
+            if let Some(ref_str) = obj.get("$ref").and_then(Value::as_str)
+                && let Some(mod_name) = ref_str.strip_prefix("#/modifiers/")
+            {
+                let decoded = decode_pointer_segment(mod_name);
+                if let Some(modifier) = self.modifiers.get(&decoded) {
+                    out.push((decoded, modifier.clone()));
+                }
+            } else if obj.get("type").and_then(Value::as_str) == Some("modifier")
+                && let Some(name) = obj.get("name").and_then(Value::as_str)
+                && let Ok(modifier) = serde_json::from_value::<ResolverModifier>(item.clone())
+            {
+                out.push((name.to_owned(), modifier));
+            }
+        }
+        out
+    }
+
+    /// Returns all unique external file paths referenced by sets and modifiers in this resolver.
+    #[must_use]
+    pub fn referenced_files(&self, base_dir: &Path) -> Vec<PathBuf> {
+        let mut seen = HashSet::new();
+        let mut files = Vec::new();
+        let mut collect = |sources: &[Value]| {
+            for src in sources {
+                if let Some(ref_str) = src.get("$ref").and_then(Value::as_str)
+                    && !ref_str.starts_with('#')
+                {
+                    let file_part = ref_str.split_once('#').map_or(ref_str, |(f, _)| f);
+                    let full = base_dir.join(file_part);
+                    if seen.insert(full.clone()) {
+                        files.push(full);
+                    }
+                }
+            }
+        };
+
+        for set in self.sets.values() {
+            collect(&set.sources);
+        }
+        for modifier in self.modifiers.values() {
+            for sources in modifier.contexts.values() {
+                collect(sources);
+            }
+        }
+        for item in &self.resolution_order {
+            if let Some(sources) = item.get("sources").and_then(Value::as_array) {
+                collect(sources);
+            }
+            if let Some(contexts) = item.get("contexts").and_then(Value::as_object) {
+                for ctx_val in contexts.values() {
+                    if let Some(sources) = ctx_val.as_array() {
+                        collect(sources);
+                    }
+                }
+            }
+        }
+        files
+    }
 }
 
 /// Executes a DTCG 2025.10 `.resolver.json` file against the requested modifier `inputs`
