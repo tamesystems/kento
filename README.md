@@ -1,122 +1,180 @@
 # Kento
 
-**The missing infrastructure for design tokens.**
+A specification-first compiler and toolchain for [DTCG 2025.10](https://www.designtokens.org/) design tokens. Define tokens once, validate them against the full spec, test contrast and theme parity in CI, and compile them into CSS, Tailwind v4, TypeScript, React Native, SwiftUI, Jetpack Compose, Figma Variables, and interactive documentation.
 
-An open-source, specification-first, Rust-powered toolchain for parsing, validating, resolving, querying, and compiling [DTCG 2025.10](https://www.designtokens.org/) design tokens into every platform, tool, and design system surface.
+Written in Rust. Ships as a native CLI and a zero-dependency WebAssembly package (`@tamesystems/kento`) that runs in Node, Bun, browsers, and Figma plugins.
 
 > In traditional Japanese woodblock printing (*ukiyo-e*), the **kento** is the carved registration notch that locks every color pass and layer into exact alignment.
 
----
+## What you get
 
-## Architecture
+- **Full DTCG 2025.10 compliance.** Parses Format (`$value`, `$type` inheritance, `$root`, `$extends`, `$deprecated`), all 14 Color spaces with CSS Color 4 OKLCH gamut mapping, and `.resolver.json` multi-context resolution (`sets`, `modifiers`, `contexts`, `resolutionOrder`).
+- **Typed dependency graph, not flat JSON.** Every alias (`{color.blue}` and `{ "$ref": "#/..." }`) is tracked in a graph, so you can inspect lineage, measure blast radius before removing a primitive, and compute exact SemVer bumps.
+- **9 built-in platform targets.** Compile to CSS custom properties (with `@layer` and `[data-theme="dark"]` overrides), Tailwind v4 `@theme`, TypeScript, React Native `StyleSheet`, SwiftUI, Kotlin / Jetpack Compose, Figma Variables JSON, static multi-context HTML docs, and canonical JSON.
+- **Declarative token tests for CI.** Assert WCAG 2.1 contrast ratios across every theme, verify token parity across contexts, and enforce required semantic contracts with `kento test`.
+- **Semantic diffs & PR impact comments.** Catch breaking removals and type changes before merge, compute suggested SemVer bumps, and post deduplicated Markdown PR reports with the bundled GitHub Action.
+- **Bidirectional Figma & Tokens Studio interop.** Import Figma Variables or legacy Tokens Studio exports into canonical DTCG 2025.10 in one command, or export multi-mode tokens straight back to Figma.
+- **Sandboxed `.wasm` plugins.** Extend Kento with custom generators or lint validators written in Rust (`kento-plugin-sdk`, zero `unsafe`) or any language targeting `wasm32-unknown-unknown`—executed with zero filesystem/network access, fuel metering, and optional SHA-256 pinning.
+- **Built for editors and AI agents.** Ships an LSP server (`kento lsp` + VS Code / Cursor extension) and a stdio MCP server (`kento mcp`) so coding agents query your real token graph instead of guessing hex codes.
 
-Kento models design tokens as a **typed, contextual dependency graph** rather than flat JSON objects undergoing ad-hoc string transforms.
+## Install
 
-| Crate | Responsibility |
-| :--- | :--- |
-| [`kento-core`](crates/kento-core) | Canonical token model, typed dependency graph, diagnostics, and `kento.toml` config |
-| [`kento-color`](crates/kento-color) | DTCG Color module types, color spaces, validation, and conversions |
-| [`kento-parser`](crates/kento-parser) | DTCG 2025.10 Format parser (`$value`, `$type` inheritance, aliases, extensions) |
-| [`kento-resolver`](crates/kento-resolver) | Alias, group, and contextual resolution with cycle detection |
-| [`kento-plugin`](crates/kento-plugin) | Extensible generator/validator traits and `kento_plugin_v1` WASM ABI wire types |
-| [`kento-plugin-sdk`](crates/kento-plugin-sdk) | Zero-`unsafe` Rust SDK (`kento_generator!`, `kento_validator!`) for authoring portable `.wasm` plugins |
-| [`kento-plugin-wasm`](crates/kento-plugin-wasm) | Sandboxed, fuel-metered (`wasmi`) host for external `.wasm` plugins |
-| [`kento-compiler`](crates/kento-compiler) | End-to-end compilation pipeline, semantic diff, formatter, lints, watch engine, and built-in generators |
-| [`kento-wasm`](crates/kento-wasm) | Portable `wasm-bindgen` WebAssembly & in-memory JSON runtime (`wasm32-unknown-unknown`) |
-| [`kento-mcp`](crates/kento-mcp) | AI-native Model Context Protocol (MCP) JSON-RPC 2.0 server for coding agents |
-| [`kento-lsp`](crates/kento-lsp) | Language Server Protocol (LSP) server for VS Code, Cursor, Zed, and Neovim |
-| [`kento-conformance`](crates/kento-conformance) | DTCG 2025.10 conformance suite + Tear (`tear-pbt`) property tests |
-| [`kento-cli`](crates/kento-cli) | `kento` developer CLI |
+### npm / Bun / pnpm (no Rust required)
 
----
+`@tamesystems/kento` bundles the WebAssembly compiler core and the `kento` CLI for Node 18+, Bun, browsers, and Figma plugins:
 
-## Quick Start
-
-```bash
-# Run tests and conformance suite
-cargo test
-
-# Validate the example design system (default `theme=light` context)
-cargo run -- check --manifest examples/basic/kento.toml
-
-# Validate with machine-readable JSON diagnostics
-cargo run -- check --manifest examples/basic/kento.toml --format json
-
-# Resolve the design system for `theme=dark` as canonical JSON
-cargo run -- resolve --manifest examples/basic/kento.toml -c theme=dark
-
-# Inspect a token and its dependency chain in dark mode
-cargo run -- inspect color.button.primary.background --manifest examples/basic/kento.toml -c theme=dark
-
-# Compile targets (multi-context CSS, TypeScript, JSON)
-cargo run -- build --manifest examples/basic/kento.toml
-
-# Semantic diff across contexts or versions (with SemVer bump & CI gate)
-cargo run -- diff examples/basic/kento.toml examples/basic/kento.toml \
-  --base-context theme=light --head-context theme=dark
-
-# Lint for deprecated references and policy checks
-cargo run -- lint --manifest examples/basic/kento.toml
-
-# Format all DTCG token & resolver JSON files canonically
-cargo run -- format --manifest examples/basic/kento.toml --check
-
-# Run declarative token tests (context parity, WCAG contrast, required contracts)
-cargo run -- test --manifest examples/basic/kento.toml
-
-# Export resolved multi-mode tokens to Figma Variables JSON
-cargo run -- export figma --manifest examples/basic/kento.toml --all-contexts --preserve-references -o dist/figma.json
-
-# Import Figma Variables or Tokens Studio JSON into canonical DTCG 2025.10
-cargo run -- import figma dist/figma.json --out ./imported-design-system
+```sh
+npm install --save-dev @tamesystems/kento   # or: bun add -d / pnpm add -D @tamesystems/kento
 ```
 
-## CLI Commands
+Run it with `npx kento` (or install globally with `npm install --global @tamesystems/kento`).
 
-```text
-kento init       Initialize a new Kento design token project
-kento check      Parse, validate, and resolve tokens against DTCG 2025.10 (`--format text|json`)
-kento resolve    Resolve a DTCG 2025.10 resolver for any context (`-c key=value`) to JSON
-kento build      Compile tokens into CSS, Tailwind v4, TypeScript, React Native, SwiftUI, Compose, Figma, Docs, and JSON
-kento inspect    Inspect a token's resolved value, provenance, and dependents (`--format text|json`)
-kento diff       Semantic diff, blast radius, and SemVer bump (`--fail-on-breaking`, `--format json`)
-kento lint       Enforce built-in and `.wasm` policy rules (`--deny-warnings`, `--format json`)
-kento format     Canonically format DTCG 2025.10 JSON documents (`--check`)
-kento test       Run declarative token assertions (context parity, WCAG 2.1 contrast, contracts)
-kento import     Import Figma Variables or Tokens Studio JSON into canonical DTCG 2025.10
-kento export     Export resolved single- or multi-mode tokens to Figma Variables JSON
-kento plugin     Scaffold (`new`), fingerprint (`hash`), and verify (`verify`) external `.wasm` plugins
-kento docs       Generate a self-contained static HTML token catalog
-kento watch      Watch token & resolver files and rebuild automatically on change
-kento mcp        Start MCP JSON-RPC 2.0 stdio server for AI coding agents
-kento lsp        Start Language Server (LSP) over stdio for editor diagnostics, completion, hover, and definitions
+### Native CLI (Rust / Prebuilt Binaries)
+
+Download prebuilt binaries for macOS, Linux, and Windows from [GitHub Releases](https://github.com/tamesystems/kento/releases) (with `SHA256SUMS.txt`), or install with Cargo (Rust 1.98+):
+
+```sh
+cargo install --locked kento-cli
 ```
 
-## JavaScript / TypeScript / React Native (`@tamesystems/kento`)
+## Quick start
 
-No Rust installation required — [`packages/kento`](packages/kento) ships the WebAssembly compiler core + `npx kento` CLI:
+### 1. Create a project (or import an existing one)
 
-```bash
-# Build the WASM bundle and run the Node test suite
-npm --prefix packages/kento run build:wasm
-npm --prefix packages/kento test
+Start a new DTCG 2025.10 project:
+
+```sh
+npx kento init --name acme-design-system
 ```
+
+Or migrate an existing Figma Variables or Tokens Studio export directly into canonical DTCG 2025.10 + `system.resolver.json`:
+
+```sh
+npx kento import figma figma-variables.json --out ./design-system
+npx kento import tokens-studio tokens.json --out ./design-system
+```
+
+### 2. Configure targets and assertions in `kento.toml`
+
+```toml
+[project]
+name = "acme-design-system"
+spec = "2025.10"
+resolver = "system.resolver.json"
+
+[targets.css]
+plugin = "css"
+output = "dist/css/tokens.css"
+preserve_references = true
+contexts = true
+layer = "tokens"
+
+[targets.tailwind]
+plugin = "tailwind"
+output = "dist/css/theme.css"
+contexts = true
+
+[targets.react_native]
+plugin = "react-native"
+output = "dist/react-native/tokens.ts"
+contexts = true
+rem_base = 16.0
+
+[targets.swift]
+plugin = "swift"
+output = "dist/ios/KentoTokens.swift"
+
+[targets.kotlin]
+plugin = "kotlin"
+output = "dist/android/KentoTokens.kt"
+
+[validation]
+strict = true
+
+[tests]
+all_contexts = true
+no_deprecated_refs = true
+
+[[tests.contrast]]
+name = "Primary button label meets WCAG AA"
+foreground = "color.button.primary.foreground"
+background = "color.button.primary.background"
+min_ratio = 4.5
+contexts = ["theme=light"]
+
+[[tests.require]]
+path = "color.button.primary.background"
+type = "color"
+not_deprecated = true
+```
+
+### 3. Validate, test, build, and inspect
+
+```sh
+kento check                                  # validate DTCG 2025.10 schema, colors, and aliases
+kento test                                   # run contrast, contract, and multi-context parity assertions
+kento build                                  # compile all configured targets
+kento watch                                  # rebuild automatically when token files change
+kento inspect color.button.primary.background -c theme=dark
+kento docs -o dist/docs/index.html           # generate an interactive multi-theme HTML catalog
+```
+
+### 4. Gate pull requests in CI
+
+Compare contexts or git revisions, compute the SemVer bump, and fail CI on breaking changes:
+
+```sh
+kento diff main/kento.toml kento.toml --fail-on-breaking --format markdown
+```
+
+Or drop the reusable GitHub Action into `.github/workflows/tokens.yml` to validate tokens, run WCAG contrast assertions, and post a deduplicated PR impact comment automatically:
+
+```yaml
+- uses: tamesystems/kento@v0.1.0
+  with:
+    manifest: kento.toml
+    base-ref: origin/main
+    fail-on-breaking: true
+```
+
+## Use from TypeScript, Browsers & Figma Plugins
+
+Import `@tamesystems/kento` in browsers or Figma plugins (call `await init()` once), or import `@tamesystems/kento/node` in Node/Bun for synchronous zero-setup calls:
 
 ```ts
-import { init, compileCss, compileReactNative } from "@tamesystems/kento";
+import { init, compileCss, compileReactNative, checkColorContrast } from "@tamesystems/kento";
 
 await init();
+
+const css = compileCss(tokens, { preserveReferences: true });
 const rn = compileReactNative(tokens);
+const contrast = checkColorContrast(
+  { colorSpace: "srgb", components: [1, 1, 1] },
+  { colorSpace: "srgb", components: [0.145, 0.388, 0.922] },
+);
+// { ok: true, ratio: 5.17, aa_normal: true, aa_large: true, aaa_normal: false, aaa_large: true }
 ```
+
+## AI Agents (MCP) & Editors (LSP)
+
+- **AI coding agents:** Run `kento mcp --manifest kento.toml` as a stdio MCP server so agents can search tokens, inspect resolved values per theme, check WCAG contrast, and avoid hardcoding raw hex values.
+- **VS Code & Cursor:** Use the extension in [`editors/vscode`](editors/vscode) (backed by `kento lsp`) for live diagnostics, `{alias}` autocomplete, hover previews, and go-to-definition on `*.tokens.json` and `*.resolver.json`.
+- **Browser Playground:** Try Kento client-side in [`apps/playground`](apps/playground).
 
 ## Portable WASM Plugins
 
-Author custom generators or policy validators in Rust (zero `unsafe` via [`kento-plugin-sdk`](crates/kento-plugin-sdk)) or any language compiling to `wasm32-unknown-unknown` — executed inside a fuel-metered `wasmi` sandbox with zero filesystem or network access:
+Extend `kento build` and `kento lint` with sandboxed `.wasm` generators or validators (zero host imports, fuel-metered, optional SHA-256 integrity pinning):
+
+```sh
+kento plugin new ./my-plugin --kind generator
+kento plugin hash ./plugins/my_plugin.wasm
+kento plugin verify --manifest kento.toml
+```
 
 ```toml
 [targets.scss]
 plugin = "./plugins/scss_generator.wasm"
-sha256 = "e3b0c442..." # optional integrity pin (verified before instantiation)
+sha256 = "e3b0c442..."
 output = "dist/scss/_tokens.scss"
 
 [validation]
@@ -127,22 +185,54 @@ plugins = ["./plugins/naming_policy.wasm"]
 "./plugins/naming_policy.wasm" = "e3b0c442..."
 ```
 
-Scaffold, fingerprint, and verify plugins with the CLI:
-
-```bash
-kento plugin new ./my-plugin --kind generator
-kento plugin hash ./plugins/scss_generator.wasm
-kento plugin verify --manifest kento.toml
-```
-
 See [`examples/plugins/scss-generator`](examples/plugins/scss-generator) and [`examples/plugins/naming-policy`](examples/plugins/naming-policy).
 
-## GitHub Action, Editor Extension & Browser Playground
+## CLI Reference
 
-- **GitHub Action ([`action.yml`](action.yml)):** Validate tokens, run WCAG contrast assertions (`kento test --format markdown`), lint policies, and post deduplicated semantic diff PR impact comments (`--fail-on-breaking`, `--deny-warnings`).
-- **VS Code & Cursor Extension ([`editors/vscode`](editors/vscode)):** Wraps `kento lsp` for inline diagnostics, `{alias}` autocomplete, hover previews, and go-to-definition across `*.tokens.json` and `*.resolver.json`.
-- **Browser Playground ([`apps/playground`](apps/playground)):** Zero-backend client-side DTCG 2025.10 / Figma / Tokens Studio playground powered by `@tamesystems/kento` WebAssembly.
+```text
+kento init       Scaffold a new Kento design token project
+kento check      Validate tokens and resolver against DTCG 2025.10 (--format text|json|markdown)
+kento resolve    Resolve tokens for any modifier context (-c key=value) to JSON
+kento build      Compile tokens into all configured platform targets
+kento test       Run declarative contrast, parity, and contract assertions (--format text|json|markdown)
+kento diff       Semantic diff, blast radius, and SemVer bump (--fail-on-breaking, --format text|json|markdown)
+kento lint       Enforce built-in and .wasm policy rules (--deny-warnings, --format text|json|markdown)
+kento format     Canonically format DTCG 2025.10 JSON files (--check)
+kento inspect    Inspect resolved value, alias chain, and transitive dependents
+kento import     Import Figma Variables or Tokens Studio JSON into DTCG 2025.10
+kento export     Export resolved single- or multi-mode tokens to Figma Variables JSON
+kento plugin     Scaffold (new), fingerprint (hash), and verify (verify) external .wasm plugins
+kento docs       Generate a self-contained interactive multi-theme HTML token catalog
+kento watch      Watch token and resolver files and rebuild automatically
+kento mcp        Start stdio MCP server for AI coding agents
+kento lsp        Start stdio Language Server for editors
+```
+
+## Contributing & Architecture
+
+Building from source, running the Tear property-based conformance suite, and workspace crate layout are documented in [`CONTRIBUTING.md`](CONTRIBUTING.md). Security reporting and the WASM plugin sandbox model are covered in [`SECURITY.md`](SECURITY.md).
+
+<details>
+<summary>Workspace crates</summary>
+
+| Crate | Responsibility |
+| :--- | :--- |
+| [`kento-core`](crates/kento-core) | Canonical token model, typed dependency graph, diagnostics, and `kento.toml` config |
+| [`kento-color`](crates/kento-color) | All 14 DTCG Color spaces, CSS Color 4 gamut mapping, and WCAG 2.1 contrast |
+| [`kento-parser`](crates/kento-parser) | DTCG 2025.10 Format parser (`$value`, `$type` inheritance, `$extends`, `$root`) |
+| [`kento-resolver`](crates/kento-resolver) | DTCG 2025.10 Resolver (`sets`, `modifiers`, `contexts`) and alias resolution |
+| [`kento-plugin`](crates/kento-plugin) | Generator/validator traits and `kento_plugin_v1` WASM ABI wire types |
+| [`kento-plugin-sdk`](crates/kento-plugin-sdk) | Zero-`unsafe` Rust SDK (`kento_generator!`, `kento_validator!`) |
+| [`kento-plugin-wasm`](crates/kento-plugin-wasm) | Sandboxed, fuel-metered (`wasmi`) WASM host with SHA-256 verification |
+| [`kento-compiler`](crates/kento-compiler) | Compilation pipeline, 9 built-in targets, diff, test runner, lint, interop, docs, watch |
+| [`kento-wasm`](crates/kento-wasm) | Portable `wasm-bindgen` WebAssembly & in-memory runtime (`wasm32-unknown-unknown`) |
+| [`kento-mcp`](crates/kento-mcp) | Model Context Protocol (MCP) JSON-RPC 2.0 server |
+| [`kento-lsp`](crates/kento-lsp) | Language Server Protocol (LSP) server |
+| [`kento-conformance`](crates/kento-conformance) | DTCG 2025.10 conformance suite + Tear (`tear-pbt`) property & fuzz tests |
+| [`kento-cli`](crates/kento-cli) | `kento` CLI binary |
+
+</details>
 
 ## License
 
-Dual-licensed under MIT or Apache-2.0.
+Dual-licensed under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE).
