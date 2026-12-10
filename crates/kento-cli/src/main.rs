@@ -2,9 +2,10 @@ use clap::{Parser, Subcommand, ValueEnum};
 use kento_compiler::{
     CheckOutput, TokenChangeKind, WatchEngine, check_project, collect_watch_paths, diff_snapshots,
     discover_project_json_files, format_dtcg_str, generate_targets, load_snapshot,
-    run_default_lints, snapshot_files, write_outputs,
+    render_html_catalog, run_default_lints, snapshot_files, write_outputs,
 };
 use kento_core::{Config, Severity, TokenPath};
+use kento_lsp::LspServer;
 use kento_mcp::McpServer;
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -148,10 +149,26 @@ enum Command {
         #[arg(short, long, default_value = "kento.toml")]
         manifest: PathBuf,
     },
+    /// Start the Kento Language Server (LSP) over stdio for VS Code, Cursor, Zed, and Neovim.
+    Lsp {
+        /// Optional path to kento.toml manifest for workspace cross-file resolution.
+        #[arg(short, long)]
+        manifest: Option<PathBuf>,
+    },
+    /// Generate a self-contained static HTML design token catalog.
+    Docs {
+        /// Path to kento.toml manifest.
+        #[arg(short, long, default_value = "kento.toml")]
+        manifest: PathBuf,
+        /// Modifier context override in `key=value` format (repeatable).
+        #[arg(short = 'c', long = "context")]
+        contexts: Vec<String>,
+        /// Output HTML file path.
+        #[arg(short, long, default_value = "dist/docs/index.html")]
+        output: PathBuf,
+    },
     /// Run token assertions and conformance checks (planned).
     Test,
-    /// Generate token catalog documentation (planned).
-    Docs,
 }
 
 fn main() -> ExitCode {
@@ -206,7 +223,13 @@ fn main() -> ExitCode {
             interval_ms,
         } => run_watch(&manifest, &contexts, interval_ms),
         Command::Mcp { manifest } => run_mcp(&manifest),
-        Command::Test | Command::Docs => {
+        Command::Lsp { manifest } => run_lsp(manifest),
+        Command::Docs {
+            manifest,
+            contexts,
+            output,
+        } => run_docs(&manifest, &contexts, &output),
+        Command::Test => {
             eprintln!("This subcommand is planned for an upcoming phase.");
             ExitCode::FAILURE
         }
@@ -881,4 +904,58 @@ fn run_mcp(manifest: &Path) -> ExitCode {
     } else {
         ExitCode::SUCCESS
     }
+}
+
+fn run_lsp(manifest: Option<PathBuf>) -> ExitCode {
+    let mut server = LspServer::new(manifest);
+    if let Err(err) = server.serve_stdio() {
+        eprintln!("error: LSP stdio loop failed: {err}");
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
+    }
+}
+
+fn run_docs(manifest: &Path, contexts: &[String], output_path: &Path) -> ExitCode {
+    let Ok((config, base_dir, output)) = load_and_check(manifest, contexts) else {
+        return ExitCode::FAILURE;
+    };
+
+    for diag in &output.diagnostics {
+        eprintln!("{diag}");
+    }
+    if output.error_count() > 0 {
+        eprintln!("Docs aborted · {} error(s)", output.error_count());
+        return ExitCode::FAILURE;
+    }
+
+    let html = render_html_catalog(
+        &config.project.name,
+        &output.graph,
+        &output.resolved,
+        &output.active_contexts,
+    );
+
+    let dest = if output_path.is_absolute() {
+        output_path.to_path_buf()
+    } else {
+        base_dir.join(output_path)
+    };
+    if let Some(parent) = dest.parent()
+        && let Err(err) = std::fs::create_dir_all(parent)
+    {
+        eprintln!("error: failed to create docs directory: {err}");
+        return ExitCode::FAILURE;
+    }
+    if let Err(err) = std::fs::write(&dest, html) {
+        eprintln!("error: failed to write '{}': {err}", dest.display());
+        return ExitCode::FAILURE;
+    }
+
+    println!(
+        "Generated token catalog ({} tokens) -> {}",
+        output.resolved.len(),
+        dest.display()
+    );
+    ExitCode::SUCCESS
 }

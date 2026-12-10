@@ -10,7 +10,8 @@ pub use project::{
 
 use kento_color::ColorValue;
 use kento_compiler::{
-    CssGenerator, ReactNativeGenerator, TypeScriptGenerator, diff_snapshots, format_dtcg_str,
+    CssGenerator, DocsGenerator, KotlinGenerator, ReactNativeGenerator, SwiftGenerator,
+    TailwindGenerator, TypeScriptGenerator, diff_snapshots, format_dtcg_str,
 };
 use kento_core::{Diagnostic, Severity, TargetConfig, TokenPath};
 use kento_parser::parse_str;
@@ -203,6 +204,68 @@ pub fn compile_typescript_json(tokens_json: &str) -> String {
 #[must_use]
 #[wasm_bindgen(js_name = compileReactNative)]
 pub fn compile_react_native_json(tokens_json: &str) -> String {
+    compile_single_target(
+        tokens_json,
+        "react-native",
+        "tokens.rn.ts",
+        false,
+        &ReactNativeGenerator,
+    )
+}
+
+/// Compiles a DTCG JSON string directly to Tailwind CSS v4 `@theme` custom properties.
+#[must_use]
+#[wasm_bindgen(js_name = compileTailwind)]
+pub fn compile_tailwind_json(tokens_json: &str, preserve_references: bool) -> String {
+    compile_single_target(
+        tokens_json,
+        "tailwind",
+        "tokens.tailwind.css",
+        preserve_references,
+        &TailwindGenerator,
+    )
+}
+
+/// Compiles a DTCG JSON string directly to `SwiftUI` `Color`/`CGFloat`/`Font` tokens.
+#[must_use]
+#[wasm_bindgen(js_name = compileSwift)]
+pub fn compile_swift_json(tokens_json: &str) -> String {
+    compile_single_target(
+        tokens_json,
+        "swift",
+        "KentoTokens.swift",
+        false,
+        &SwiftGenerator,
+    )
+}
+
+/// Compiles a DTCG JSON string directly to Kotlin / Jetpack Compose tokens.
+#[must_use]
+#[wasm_bindgen(js_name = compileKotlin)]
+pub fn compile_kotlin_json(tokens_json: &str) -> String {
+    compile_single_target(
+        tokens_json,
+        "kotlin",
+        "KentoTokens.kt",
+        false,
+        &KotlinGenerator,
+    )
+}
+
+/// Compiles a DTCG JSON string directly to a self-contained static HTML token catalog.
+#[must_use]
+#[wasm_bindgen(js_name = compileDocs)]
+pub fn compile_docs_json(tokens_json: &str) -> String {
+    compile_single_target(tokens_json, "docs", "index.html", false, &DocsGenerator)
+}
+
+fn compile_single_target<G: Generator>(
+    tokens_json: &str,
+    plugin: &str,
+    output_name: &str,
+    preserve_references: bool,
+    generator: &G,
+) -> String {
     let parsed = parse_str(tokens_json, None);
     let resolved = resolve_graph(&parsed.graph, false);
     let mut diagnostics = parsed.diagnostics;
@@ -219,9 +282,9 @@ pub fn compile_react_native_json(tokens_json: &str) -> String {
     }
 
     let target = TargetConfig {
-        plugin: "react-native".to_owned(),
-        output: PathBuf::from("tokens.rn.ts"),
-        preserve_references: false,
+        plugin: plugin.to_owned(),
+        output: PathBuf::from(output_name),
+        preserve_references,
         contexts: false,
     };
     let ctx = GenerateContext {
@@ -229,7 +292,7 @@ pub fn compile_react_native_json(tokens_json: &str) -> String {
         resolved: &resolved.tokens,
         target: &target,
     };
-    let output = ReactNativeGenerator
+    let output = generator
         .generate(&ctx)
         .ok()
         .and_then(|mut v| v.pop())

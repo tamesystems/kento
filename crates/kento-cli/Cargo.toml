@@ -14,6 +14,7 @@ path = "src/main.rs"
 clap.workspace = true
 kento-compiler.workspace = true
 kento-core.workspace = true
+kento-lsp.workspace = true
 kento-mcp.workspace = true
 kento-resolver.workspace = true
 serde.workspace = true

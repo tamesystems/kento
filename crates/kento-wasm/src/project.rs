@@ -2,8 +2,9 @@
 //! and the zero-Rust `@tamesystems/kento` Node CLI.
 
 use kento_compiler::{
-    CssGenerator, JsonGenerator, ReactNativeGenerator, TypeScriptGenerator, diff_snapshots,
-    react_native, run_default_lints,
+    CssGenerator, DocsGenerator, JsonGenerator, KotlinGenerator, ReactNativeGenerator,
+    SwiftGenerator, TailwindGenerator, TypeScriptGenerator, diff_snapshots, react_native,
+    run_default_lints,
 };
 use kento_core::{Config, Diagnostic, DiagnosticCode, Severity, TokenGraph, TokenPath, TokenValue};
 use kento_parser::{merge_token_documents, parse_value_into};
@@ -353,6 +354,10 @@ fn generate_virtual_target(
         }
         "json" => JsonGenerator.generate(ctx),
         "typescript" => TypeScriptGenerator.generate(ctx),
+        "tailwind" | "tailwindcss" => TailwindGenerator.generate(ctx),
+        "swift" | "swiftui" => SwiftGenerator.generate(ctx),
+        "kotlin" | "compose" => KotlinGenerator.generate(ctx),
+        "docs" | "documentation" | "html" => DocsGenerator.generate(ctx),
         "react-native" | "react-native-stylesheet" => {
             if ctx.target.contexts
                 && let Some(resolver_rel) = &config.project.resolver

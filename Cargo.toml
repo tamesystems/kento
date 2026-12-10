@@ -9,6 +9,7 @@ members = [
     "crates/kento-compiler",
     "crates/kento-wasm",
     "crates/kento-mcp",
+    "crates/kento-lsp",
     "crates/kento-conformance",
     "crates/kento-cli",
 ]
@@ -36,6 +37,7 @@ kento-plugin = { path = "crates/kento-plugin" }
 kento-compiler = { path = "crates/kento-compiler" }
 kento-wasm = { path = "crates/kento-wasm" }
 kento-mcp = { path = "crates/kento-mcp" }
+kento-lsp = { path = "crates/kento-lsp" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

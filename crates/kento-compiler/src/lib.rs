@@ -2,9 +2,13 @@
 //! and built-in target generators.
 
 pub mod diff;
+pub mod docs;
 pub mod format;
+pub mod kotlin;
 pub mod lint;
 pub mod react_native;
+pub mod swift;
+pub mod tailwind;
 pub mod typescript;
 pub mod watch;
 
@@ -12,9 +16,13 @@ pub use diff::{
     ChangeSeverity, DiffSummary, SemVerBump, SemanticDiff, TokenChange, TokenChangeKind,
     diff_snapshots,
 };
+pub use docs::{DocsGenerator, html_escape, render_html_catalog};
 pub use format::{canonicalize_json, format_dtcg_str};
+pub use kotlin::KotlinGenerator;
 pub use lint::{DeprecatedReferenceValidator, UnusedPrimitiveValidator, run_default_lints};
 pub use react_native::ReactNativeGenerator;
+pub use swift::SwiftGenerator;
+pub use tailwind::TailwindGenerator;
 pub use typescript::TypeScriptGenerator;
 pub use watch::{WatchDiff, WatchEngine, collect_watch_paths, fnv1a_64, snapshot_files};
 
@@ -274,6 +282,24 @@ pub fn generate_targets(
             }
             "json" => JsonGenerator.generate(&ctx)?,
             "typescript" => TypeScriptGenerator.generate(&ctx)?,
+            "tailwind" | "tailwindcss" => {
+                if target.contexts
+                    && let Some(resolver_rel) = &config.project.resolver
+                {
+                    let resolver_path = base_dir.join(resolver_rel);
+                    generate_multi_context_tailwind(
+                        &ctx,
+                        &resolver_path,
+                        &check.active_contexts,
+                        config.validation.strict,
+                    )?
+                } else {
+                    TailwindGenerator.generate(&ctx)?
+                }
+            }
+            "swift" | "swiftui" => SwiftGenerator.generate(&ctx)?,
+            "kotlin" | "compose" => KotlinGenerator.generate(&ctx)?,
+            "docs" | "documentation" | "html" => DocsGenerator.generate(&ctx)?,
             "react-native" | "react-native-stylesheet" => {
                 if target.contexts
                     && let Some(resolver_rel) = &config.project.resolver
@@ -406,6 +432,66 @@ fn generate_multi_context_rn(
         path: base_ctx.target.output.clone(),
         contents,
     }])
+}
+
+fn generate_multi_context_tailwind(
+    base_ctx: &GenerateContext<'_>,
+    resolver_path: &Path,
+    base_contexts: &BTreeMap<String, String>,
+    strict: bool,
+) -> Result<Vec<GeneratedFile>, CompileError> {
+    let mut base_files = TailwindGenerator.generate(base_ctx)?;
+    let Ok(doc) = ResolverDocument::load(resolver_path) else {
+        return Ok(base_files);
+    };
+    let Some(file) = base_files.first_mut() else {
+        return Ok(base_files);
+    };
+
+    let base_entries = tailwind::render_tailwind_entries(base_ctx);
+
+    for (mod_name, modifier) in doc.modifiers_in_order() {
+        let active_default = base_contexts
+            .get(&mod_name)
+            .or(modifier.default.as_ref())
+            .cloned();
+
+        for ctx_name in modifier.contexts.keys() {
+            if active_default.as_deref() == Some(ctx_name.as_str()) {
+                continue;
+            }
+            let mut override_inputs = base_contexts.clone();
+            override_inputs.insert(mod_name.clone(), ctx_name.clone());
+            let run = resolve_document_file(resolver_path, &override_inputs, strict);
+            if run
+                .diagnostics
+                .iter()
+                .any(|d| d.severity == Severity::Error)
+            {
+                continue;
+            }
+            let override_ctx = GenerateContext {
+                graph: &run.graph,
+                resolved: &run.resolution.tokens,
+                target: base_ctx.target,
+            };
+            let override_entries = tailwind::render_tailwind_entries(&override_ctx);
+            let diffs: Vec<(&String, &String)> = override_entries
+                .iter()
+                .filter(|(k, v)| base_entries.get(*k) != Some(*v))
+                .collect();
+
+            if !diffs.is_empty() {
+                let _ = writeln!(file.contents, "\n[data-{mod_name}=\"{ctx_name}\"] {{");
+                for (var_name, val) in diffs {
+                    let _ = writeln!(file.contents, "  {var_name}: {val};");
+                }
+                file.contents.push_str("}\n");
+            }
+        }
+    }
+
+    Ok(base_files)
 }
 
 /// Writes generated artifacts to disk, creating parent directories as needed.

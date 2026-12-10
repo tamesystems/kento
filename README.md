@@ -20,8 +20,9 @@ Kento models design tokens as a **typed, contextual dependency graph** rather th
 | [`kento-resolver`](crates/kento-resolver) | Alias, group, and contextual resolution with cycle detection |
 | [`kento-plugin`](crates/kento-plugin) | Extensible generator and validator contracts (future WASM plugin boundary) |
 | [`kento-compiler`](crates/kento-compiler) | End-to-end compilation pipeline, semantic diff, formatter, lints, watch engine, and built-in generators |
-| [`kento-wasm`](crates/kento-wasm) | Portable zero-I/O WebAssembly & in-memory JSON runtime (`wasm32-unknown-unknown`) |
+| [`kento-wasm`](crates/kento-wasm) | Portable `wasm-bindgen` WebAssembly & in-memory JSON runtime (`wasm32-unknown-unknown`) |
 | [`kento-mcp`](crates/kento-mcp) | AI-native Model Context Protocol (MCP) JSON-RPC 2.0 server for coding agents |
+| [`kento-lsp`](crates/kento-lsp) | Language Server Protocol (LSP) server for VS Code, Cursor, Zed, and Neovim |
 | [`kento-conformance`](crates/kento-conformance) | DTCG 2025.10 conformance suite + Tear (`tear-pbt`) property tests |
 | [`kento-cli`](crates/kento-cli) | `kento` developer CLI |
 
@@ -65,15 +66,16 @@ cargo run -- format --manifest examples/basic/kento.toml --check
 kento init       Initialize a new Kento design token project
 kento check      Parse, validate, and resolve tokens against DTCG 2025.10 (`--format text|json`)
 kento resolve    Resolve a DTCG 2025.10 resolver for any context (`-c key=value`) to JSON
-kento build      Compile tokens into CSS, TypeScript, React Native StyleSheet, and JSON
+kento build      Compile tokens into CSS, Tailwind v4, TypeScript, React Native, SwiftUI, Compose, Docs, and JSON
 kento inspect    Inspect a token's resolved value, provenance, and dependents (`--format text|json`)
 kento diff       Semantic diff, blast radius, and SemVer bump (`--fail-on-breaking`, `--format json`)
 kento lint       Enforce design system policy rules (`--deny-warnings`, `--format json`)
 kento format     Canonically format DTCG 2025.10 JSON documents (`--check`)
+kento docs       Generate a self-contained static HTML token catalog
 kento watch      Watch token & resolver files and rebuild automatically on change
 kento mcp        Start MCP JSON-RPC 2.0 stdio server for AI coding agents
+kento lsp        Start Language Server (LSP) over stdio for editor diagnostics, completion, hover, and definitions
 kento test       Run token & conformance assertions (planned)
-kento docs       Generate token catalog documentation (planned)
 ```
 
 ## JavaScript / TypeScript / React Native (`@tamesystems/kento`)

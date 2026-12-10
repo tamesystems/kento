@@ -148,6 +148,23 @@ export function compileReactNative(
   tokens: string | Record<string, unknown>,
 ): CompileTextResponse;
 
+export function compileTailwind(
+  tokens: string | Record<string, unknown>,
+  options?: { preserveReferences?: boolean },
+): CompileTextResponse;
+
+export function compileSwift(
+  tokens: string | Record<string, unknown>,
+): CompileTextResponse;
+
+export function compileKotlin(
+  tokens: string | Record<string, unknown>,
+): CompileTextResponse;
+
+export function compileDocs(
+  tokens: string | Record<string, unknown>,
+): CompileTextResponse;
+
 export function diffDocuments(
   base: string | Record<string, unknown>,
   head: string | Record<string, unknown>,

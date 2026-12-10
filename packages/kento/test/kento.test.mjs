@@ -10,7 +10,11 @@ import {
   buildProject,
   checkColorContrast,
   compileCss,
+  compileDocs,
+  compileKotlin,
   compileReactNative,
+  compileSwift,
+  compileTailwind,
   compileTypeScript,
   diffDocuments,
   formatDocument,
@@ -60,6 +64,26 @@ test("browser/Figma single-file WASM API compiles CSS, TypeScript, React Native,
   assert.match(rn.output, /StyleSheet\.create/);
   assert.match(rn.output, /"spacing\.md": 16/);
   assert.ok(!rn.output.includes("oklch("));
+
+  const tw = compileTailwind(v1);
+  assert.equal(tw.ok, true);
+  assert.match(tw.output, /@theme \{/);
+  assert.match(tw.output, /--color-cta: var\(--color-brand\);/);
+
+  const swift = compileSwift(v1);
+  assert.equal(swift.ok, true);
+  assert.match(swift.output, /import SwiftUI/);
+  assert.match(swift.output, /public static let spacingMd: CGFloat = 16\.0/);
+
+  const kotlin = compileKotlin(v1);
+  assert.equal(kotlin.ok, true);
+  assert.match(kotlin.output, /object KentoTokens/);
+  assert.match(kotlin.output, /val spacingMd: Dp = 16\.dp/);
+
+  const docs = compileDocs(v1);
+  assert.equal(docs.ok, true);
+  assert.match(docs.output, /<!doctype html>/);
+  assert.match(docs.output, /color\.cta/);
 
   const v2 = {
     color: {

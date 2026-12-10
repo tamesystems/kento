@@ -3,7 +3,11 @@ import wasmInit, {
   checkColorContrast as wasmCheckColorContrast,
   checkProject as wasmCheckProject,
   compileCss as wasmCompileCss,
+  compileDocs as wasmCompileDocs,
+  compileKotlin as wasmCompileKotlin,
   compileReactNative as wasmCompileReactNative,
+  compileSwift as wasmCompileSwift,
+  compileTailwind as wasmCompileTailwind,
   compileTypeScript as wasmCompileTypeScript,
   diffDocuments as wasmDiffDocuments,
   diffProjects as wasmDiffProjects,
@@ -118,6 +122,48 @@ export function compileTypeScript(tokens) {
 export function compileReactNative(tokens) {
   ensureInitialized();
   return JSON.parse(wasmCompileReactNative(toJsonString(tokens)));
+}
+
+/**
+ * Compile a DTCG 2025.10 document directly to Tailwind CSS v4 `@theme` custom properties.
+ * @param {string | Record<string, unknown>} tokens
+ * @param {{ preserveReferences?: boolean }} [options]
+ */
+export function compileTailwind(tokens, options = {}) {
+  ensureInitialized();
+  return JSON.parse(
+    wasmCompileTailwind(
+      toJsonString(tokens),
+      Boolean(options.preserveReferences ?? true),
+    ),
+  );
+}
+
+/**
+ * Compile a DTCG 2025.10 document directly to SwiftUI `Color`/`CGFloat`/`Font` tokens.
+ * @param {string | Record<string, unknown>} tokens
+ */
+export function compileSwift(tokens) {
+  ensureInitialized();
+  return JSON.parse(wasmCompileSwift(toJsonString(tokens)));
+}
+
+/**
+ * Compile a DTCG 2025.10 document directly to Kotlin / Jetpack Compose tokens.
+ * @param {string | Record<string, unknown>} tokens
+ */
+export function compileKotlin(tokens) {
+  ensureInitialized();
+  return JSON.parse(wasmCompileKotlin(toJsonString(tokens)));
+}
+
+/**
+ * Compile a DTCG 2025.10 document directly to a self-contained static HTML token catalog.
+ * @param {string | Record<string, unknown>} tokens
+ */
+export function compileDocs(tokens) {
+  ensureInitialized();
+  return JSON.parse(wasmCompileDocs(toJsonString(tokens)));
 }
 
 /**
