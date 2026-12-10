@@ -1,11 +1,13 @@
 [workspace]
 resolver = "2"
+exclude = ["examples/plugins/*"]
 members = [
     "crates/kento-core",
     "crates/kento-color",
     "crates/kento-parser",
     "crates/kento-resolver",
     "crates/kento-plugin",
+    "crates/kento-plugin-wasm",
     "crates/kento-compiler",
     "crates/kento-wasm",
     "crates/kento-mcp",
@@ -28,12 +30,14 @@ tear-pbt = { git = "https://github.com/anomalyco/tear" }
 thiserror = "2"
 toml = "0.8"
 wasm-bindgen = "=0.2.130"
+wasmi = "2"
 
 kento-core = { path = "crates/kento-core" }
 kento-color = { path = "crates/kento-color" }
 kento-parser = { path = "crates/kento-parser" }
 kento-resolver = { path = "crates/kento-resolver" }
 kento-plugin = { path = "crates/kento-plugin" }
+kento-plugin-wasm = { path = "crates/kento-plugin-wasm" }
 kento-compiler = { path = "crates/kento-compiler" }
 kento-wasm = { path = "crates/kento-wasm" }
 kento-mcp = { path = "crates/kento-mcp" }

@@ -18,7 +18,8 @@ Kento models design tokens as a **typed, contextual dependency graph** rather th
 | [`kento-color`](crates/kento-color) | DTCG Color module types, color spaces, validation, and conversions |
 | [`kento-parser`](crates/kento-parser) | DTCG 2025.10 Format parser (`$value`, `$type` inheritance, aliases, extensions) |
 | [`kento-resolver`](crates/kento-resolver) | Alias, group, and contextual resolution with cycle detection |
-| [`kento-plugin`](crates/kento-plugin) | Extensible generator and validator contracts (future WASM plugin boundary) |
+| [`kento-plugin`](crates/kento-plugin) | Extensible generator/validator traits and `kento_plugin_v1` WASM ABI wire types |
+| [`kento-plugin-wasm`](crates/kento-plugin-wasm) | Sandboxed, fuel-metered (`wasmi`) host for external `.wasm` plugins |
 | [`kento-compiler`](crates/kento-compiler) | End-to-end compilation pipeline, semantic diff, formatter, lints, watch engine, and built-in generators |
 | [`kento-wasm`](crates/kento-wasm) | Portable `wasm-bindgen` WebAssembly & in-memory JSON runtime (`wasm32-unknown-unknown`) |
 | [`kento-mcp`](crates/kento-mcp) | AI-native Model Context Protocol (MCP) JSON-RPC 2.0 server for coding agents |

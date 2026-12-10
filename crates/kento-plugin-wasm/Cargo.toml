@@ -1,0 +1,17 @@
+[package]
+name = "kento-plugin-wasm"
+description = "Sandboxed, fuel-metered WebAssembly plugin host for external Kento generators and validators"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+kento-core.workspace = true
+kento-plugin.workspace = true
+kento-resolver.workspace = true
+serde_json.workspace = true
+wasmi.workspace = true
+
+[lints]
+workspace = true

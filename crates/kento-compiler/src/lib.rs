@@ -315,12 +315,51 @@ pub fn generate_targets(
                     ReactNativeGenerator.generate(&ctx)?
                 }
             }
-            other => return Err(CompileError::UnknownPlugin(other.to_owned())),
+            other => generate_external_or_err(other, base_dir, &ctx)?,
         };
         outputs.extend(files);
     }
 
     Ok(outputs)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn generate_external_or_err(
+    plugin_spec: &str,
+    base_dir: &Path,
+    ctx: &GenerateContext<'_>,
+) -> Result<Vec<GeneratedFile>, CompileError> {
+    let wasm_rel = plugin_spec.strip_prefix("wasm:").or_else(|| {
+        if Path::new(plugin_spec)
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("wasm"))
+        {
+            Some(plugin_spec)
+        } else {
+            None
+        }
+    });
+
+    let Some(rel_path) = wasm_rel else {
+        return Err(CompileError::UnknownPlugin(plugin_spec.to_owned()));
+    };
+
+    let full_path = if Path::new(rel_path).is_absolute() {
+        PathBuf::from(rel_path)
+    } else {
+        base_dir.join(rel_path)
+    };
+    let plugin = kento_plugin_wasm::WasmPlugin::from_file(&full_path)?;
+    Ok(plugin.generate(ctx)?)
+}
+
+#[cfg(target_arch = "wasm32")]
+fn generate_external_or_err(
+    plugin_spec: &str,
+    _base_dir: &Path,
+    _ctx: &GenerateContext<'_>,
+) -> Result<Vec<GeneratedFile>, CompileError> {
+    Err(CompileError::UnknownPlugin(plugin_spec.to_owned()))
 }
 
 fn generate_multi_context_css(
