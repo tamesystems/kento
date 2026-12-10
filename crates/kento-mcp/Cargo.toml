@@ -1,0 +1,18 @@
+[package]
+name = "kento-mcp"
+description = "Model Context Protocol (MCP) server exposing a Kento design token graph to AI agents"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+kento-color.workspace = true
+kento-compiler.workspace = true
+kento-core.workspace = true
+kento-resolver.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

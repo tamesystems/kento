@@ -151,6 +151,7 @@ dependencies = [
  "clap",
  "kento-compiler",
  "kento-core",
+ "kento-mcp",
  "kento-resolver",
  "serde",
  "serde_json",
@@ -185,8 +186,10 @@ dependencies = [
  "kento-color",
  "kento-compiler",
  "kento-core",
+ "kento-mcp",
  "kento-parser",
  "kento-resolver",
+ "kento-wasm",
  "serde_json",
  "tear-pbt",
 ]
@@ -200,6 +203,18 @@ dependencies = [
  "serde_json",
  "thiserror",
  "toml",
+]
+
+[[package]]
+name = "kento-mcp"
+version = "0.1.0"
+dependencies = [
+ "kento-color",
+ "kento-compiler",
+ "kento-core",
+ "kento-resolver",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -229,6 +244,20 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror",
+]
+
+[[package]]
+name = "kento-wasm"
+version = "0.1.0"
+dependencies = [
+ "kento-color",
+ "kento-compiler",
+ "kento-core",
+ "kento-parser",
+ "kento-plugin",
+ "kento-resolver",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

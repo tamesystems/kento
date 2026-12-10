@@ -1,13 +1,16 @@
 use clap::{Parser, Subcommand, ValueEnum};
 use kento_compiler::{
-    CheckOutput, TokenChangeKind, check_project, diff_snapshots, discover_project_json_files,
-    format_dtcg_str, generate_targets, load_snapshot, run_default_lints, write_outputs,
+    CheckOutput, TokenChangeKind, WatchEngine, check_project, collect_watch_paths, diff_snapshots,
+    discover_project_json_files, format_dtcg_str, generate_targets, load_snapshot,
+    run_default_lints, snapshot_files, write_outputs,
 };
 use kento_core::{Config, Severity, TokenPath};
+use kento_mcp::McpServer;
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::time::Duration;
 
 #[derive(Debug, Parser)]
 #[command(
@@ -127,8 +130,24 @@ enum Command {
         #[arg(long)]
         check: bool,
     },
-    /// Watch token files and rebuild on change (planned).
-    Watch,
+    /// Watch token and resolver files and rebuild automatically on content change.
+    Watch {
+        /// Path to kento.toml manifest.
+        #[arg(short, long, default_value = "kento.toml")]
+        manifest: PathBuf,
+        /// Modifier context override in `key=value` format (repeatable).
+        #[arg(short = 'c', long = "context")]
+        contexts: Vec<String>,
+        /// Polling interval in milliseconds.
+        #[arg(long, default_value_t = 250)]
+        interval_ms: u64,
+    },
+    /// Start an MCP (Model Context Protocol) JSON-RPC 2.0 server over stdio for AI agents.
+    Mcp {
+        /// Path to kento.toml, .resolver.json, or .tokens.json file.
+        #[arg(short, long, default_value = "kento.toml")]
+        manifest: PathBuf,
+    },
     /// Run token assertions and conformance checks (planned).
     Test,
     /// Generate token catalog documentation (planned).
@@ -181,7 +200,13 @@ fn main() -> ExitCode {
             format,
         } => run_lint(&manifest, &contexts, deny_warnings, format),
         Command::Format { manifest, check } => run_format(&manifest, check),
-        Command::Watch | Command::Test | Command::Docs => {
+        Command::Watch {
+            manifest,
+            contexts,
+            interval_ms,
+        } => run_watch(&manifest, &contexts, interval_ms),
+        Command::Mcp { manifest } => run_mcp(&manifest),
+        Command::Test | Command::Docs => {
             eprintln!("This subcommand is planned for an upcoming phase.");
             ExitCode::FAILURE
         }
@@ -814,6 +839,46 @@ fn run_format(manifest: &Path, check_only: bool) -> ExitCode {
         }
     } else {
         println!("Checked {} file(s) · {} formatted", files.len(), changed);
+        ExitCode::SUCCESS
+    }
+}
+
+fn run_watch(manifest: &Path, contexts: &[String], interval_ms: u64) -> ExitCode {
+    let interval = Duration::from_millis(interval_ms.max(50));
+    let mut engine = WatchEngine::new();
+
+    println!(
+        "Watching '{}' (poll interval: {}ms) — press Ctrl+C to stop",
+        manifest.display(),
+        interval.as_millis()
+    );
+
+    loop {
+        let watched = collect_watch_paths(manifest);
+        let snap = snapshot_files(&watched);
+        let diff = engine.step(snap);
+
+        if diff.has_changes() {
+            if engine.rebuild_count() > 1 {
+                println!(
+                    "\nChange detected ({} file(s)) — rebuilding (#{})...",
+                    diff.total_changes(),
+                    engine.rebuild_count()
+                );
+            }
+            let _ = run_build(manifest, contexts);
+        }
+
+        std::thread::sleep(interval);
+    }
+}
+
+fn run_mcp(manifest: &Path) -> ExitCode {
+    let server = McpServer::new(manifest);
+    if let Err(err) = server.serve_stdio() {
+        eprintln!("error: MCP stdio loop failed: {err}");
+        ExitCode::FAILURE
+    } else {
         ExitCode::SUCCESS
     }
 }

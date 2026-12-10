@@ -19,8 +19,10 @@ Kento models design tokens as a **typed, contextual dependency graph** rather th
 | [`kento-parser`](crates/kento-parser) | DTCG 2025.10 Format parser (`$value`, `$type` inheritance, aliases, extensions) |
 | [`kento-resolver`](crates/kento-resolver) | Alias, group, and contextual resolution with cycle detection |
 | [`kento-plugin`](crates/kento-plugin) | Extensible generator and validator contracts (future WASM plugin boundary) |
-| [`kento-compiler`](crates/kento-compiler) | End-to-end compilation pipeline and built-in target generators |
-| [`kento-conformance`](crates/kento-conformance) | DTCG 2025.10 specification conformance test suite |
+| [`kento-compiler`](crates/kento-compiler) | End-to-end compilation pipeline, semantic diff, formatter, lints, watch engine, and built-in generators |
+| [`kento-wasm`](crates/kento-wasm) | Portable zero-I/O WebAssembly & in-memory JSON runtime (`wasm32-unknown-unknown`) |
+| [`kento-mcp`](crates/kento-mcp) | AI-native Model Context Protocol (MCP) JSON-RPC 2.0 server for coding agents |
+| [`kento-conformance`](crates/kento-conformance) | DTCG 2025.10 conformance suite + Tear (`tear-pbt`) property tests |
 | [`kento-cli`](crates/kento-cli) | `kento` developer CLI |
 
 ---
@@ -68,7 +70,8 @@ kento inspect    Inspect a token's resolved value, provenance, and dependents (`
 kento diff       Semantic diff, blast radius, and SemVer bump (`--fail-on-breaking`, `--format json`)
 kento lint       Enforce design system policy rules (`--deny-warnings`, `--format json`)
 kento format     Canonically format DTCG 2025.10 JSON documents (`--check`)
-kento watch      Rebuild on token file changes (planned)
+kento watch      Watch token & resolver files and rebuild automatically on change
+kento mcp        Start MCP JSON-RPC 2.0 stdio server for AI coding agents
 kento test       Run token & conformance assertions (planned)
 kento docs       Generate token catalog documentation (planned)
 ```

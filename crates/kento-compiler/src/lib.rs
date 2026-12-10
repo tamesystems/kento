@@ -5,6 +5,7 @@ pub mod diff;
 pub mod format;
 pub mod lint;
 pub mod typescript;
+pub mod watch;
 
 pub use diff::{
     ChangeSeverity, DiffSummary, SemVerBump, SemanticDiff, TokenChange, TokenChangeKind,
@@ -13,6 +14,7 @@ pub use diff::{
 pub use format::{canonicalize_json, format_dtcg_str};
 pub use lint::{DeprecatedReferenceValidator, UnusedPrimitiveValidator, run_default_lints};
 pub use typescript::TypeScriptGenerator;
+pub use watch::{WatchDiff, WatchEngine, collect_watch_paths, fnv1a_64, snapshot_files};
 
 use kento_core::{
     Config, Diagnostic, FontFamilyValue, Severity, StrokeStyleValue, TokenGraph, TokenPath,
