@@ -255,7 +255,7 @@ fn generates_multi_context_css_and_typescript_for_example_project() {
         .expect("CSS output");
     let ts = files
         .iter()
-        .find(|f| f.path.ends_with("tokens.ts"))
+        .find(|f| f.path.ends_with("typescript/tokens.ts"))
         .expect("TypeScript output");
 
     // Multi-context CSS emits default `:root` plus minimal `[data-theme="dark"]` override block.

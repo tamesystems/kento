@@ -65,7 +65,7 @@ cargo run -- format --manifest examples/basic/kento.toml --check
 kento init       Initialize a new Kento design token project
 kento check      Parse, validate, and resolve tokens against DTCG 2025.10 (`--format text|json`)
 kento resolve    Resolve a DTCG 2025.10 resolver for any context (`-c key=value`) to JSON
-kento build      Compile tokens into CSS (single or multi-context), TypeScript, and JSON
+kento build      Compile tokens into CSS, TypeScript, React Native StyleSheet, and JSON
 kento inspect    Inspect a token's resolved value, provenance, and dependents (`--format text|json`)
 kento diff       Semantic diff, blast radius, and SemVer bump (`--fail-on-breaking`, `--format json`)
 kento lint       Enforce design system policy rules (`--deny-warnings`, `--format json`)

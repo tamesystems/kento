@@ -4,6 +4,7 @@
 pub mod diff;
 pub mod format;
 pub mod lint;
+pub mod react_native;
 pub mod typescript;
 pub mod watch;
 
@@ -13,6 +14,7 @@ pub use diff::{
 };
 pub use format::{canonicalize_json, format_dtcg_str};
 pub use lint::{DeprecatedReferenceValidator, UnusedPrimitiveValidator, run_default_lints};
+pub use react_native::ReactNativeGenerator;
 pub use typescript::TypeScriptGenerator;
 pub use watch::{WatchDiff, WatchEngine, collect_watch_paths, fnv1a_64, snapshot_files};
 
@@ -272,6 +274,21 @@ pub fn generate_targets(
             }
             "json" => JsonGenerator.generate(&ctx)?,
             "typescript" => TypeScriptGenerator.generate(&ctx)?,
+            "react-native" | "react-native-stylesheet" => {
+                if target.contexts
+                    && let Some(resolver_rel) = &config.project.resolver
+                {
+                    let resolver_path = base_dir.join(resolver_rel);
+                    generate_multi_context_rn(
+                        &ctx,
+                        &resolver_path,
+                        &check.active_contexts,
+                        config.validation.strict,
+                    )?
+                } else {
+                    ReactNativeGenerator.generate(&ctx)?
+                }
+            }
             other => return Err(CompileError::UnknownPlugin(other.to_owned())),
         };
         outputs.extend(files);
@@ -342,6 +359,53 @@ fn generate_multi_context_css(
     }
 
     Ok(base_files)
+}
+
+fn generate_multi_context_rn(
+    base_ctx: &GenerateContext<'_>,
+    resolver_path: &Path,
+    base_contexts: &BTreeMap<String, String>,
+    strict: bool,
+) -> Result<Vec<GeneratedFile>, CompileError> {
+    let Ok(doc) = ResolverDocument::load(resolver_path) else {
+        return Ok(ReactNativeGenerator.generate(base_ctx)?);
+    };
+
+    let modifiers = doc.modifiers_in_order();
+    let Some((primary_mod_name, primary_mod)) = modifiers.first() else {
+        return Ok(ReactNativeGenerator.generate(base_ctx)?);
+    };
+
+    let default_name = base_contexts
+        .get(primary_mod_name)
+        .or(primary_mod.default.as_ref())
+        .or_else(|| primary_mod.contexts.keys().next())
+        .cloned()
+        .unwrap_or_else(|| "default".to_owned());
+
+    let mut themes = BTreeMap::new();
+    for ctx_name in primary_mod.contexts.keys() {
+        let mut inputs = base_contexts.clone();
+        inputs.insert(primary_mod_name.clone(), ctx_name.clone());
+        let run = resolve_document_file(resolver_path, &inputs, strict);
+        if !run
+            .diagnostics
+            .iter()
+            .any(|d| d.severity == Severity::Error)
+        {
+            themes.insert(ctx_name.clone(), run.resolution.tokens);
+        }
+    }
+
+    if themes.is_empty() {
+        return Ok(ReactNativeGenerator.generate(base_ctx)?);
+    }
+
+    let contents = react_native::render_multi_context(&default_name, base_ctx.resolved, &themes);
+    Ok(vec![GeneratedFile {
+        path: base_ctx.target.output.clone(),
+        contents,
+    }])
 }
 
 /// Writes generated artifacts to disk, creating parent directories as needed.

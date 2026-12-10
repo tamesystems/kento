@@ -2,7 +2,9 @@
 //! targets and `wasm32-unknown-unknown` (browsers, Figma plugins, edge runtimes).
 
 use kento_color::ColorValue;
-use kento_compiler::{CssGenerator, TypeScriptGenerator, diff_snapshots, format_dtcg_str};
+use kento_compiler::{
+    CssGenerator, ReactNativeGenerator, TypeScriptGenerator, diff_snapshots, format_dtcg_str,
+};
 use kento_core::{Diagnostic, Severity, TargetConfig, TokenPath};
 use kento_parser::parse_str;
 use kento_plugin::{GenerateContext, Generator};
@@ -171,6 +173,49 @@ pub fn compile_typescript_json(tokens_json: &str) -> String {
         target: &target,
     };
     let output = TypeScriptGenerator
+        .generate(&ctx)
+        .ok()
+        .and_then(|mut v| v.pop())
+        .map(|f| f.contents);
+
+    serde_json::to_string(&CompileTextResponse {
+        ok: output.is_some(),
+        output,
+        diagnostics,
+    })
+    .unwrap_or_else(|_| "{\"ok\":false}".to_owned())
+}
+
+/// Compiles a DTCG JSON string directly to a React Native `StyleSheet` TypeScript module.
+#[must_use]
+pub fn compile_react_native_json(tokens_json: &str) -> String {
+    let parsed = parse_str(tokens_json, None);
+    let resolved = resolve_graph(&parsed.graph, false);
+    let mut diagnostics = parsed.diagnostics;
+    diagnostics.extend(resolved.diagnostics);
+
+    let has_err = diagnostics.iter().any(|d| d.severity == Severity::Error);
+    if has_err {
+        return serde_json::to_string(&CompileTextResponse {
+            ok: false,
+            output: None,
+            diagnostics,
+        })
+        .unwrap_or_else(|_| "{\"ok\":false}".to_owned());
+    }
+
+    let target = TargetConfig {
+        plugin: "react-native".to_owned(),
+        output: PathBuf::from("tokens.rn.ts"),
+        preserve_references: false,
+        contexts: false,
+    };
+    let ctx = GenerateContext {
+        graph: &parsed.graph,
+        resolved: &resolved.tokens,
+        target: &target,
+    };
+    let output = ReactNativeGenerator
         .generate(&ctx)
         .ok()
         .and_then(|mut v| v.pop())

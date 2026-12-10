@@ -13,6 +13,11 @@ contexts = true
 plugin = "typescript"
 output = "dist/typescript/tokens.ts"
 
+[targets.react_native]
+plugin = "react-native"
+output = "dist/react-native/tokens.ts"
+contexts = true
+
 [targets.json]
 plugin = "json"
 output = "dist/json/tokens.resolved.json"
