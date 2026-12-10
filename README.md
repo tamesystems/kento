@@ -76,6 +76,23 @@ kento test       Run token & conformance assertions (planned)
 kento docs       Generate token catalog documentation (planned)
 ```
 
+## JavaScript / TypeScript / React Native (`@tamesystems/kento`)
+
+No Rust installation required — [`packages/kento`](packages/kento) ships the WebAssembly compiler core + `npx kento` CLI:
+
+```bash
+# Build the WASM bundle and run the Node test suite
+npm --prefix packages/kento run build:wasm
+npm --prefix packages/kento test
+```
+
+```ts
+import { init, compileCss, compileReactNative } from "@tamesystems/kento";
+
+await init();
+const rn = compileReactNative(tokens);
+```
+
 ## License
 
 Dual-licensed under MIT or Apache-2.0.

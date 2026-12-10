@@ -1,0 +1,263 @@
+import wasmInit, {
+  buildProject as wasmBuildProject,
+  checkColorContrast as wasmCheckColorContrast,
+  checkProject as wasmCheckProject,
+  compileCss as wasmCompileCss,
+  compileReactNative as wasmCompileReactNative,
+  compileTypeScript as wasmCompileTypeScript,
+  diffDocuments as wasmDiffDocuments,
+  diffProjects as wasmDiffProjects,
+  formatDocument as wasmFormatDocument,
+  initSync,
+  inspectProjectToken as wasmInspectProjectToken,
+  lintProject as wasmLintProject,
+  parseAndResolve as wasmParseAndResolve,
+  resolveProject as wasmResolveProject,
+} from "../dist/wasm/kento_wasm.js";
+
+let initialized = false;
+
+/**
+ * Initialize the Kento WebAssembly runtime.
+ *
+ * - In browsers / bundlers: call `await init()` once (or pass custom WASM bytes/URL for Figma plugins).
+ * - In Node.js / Bun: calling `await init()` automatically loads the bundled `.wasm` file from disk,
+ *   or import from `@tamesystems/kento/node` for synchronous zero-setup usage.
+ *
+ * @param {Parameters<typeof wasmInit>[0]} [moduleOrPath]
+ */
+export async function init(moduleOrPath) {
+  if (initialized) return;
+  if (moduleOrPath !== undefined) {
+    await wasmInit({ module_or_path: moduleOrPath });
+    initialized = true;
+    return;
+  }
+
+  // Detect Node.js / Bun environments where `fetch(new URL("file://..."))` may be unavailable.
+  const isNodeLike =
+    typeof process !== "undefined" &&
+    Boolean(process.versions?.node || process.versions?.bun);
+
+  if (isNodeLike) {
+    const { readFileSync } = await import("node:fs");
+    const wasmUrl = new URL("../dist/wasm/kento_wasm_bg.wasm", import.meta.url);
+    initSync({ module: readFileSync(wasmUrl) });
+    initialized = true;
+    return;
+  }
+
+  await wasmInit();
+  initialized = true;
+}
+
+/**
+ * Synchronously initialize the Kento WebAssembly runtime from raw WASM bytes or a compiled `WebAssembly.Module`.
+ * Ideal for Figma plugins or edge workers with bundled bytes.
+ *
+ * @param {BufferSource | WebAssembly.Module} bytesOrModule
+ */
+export function initFromBytes(bytesOrModule) {
+  if (initialized) return;
+  initSync({ module: bytesOrModule });
+  initialized = true;
+}
+
+function ensureInitialized() {
+  if (!initialized) {
+    throw new Error(
+      "Kento WASM runtime is not initialized. Call `await init()` (or import from `@tamesystems/kento/node`).",
+    );
+  }
+}
+
+function toJsonString(input) {
+  return typeof input === "string" ? input : JSON.stringify(input);
+}
+
+/**
+ * Parse, resolve, and validate a DTCG 2025.10 JSON document.
+ * @param {string | Record<string, unknown>} tokens
+ * @param {{ strict?: boolean }} [options]
+ */
+export function parseAndResolve(tokens, options = {}) {
+  ensureInitialized();
+  return JSON.parse(
+    wasmParseAndResolve(toJsonString(tokens), Boolean(options.strict ?? true)),
+  );
+}
+
+/**
+ * Compile a DTCG 2025.10 document directly to CSS custom properties.
+ * @param {string | Record<string, unknown>} tokens
+ * @param {{ preserveReferences?: boolean }} [options]
+ */
+export function compileCss(tokens, options = {}) {
+  ensureInitialized();
+  return JSON.parse(
+    wasmCompileCss(
+      toJsonString(tokens),
+      Boolean(options.preserveReferences ?? true),
+    ),
+  );
+}
+
+/**
+ * Compile a DTCG 2025.10 document directly to a typed TypeScript module.
+ * @param {string | Record<string, unknown>} tokens
+ */
+export function compileTypeScript(tokens) {
+  ensureInitialized();
+  return JSON.parse(wasmCompileTypeScript(toJsonString(tokens)));
+}
+
+/**
+ * Compile a DTCG 2025.10 document directly to a React Native `StyleSheet` module.
+ * @param {string | Record<string, unknown>} tokens
+ */
+export function compileReactNative(tokens) {
+  ensureInitialized();
+  return JSON.parse(wasmCompileReactNative(toJsonString(tokens)));
+}
+
+/**
+ * Compute a semantic diff and suggested SemVer bump between two DTCG JSON documents.
+ * @param {string | Record<string, unknown>} base
+ * @param {string | Record<string, unknown>} head
+ */
+export function diffDocuments(base, head) {
+  ensureInitialized();
+  return JSON.parse(wasmDiffDocuments(toJsonString(base), toJsonString(head)));
+}
+
+/**
+ * Canonically format a DTCG 2025.10 JSON document.
+ * @param {string | Record<string, unknown>} tokens
+ */
+export function formatDocument(tokens) {
+  ensureInitialized();
+  return JSON.parse(wasmFormatDocument(toJsonString(tokens)));
+}
+
+/**
+ * Evaluate WCAG 2.1 contrast ratio and AA/AAA compliance between two DTCG color objects.
+ * @param {string | Record<string, unknown>} foreground
+ * @param {string | Record<string, unknown>} background
+ */
+export function checkColorContrast(foreground, background) {
+  ensureInitialized();
+  return JSON.parse(
+    wasmCheckColorContrast(toJsonString(foreground), toJsonString(background)),
+  );
+}
+
+/**
+ * Validate and resolve an entire multi-file Kento project (`kento.toml` + virtual files map).
+ * @param {string} manifestToml
+ * @param {Record<string, string>} files
+ * @param {Record<string, string>} [contexts]
+ */
+export function checkProject(manifestToml, files, contexts = {}) {
+  ensureInitialized();
+  return JSON.parse(
+    wasmCheckProject(
+      manifestToml,
+      JSON.stringify(files),
+      JSON.stringify(contexts),
+    ),
+  );
+}
+
+/**
+ * Resolve an entire multi-file Kento project for a given modifier context map.
+ * @param {string} manifestToml
+ * @param {Record<string, string>} files
+ * @param {Record<string, string>} [contexts]
+ */
+export function resolveProject(manifestToml, files, contexts = {}) {
+  ensureInitialized();
+  return JSON.parse(
+    wasmResolveProject(
+      manifestToml,
+      JSON.stringify(files),
+      JSON.stringify(contexts),
+    ),
+  );
+}
+
+/**
+ * Compile all configured targets in `kento.toml` (CSS, TypeScript, React Native StyleSheet, JSON) in memory.
+ * @param {string} manifestToml
+ * @param {Record<string, string>} files
+ * @param {Record<string, string>} [contexts]
+ */
+export function buildProject(manifestToml, files, contexts = {}) {
+  ensureInitialized();
+  return JSON.parse(
+    wasmBuildProject(
+      manifestToml,
+      JSON.stringify(files),
+      JSON.stringify(contexts),
+    ),
+  );
+}
+
+/**
+ * Inspect a single token's resolved value, alias chain, and transitive dependents in a project.
+ * @param {string} manifestToml
+ * @param {Record<string, string>} files
+ * @param {string} tokenPath
+ * @param {Record<string, string>} [contexts]
+ */
+export function inspectProjectToken(
+  manifestToml,
+  files,
+  tokenPath,
+  contexts = {},
+) {
+  ensureInitialized();
+  return JSON.parse(
+    wasmInspectProjectToken(
+      manifestToml,
+      JSON.stringify(files),
+      tokenPath,
+      JSON.stringify(contexts),
+    ),
+  );
+}
+
+/**
+ * Run validation and built-in policy lints against a multi-file Kento project.
+ * @param {string} manifestToml
+ * @param {Record<string, string>} files
+ * @param {Record<string, string>} [contexts]
+ */
+export function lintProject(manifestToml, files, contexts = {}) {
+  ensureInitialized();
+  return JSON.parse(
+    wasmLintProject(
+      manifestToml,
+      JSON.stringify(files),
+      JSON.stringify(contexts),
+    ),
+  );
+}
+
+/**
+ * Compute a semantic diff and SemVer bump between two multi-file Kento projects.
+ * @param {{ manifestToml: string, files: Record<string, string>, contexts?: Record<string, string> }} base
+ * @param {{ manifestToml: string, files: Record<string, string>, contexts?: Record<string, string> }} head
+ */
+export function diffProjects(base, head) {
+  ensureInitialized();
+  return JSON.parse(
+    wasmDiffProjects(
+      base.manifestToml,
+      JSON.stringify(base.files),
+      head.manifestToml,
+      JSON.stringify(head.files),
+      JSON.stringify(base.contexts ?? {}),
+      JSON.stringify(head.contexts ?? {}),
+    ),
+  );
+}

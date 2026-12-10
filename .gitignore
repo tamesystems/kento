@@ -5,6 +5,8 @@
 # Build artifacts
 /dist
 examples/*/dist
+packages/kento/dist
+packages/kento/node_modules
 
 # Tear property-test failure replays
 .tear-failures/

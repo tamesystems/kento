@@ -33,3 +33,26 @@ jobs:
         env:
           PBT_PROFILE: pr
         run: cargo test --workspace
+
+  npm:
+    name: WASM Bundle & @tamesystems/kento Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install wasm-bindgen-cli
+        run: cargo install --locked wasm-bindgen-cli --version 0.2.130
+
+      - name: Build WASM bundle
+        run: npm --prefix packages/kento run build:wasm
+
+      - name: Test @tamesystems/kento & npx kento CLI
+        run: npm --prefix packages/kento test

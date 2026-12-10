@@ -4,7 +4,7 @@ pub mod document;
 
 pub use document::{
     ResolverDocument, ResolverModifier, ResolverRunOutput, ResolverSet, SUPPORTED_RESOLVER_VERSION,
-    resolve_document_file, resolve_document_str,
+    resolve_document_file, resolve_document_in_memory, resolve_document_str,
 };
 
 use kento_core::token::parse_inline_ref;

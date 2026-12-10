@@ -1,5 +1,12 @@
-//! Portable, zero-filesystem-I/O JSON API for Kento — builds cleanly for both native
-//! targets and `wasm32-unknown-unknown` (browsers, Figma plugins, edge runtimes).
+//! Portable, zero-filesystem-I/O JSON API and `wasm-bindgen` exports for Kento —
+//! runs identically in browsers, Figma plugins, edge runtimes, and Node.js.
+
+pub mod project;
+
+pub use project::{
+    build_project_json, check_project_json, diff_projects_json, inspect_project_token_json,
+    lint_project_json, resolve_project_json,
+};
 
 use kento_color::ColorValue;
 use kento_compiler::{
@@ -12,6 +19,7 @@ use kento_resolver::{ResolvedToken, resolve_graph};
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use wasm_bindgen::prelude::wasm_bindgen;
 
 #[derive(Serialize)]
 struct ResolveResponse {
@@ -56,6 +64,7 @@ struct ContrastResponse {
 
 /// Parses, resolves, and validates a DTCG 2025.10 JSON string, returning a JSON report.
 #[must_use]
+#[wasm_bindgen(js_name = parseAndResolve)]
 pub fn parse_and_resolve_json(tokens_json: &str, strict: bool) -> String {
     let parsed = parse_str(tokens_json, None);
     let resolved = resolve_graph(&parsed.graph, strict);
@@ -73,6 +82,7 @@ pub fn parse_and_resolve_json(tokens_json: &str, strict: bool) -> String {
 
 /// Computes a semantic diff + `SemVer` bump between two DTCG JSON strings.
 #[must_use]
+#[wasm_bindgen(js_name = diffDocuments)]
 pub fn diff_documents_json(base_json: &str, head_json: &str) -> String {
     let base_parsed = parse_str(base_json, None);
     let head_parsed = parse_str(head_json, None);
@@ -84,6 +94,7 @@ pub fn diff_documents_json(base_json: &str, head_json: &str) -> String {
 
 /// Canonically formats a DTCG JSON string.
 #[must_use]
+#[wasm_bindgen(js_name = formatDocument)]
 pub fn format_document_json(tokens_json: &str) -> String {
     let resp = match format_dtcg_str(tokens_json) {
         Ok(formatted) => FormatResponse {
@@ -102,6 +113,7 @@ pub fn format_document_json(tokens_json: &str) -> String {
 
 /// Compiles a DTCG JSON string directly to CSS custom properties.
 #[must_use]
+#[wasm_bindgen(js_name = compileCss)]
 pub fn compile_css_json(tokens_json: &str, preserve_references: bool) -> String {
     let parsed = parse_str(tokens_json, None);
     let resolved = resolve_graph(&parsed.graph, false);
@@ -145,6 +157,7 @@ pub fn compile_css_json(tokens_json: &str, preserve_references: bool) -> String 
 
 /// Compiles a DTCG JSON string directly to a typed TypeScript module.
 #[must_use]
+#[wasm_bindgen(js_name = compileTypeScript)]
 pub fn compile_typescript_json(tokens_json: &str) -> String {
     let parsed = parse_str(tokens_json, None);
     let resolved = resolve_graph(&parsed.graph, false);
@@ -188,6 +201,7 @@ pub fn compile_typescript_json(tokens_json: &str) -> String {
 
 /// Compiles a DTCG JSON string directly to a React Native `StyleSheet` TypeScript module.
 #[must_use]
+#[wasm_bindgen(js_name = compileReactNative)]
 pub fn compile_react_native_json(tokens_json: &str) -> String {
     let parsed = parse_str(tokens_json, None);
     let resolved = resolve_graph(&parsed.graph, false);
@@ -231,6 +245,7 @@ pub fn compile_react_native_json(tokens_json: &str) -> String {
 
 /// Evaluates WCAG 2.1 contrast ratio and AA/AAA compliance between two DTCG color objects.
 #[must_use]
+#[wasm_bindgen(js_name = checkColorContrast)]
 pub fn check_color_contrast_json(fg_color_json: &str, bg_color_json: &str) -> String {
     let fg: ColorValue = match serde_json::from_str(fg_color_json) {
         Ok(c) => c,
@@ -284,4 +299,65 @@ pub fn check_color_contrast_json(fg_color_json: &str, bg_color_json: &str) -> St
         },
     };
     serde_json::to_string(&resp).unwrap_or_default()
+}
+
+/// Validates and resolves an entire Kento project (`kento.toml` + virtual JSON file map).
+#[must_use]
+#[wasm_bindgen(js_name = checkProject)]
+pub fn check_project_wasm(manifest_toml: &str, files_json: &str, contexts_json: &str) -> String {
+    project::check_project_json(manifest_toml, files_json, contexts_json)
+}
+
+/// Resolves an entire Kento project for a context map and returns all resolved tokens.
+#[must_use]
+#[wasm_bindgen(js_name = resolveProject)]
+pub fn resolve_project_wasm(manifest_toml: &str, files_json: &str, contexts_json: &str) -> String {
+    project::resolve_project_json(manifest_toml, files_json, contexts_json)
+}
+
+/// Compiles all targets configured in `kento.toml` using an in-memory virtual file map.
+#[must_use]
+#[wasm_bindgen(js_name = buildProject)]
+pub fn build_project_wasm(manifest_toml: &str, files_json: &str, contexts_json: &str) -> String {
+    project::build_project_json(manifest_toml, files_json, contexts_json)
+}
+
+/// Inspects a single token's resolved value, provenance, and transitive dependents.
+#[must_use]
+#[wasm_bindgen(js_name = inspectProjectToken)]
+pub fn inspect_project_token_wasm(
+    manifest_toml: &str,
+    files_json: &str,
+    token_path: &str,
+    contexts_json: &str,
+) -> String {
+    project::inspect_project_token_json(manifest_toml, files_json, token_path, contexts_json)
+}
+
+/// Runs validation and built-in policy lints against an in-memory Kento project.
+#[must_use]
+#[wasm_bindgen(js_name = lintProject)]
+pub fn lint_project_wasm(manifest_toml: &str, files_json: &str, contexts_json: &str) -> String {
+    project::lint_project_json(manifest_toml, files_json, contexts_json)
+}
+
+/// Computes a semantic diff and `SemVer` bump between two virtual Kento projects.
+#[must_use]
+#[wasm_bindgen(js_name = diffProjects)]
+pub fn diff_projects_wasm(
+    base_manifest_toml: &str,
+    base_files_json: &str,
+    head_manifest_toml: &str,
+    head_files_json: &str,
+    base_contexts_json: &str,
+    head_contexts_json: &str,
+) -> String {
+    project::diff_projects_json(
+        base_manifest_toml,
+        base_files_json,
+        head_manifest_toml,
+        head_files_json,
+        base_contexts_json,
+        head_contexts_json,
+    )
 }

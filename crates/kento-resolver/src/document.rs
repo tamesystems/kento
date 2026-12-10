@@ -198,15 +198,14 @@ pub fn resolve_document_file(
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
 
-    execute_resolver(
-        &doc,
-        &raw_json,
-        Some(resolver_path),
+    let ctx = ResolverCtx {
+        raw_json: &raw_json,
+        resolver_path: Some(resolver_path),
         base_dir,
+        virtual_files: None,
         inputs,
-        strict_types,
-        &mut out,
-    );
+    };
+    execute_resolver(&doc, &ctx, strict_types, &mut out);
 
     out
 }
@@ -217,6 +216,42 @@ pub fn resolve_document_file(
 pub fn resolve_document_str(
     input: &str,
     base_dir: &Path,
+    inputs: &BTreeMap<String, String>,
+    strict_types: bool,
+) -> ResolverRunOutput {
+    resolve_document_with_vfs(input, base_dir, None, inputs, strict_types)
+}
+
+/// Executes an in-memory DTCG 2025.10 resolver JSON string against a virtual file map
+/// (`relative_path -> file_contents`), performing zero filesystem I/O.
+#[must_use]
+pub fn resolve_document_in_memory(
+    input: &str,
+    virtual_files: &BTreeMap<String, String>,
+    inputs: &BTreeMap<String, String>,
+    strict_types: bool,
+) -> ResolverRunOutput {
+    resolve_document_with_vfs(
+        input,
+        Path::new("."),
+        Some(virtual_files),
+        inputs,
+        strict_types,
+    )
+}
+
+struct ResolverCtx<'a> {
+    raw_json: &'a Value,
+    resolver_path: Option<&'a Path>,
+    base_dir: &'a Path,
+    virtual_files: Option<&'a BTreeMap<String, String>>,
+    inputs: &'a BTreeMap<String, String>,
+}
+
+fn resolve_document_with_vfs(
+    input: &str,
+    base_dir: &Path,
+    virtual_files: Option<&BTreeMap<String, String>>,
     inputs: &BTreeMap<String, String>,
     strict_types: bool,
 ) -> ResolverRunOutput {
@@ -244,39 +279,33 @@ pub fn resolve_document_str(
         }
     };
 
-    execute_resolver(
-        &doc,
-        &raw_json,
-        None,
+    let ctx = ResolverCtx {
+        raw_json: &raw_json,
+        resolver_path: None,
         base_dir,
+        virtual_files,
         inputs,
-        strict_types,
-        &mut out,
-    );
+    };
+    execute_resolver(&doc, &ctx, strict_types, &mut out);
     out
 }
 
 fn execute_resolver(
     doc: &ResolverDocument,
-    raw_json: &Value,
-    resolver_path: Option<&Path>,
-    base_dir: &Path,
-    inputs: &BTreeMap<String, String>,
+    ctx: &ResolverCtx<'_>,
     strict_types: bool,
     out: &mut ResolverRunOutput,
 ) {
     if doc.version != SUPPORTED_RESOLVER_VERSION {
-        let mut diag = Diagnostic::error(
+        push_resolver_err(
+            out,
             DiagnosticCode::UnsupportedResolverVersion,
             format!(
                 "unsupported DTCG resolver version '{}'; expected '{SUPPORTED_RESOLVER_VERSION}'",
                 doc.version
             ),
+            ctx.resolver_path,
         );
-        if let Some(p) = resolver_path {
-            diag = diag.with_source(p);
-        }
-        out.diagnostics.push(diag);
         return;
     }
 
@@ -289,55 +318,32 @@ fn execute_resolver(
                 out,
                 DiagnosticCode::InvalidResolver,
                 format!("resolutionOrder[{idx}] must be an object"),
-                resolver_path,
+                ctx.resolver_path,
             );
             continue;
         };
 
         if let Some(ref_str) = obj.get("$ref").and_then(Value::as_str) {
-            resolve_order_ref(
-                ref_str,
-                doc,
-                raw_json,
-                resolver_path,
-                base_dir,
-                inputs,
-                &mut known_modifiers,
-                &mut merged,
-                out,
-            );
+            resolve_order_ref(ref_str, doc, ctx, &mut known_modifiers, &mut merged, out);
         } else {
-            apply_inline_order_item(
-                idx,
-                item,
-                obj,
-                raw_json,
-                resolver_path,
-                base_dir,
-                inputs,
-                &mut known_modifiers,
-                &mut merged,
-                out,
-            );
+            apply_inline_order_item(idx, item, obj, ctx, &mut known_modifiers, &mut merged, out);
         }
     }
 
-    // Warn/error if caller passed a modifier input that doesn't exist in resolutionOrder.
-    for input_key in inputs.keys() {
+    for input_key in ctx.inputs.keys() {
         if !known_modifiers.contains(input_key) {
             push_resolver_err(
                 out,
                 DiagnosticCode::UnknownModifierContext,
                 format!("unknown modifier '{input_key}' supplied in resolver inputs"),
-                resolver_path,
+                ctx.resolver_path,
             );
         }
     }
 
-    // Parse merged DTCG token document (including `$extends` expansion) and resolve aliases.
     parse_value_into(
         &mut merged,
-        resolver_path,
+        ctx.resolver_path,
         &mut out.graph,
         &mut out.diagnostics,
     );
@@ -345,15 +351,11 @@ fn execute_resolver(
     out.diagnostics.extend(out.resolution.diagnostics.clone());
 }
 
-#[allow(clippy::too_many_arguments)]
 fn apply_inline_order_item(
     idx: usize,
     item: &Value,
     obj: &Map<String, Value>,
-    raw_json: &Value,
-    resolver_path: Option<&Path>,
-    base_dir: &Path,
-    inputs: &BTreeMap<String, String>,
+    ctx: &ResolverCtx<'_>,
     known_modifiers: &mut HashSet<String>,
     merged: &mut Value,
     out: &mut ResolverRunOutput,
@@ -369,15 +371,7 @@ fn apply_inline_order_item(
                 .and_then(Value::as_array)
                 .cloned()
                 .unwrap_or_default();
-            apply_sources(
-                &sources,
-                raw_json,
-                resolver_path,
-                base_dir,
-                set_name,
-                merged,
-                out,
-            );
+            apply_sources(&sources, ctx, set_name, merged, out);
         }
         Some("modifier") => {
             let Some(mod_name) = obj.get("name").and_then(Value::as_str) else {
@@ -385,30 +379,21 @@ fn apply_inline_order_item(
                     out,
                     DiagnosticCode::InvalidResolver,
                     format!("inline modifier at resolutionOrder[{idx}] is missing 'name'"),
-                    resolver_path,
+                    ctx.resolver_path,
                 );
                 return;
             };
             match serde_json::from_value::<ResolverModifier>(item.clone()) {
                 Ok(modifier) => {
                     known_modifiers.insert(mod_name.to_owned());
-                    apply_modifier(
-                        mod_name,
-                        &modifier,
-                        raw_json,
-                        resolver_path,
-                        base_dir,
-                        inputs,
-                        merged,
-                        out,
-                    );
+                    apply_modifier(mod_name, &modifier, ctx, merged, out);
                 }
                 Err(err) => {
                     push_resolver_err(
                         out,
                         DiagnosticCode::InvalidResolver,
                         format!("invalid inline modifier '{mod_name}': {err}"),
-                        resolver_path,
+                        ctx.resolver_path,
                     );
                 }
             }
@@ -420,20 +405,16 @@ fn apply_inline_order_item(
                 format!(
                     "resolutionOrder[{idx}] must have '$ref' or type 'set'|'modifier' (got {other:?})"
                 ),
-                resolver_path,
+                ctx.resolver_path,
             );
         }
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn resolve_order_ref(
     ref_str: &str,
     doc: &ResolverDocument,
-    raw_json: &Value,
-    resolver_path: Option<&Path>,
-    base_dir: &Path,
-    inputs: &BTreeMap<String, String>,
+    ctx: &ResolverCtx<'_>,
     known_modifiers: &mut HashSet<String>,
     merged: &mut Value,
     out: &mut ResolverRunOutput,
@@ -441,21 +422,13 @@ fn resolve_order_ref(
     if let Some(set_name) = ref_str.strip_prefix("#/sets/") {
         let decoded = decode_pointer_segment(set_name);
         if let Some(set) = doc.sets.get(&decoded) {
-            apply_sources(
-                &set.sources,
-                raw_json,
-                resolver_path,
-                base_dir,
-                &decoded,
-                merged,
-                out,
-            );
+            apply_sources(&set.sources, ctx, &decoded, merged, out);
         } else {
             push_resolver_err(
                 out,
                 DiagnosticCode::UnresolvedRef,
                 format!("resolver set reference '{ref_str}' not found"),
-                resolver_path,
+                ctx.resolver_path,
             );
         }
         return;
@@ -465,22 +438,13 @@ fn resolve_order_ref(
         let decoded = decode_pointer_segment(mod_name);
         if let Some(modifier) = doc.modifiers.get(&decoded) {
             known_modifiers.insert(decoded.clone());
-            apply_modifier(
-                &decoded,
-                modifier,
-                raw_json,
-                resolver_path,
-                base_dir,
-                inputs,
-                merged,
-                out,
-            );
+            apply_modifier(&decoded, modifier, ctx, merged, out);
         } else {
             push_resolver_err(
                 out,
                 DiagnosticCode::UnresolvedRef,
                 format!("resolver modifier reference '{ref_str}' not found"),
-                resolver_path,
+                ctx.resolver_path,
             );
         }
         return;
@@ -492,29 +456,25 @@ fn resolve_order_ref(
         format!(
             "resolutionOrder $ref '{ref_str}' must target '#/sets/<name>' or '#/modifiers/<name>'"
         ),
-        resolver_path,
+        ctx.resolver_path,
     );
 }
 
-#[allow(clippy::too_many_arguments)]
 fn apply_modifier(
     name: &str,
     modifier: &ResolverModifier,
-    raw_json: &Value,
-    resolver_path: Option<&Path>,
-    base_dir: &Path,
-    inputs: &BTreeMap<String, String>,
+    ctx: &ResolverCtx<'_>,
     merged: &mut Value,
     out: &mut ResolverRunOutput,
 ) {
-    let selected = inputs.get(name).or(modifier.default.as_ref()).cloned();
+    let selected = ctx.inputs.get(name).or(modifier.default.as_ref()).cloned();
 
     let Some(ctx_name) = selected else {
         push_resolver_err(
             out,
             DiagnosticCode::MissingModifierContext,
             format!("modifier '{name}' requires an input context (no 'default' specified)"),
-            resolver_path,
+            ctx.resolver_path,
         );
         return;
     };
@@ -528,43 +488,25 @@ fn apply_modifier(
                 "unknown context '{ctx_name}' for modifier '{name}' (available: {})",
                 available.join(", ")
             ),
-            resolver_path,
+            ctx.resolver_path,
         );
         return;
     };
 
     out.active_contexts.insert(name.to_owned(), ctx_name);
-    apply_sources(
-        sources,
-        raw_json,
-        resolver_path,
-        base_dir,
-        name,
-        merged,
-        out,
-    );
+    apply_sources(sources, ctx, name, merged, out);
 }
 
 fn apply_sources(
     sources: &[Value],
-    raw_json: &Value,
-    resolver_path: Option<&Path>,
-    base_dir: &Path,
+    ctx: &ResolverCtx<'_>,
     owner_name: &str,
     merged: &mut Value,
     out: &mut ResolverRunOutput,
 ) {
     for src in sources {
         let mut ref_stack = HashSet::new();
-        if let Some(doc_val) = load_source_value(
-            src,
-            raw_json,
-            resolver_path,
-            base_dir,
-            owner_name,
-            &mut ref_stack,
-            out,
-        ) {
+        if let Some(doc_val) = load_source_value(src, ctx, owner_name, &mut ref_stack, out) {
             merge_token_documents(merged, &doc_val);
         }
     }
@@ -572,9 +514,7 @@ fn apply_sources(
 
 fn load_source_value(
     src: &Value,
-    raw_json: &Value,
-    resolver_path: Option<&Path>,
-    base_dir: &Path,
+    ctx: &ResolverCtx<'_>,
     owner_name: &str,
     ref_stack: &mut HashSet<String>,
     out: &mut ResolverRunOutput,
@@ -584,13 +524,12 @@ fn load_source_value(
             out,
             DiagnosticCode::InvalidResolver,
             format!("source entry in '{owner_name}' must be an object or {{ \"$ref\": ... }}"),
-            resolver_path,
+            ctx.resolver_path,
         );
         return None;
     };
 
     let Some(ref_str) = obj.get("$ref").and_then(Value::as_str) else {
-        // Inline token document object.
         return Some(src.clone());
     };
 
@@ -599,15 +538,15 @@ fn load_source_value(
             out,
             DiagnosticCode::CircularRef,
             format!("circular $ref detected: '{ref_str}'"),
-            resolver_path,
+            ctx.resolver_path,
         );
         return None;
     }
 
-    // Internal reference inside the resolver document (`#/sets/...` or `#/...`).
     if let Some(set_name) = ref_str.strip_prefix("#/sets/") {
         let decoded = decode_pointer_segment(set_name);
-        if let Some(target_sources) = raw_json
+        if let Some(target_sources) = ctx
+            .raw_json
             .get("sets")
             .and_then(|s| s.get(&decoded))
             .and_then(|s| s.get("sources"))
@@ -615,15 +554,7 @@ fn load_source_value(
         {
             let mut combined = Value::Object(Map::new());
             for nested in target_sources {
-                if let Some(val) = load_source_value(
-                    nested,
-                    raw_json,
-                    resolver_path,
-                    base_dir,
-                    &decoded,
-                    ref_stack,
-                    out,
-                ) {
+                if let Some(val) = load_source_value(nested, ctx, &decoded, ref_stack, out) {
                     merge_token_documents(&mut combined, &val);
                 }
             }
@@ -634,36 +565,34 @@ fn load_source_value(
             out,
             DiagnosticCode::UnresolvedRef,
             format!("unresolved internal set $ref '{ref_str}'"),
-            resolver_path,
+            ctx.resolver_path,
         );
         ref_stack.remove(ref_str);
         return None;
     }
 
     if ref_str.starts_with("#/") {
-        let target = resolve_json_pointer(raw_json, ref_str).cloned();
+        let target = resolve_json_pointer(ctx.raw_json, ref_str).cloned();
         ref_stack.remove(ref_str);
         if target.is_none() {
             push_resolver_err(
                 out,
                 DiagnosticCode::UnresolvedRef,
                 format!("unresolved internal JSON Pointer '{ref_str}'"),
-                resolver_path,
+                ctx.resolver_path,
             );
         }
         return target;
     }
 
-    // External file reference, optionally with a JSON Pointer fragment (`file.json#/sub/group`).
-    let result = load_external_ref(ref_str, resolver_path, base_dir, out);
+    let result = load_external_ref(ref_str, ctx, out);
     ref_stack.remove(ref_str);
     result
 }
 
 fn load_external_ref(
     ref_str: &str,
-    resolver_path: Option<&Path>,
-    base_dir: &Path,
+    ctx: &ResolverCtx<'_>,
     out: &mut ResolverRunOutput,
 ) -> Option<Value> {
     let (file_part, fragment) = match ref_str.split_once('#') {
@@ -671,20 +600,35 @@ fn load_external_ref(
         None => (ref_str, None),
     };
 
-    let full_path: PathBuf = base_dir.join(file_part);
-    let raw_file = match std::fs::read_to_string(&full_path) {
-        Ok(content) => content,
-        Err(err) => {
+    let full_path: PathBuf = ctx.base_dir.join(file_part);
+    let raw_file = if let Some(vfs) = ctx.virtual_files {
+        let normalized = file_part.trim_start_matches("./").replace('\\', "/");
+        if let Some(content) = vfs.get(&normalized).or_else(|| vfs.get(file_part)).cloned() {
+            content
+        } else {
             push_resolver_err(
                 out,
                 DiagnosticCode::UnresolvedRef,
-                format!(
-                    "failed to read referenced source '{}': {err}",
-                    full_path.display()
-                ),
-                resolver_path,
+                format!("referenced source '{normalized}' not found in virtual files"),
+                ctx.resolver_path,
             );
             return None;
+        }
+    } else {
+        match std::fs::read_to_string(&full_path) {
+            Ok(content) => content,
+            Err(err) => {
+                push_resolver_err(
+                    out,
+                    DiagnosticCode::UnresolvedRef,
+                    format!(
+                        "failed to read referenced source '{}': {err}",
+                        full_path.display()
+                    ),
+                    ctx.resolver_path,
+                );
+                return None;
+            }
         }
     };
 

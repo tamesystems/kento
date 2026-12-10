@@ -1,0 +1,207 @@
+export type Severity = "error" | "warning" | "info";
+
+export interface Diagnostic {
+  severity: Severity;
+  code: string;
+  message: string;
+  token_path?: string | null;
+  source?: string | null;
+}
+
+export interface DtcgColor {
+  colorSpace: string;
+  components: [number | "none", number | "none", number | "none"];
+  alpha?: number;
+  hex?: string;
+}
+
+export interface ResolvedToken {
+  path: string;
+  token_type?: string | null;
+  value: unknown;
+  typed?: { kind: string; value: unknown } | null;
+  alias_chain?: string[];
+  description?: string | null;
+  deprecated?: boolean | string | null;
+  source?: string | null;
+}
+
+export interface ResolveResponse {
+  ok: boolean;
+  tokens: Record<string, ResolvedToken>;
+  diagnostics: Diagnostic[];
+}
+
+export interface CompileTextResponse {
+  ok: boolean;
+  output?: string;
+  diagnostics: Diagnostic[];
+}
+
+export interface FormatResponse {
+  ok: boolean;
+  formatted?: string;
+  error?: string;
+}
+
+export interface ContrastResponse {
+  ok: boolean;
+  ratio?: number;
+  aa_normal?: boolean;
+  aa_large?: boolean;
+  aaa_normal?: boolean;
+  aaa_large?: boolean;
+  error?: string;
+}
+
+export type SemVerBump = "none" | "patch" | "minor" | "major";
+
+export interface SemanticDiff {
+  suggested_bump: SemVerBump;
+  summary: {
+    breaking: number;
+    added: number;
+    modified: number;
+    removed: number;
+    deprecated: number;
+  };
+  changes: Array<{
+    path: string;
+    severity: "breaking" | "additive" | "patch";
+    kind: Record<string, unknown>;
+  }>;
+}
+
+export interface ProjectCheckResponse {
+  ok: boolean;
+  loaded_files: number;
+  token_count: number;
+  resolved_count: number;
+  active_contexts: Record<string, string>;
+  errors: number;
+  warnings: number;
+  diagnostics: Diagnostic[];
+}
+
+export interface ProjectResolveResponse {
+  ok: boolean;
+  spec: string;
+  active_contexts: Record<string, string>;
+  tokens: Record<string, ResolvedToken>;
+  diagnostics: Diagnostic[];
+}
+
+export interface ProjectBuildResponse {
+  ok: boolean;
+  loaded_files: number;
+  token_count: number;
+  active_contexts: Record<string, string>;
+  files: Array<{ path: string; contents: string }>;
+  diagnostics: Diagnostic[];
+}
+
+export interface ProjectInspectResponse {
+  ok: boolean;
+  path?: string;
+  active_contexts: Record<string, string>;
+  resolved?: ResolvedToken;
+  direct_dependencies: string[];
+  transitive_dependents: string[];
+  error?: string;
+}
+
+export interface ProjectLintResponse {
+  ok: boolean;
+  errors: number;
+  warnings: number;
+  infos: number;
+  diagnostics: Diagnostic[];
+}
+
+export interface ProjectDiffResponse {
+  ok: boolean;
+  diff?: SemanticDiff;
+  diagnostics: Diagnostic[];
+}
+
+export function init(
+  moduleOrPath?: RequestInfo | URL | Response | BufferSource | WebAssembly.Module,
+): Promise<void>;
+
+export function initFromBytes(bytesOrModule: BufferSource | WebAssembly.Module): void;
+
+export function parseAndResolve(
+  tokens: string | Record<string, unknown>,
+  options?: { strict?: boolean },
+): ResolveResponse;
+
+export function compileCss(
+  tokens: string | Record<string, unknown>,
+  options?: { preserveReferences?: boolean },
+): CompileTextResponse;
+
+export function compileTypeScript(
+  tokens: string | Record<string, unknown>,
+): CompileTextResponse;
+
+export function compileReactNative(
+  tokens: string | Record<string, unknown>,
+): CompileTextResponse;
+
+export function diffDocuments(
+  base: string | Record<string, unknown>,
+  head: string | Record<string, unknown>,
+): SemanticDiff;
+
+export function formatDocument(
+  tokens: string | Record<string, unknown>,
+): FormatResponse;
+
+export function checkColorContrast(
+  foreground: string | DtcgColor,
+  background: string | DtcgColor,
+): ContrastResponse;
+
+export function checkProject(
+  manifestToml: string,
+  files: Record<string, string>,
+  contexts?: Record<string, string>,
+): ProjectCheckResponse;
+
+export function resolveProject(
+  manifestToml: string,
+  files: Record<string, string>,
+  contexts?: Record<string, string>,
+): ProjectResolveResponse;
+
+export function buildProject(
+  manifestToml: string,
+  files: Record<string, string>,
+  contexts?: Record<string, string>,
+): ProjectBuildResponse;
+
+export function inspectProjectToken(
+  manifestToml: string,
+  files: Record<string, string>,
+  tokenPath: string,
+  contexts?: Record<string, string>,
+): ProjectInspectResponse;
+
+export function lintProject(
+  manifestToml: string,
+  files: Record<string, string>,
+  contexts?: Record<string, string>,
+): ProjectLintResponse;
+
+export function diffProjects(
+  base: {
+    manifestToml: string;
+    files: Record<string, string>;
+    contexts?: Record<string, string>;
+  },
+  head: {
+    manifestToml: string;
+    files: Record<string, string>;
+    contexts?: Record<string, string>;
+  },
+): ProjectDiffResponse;
