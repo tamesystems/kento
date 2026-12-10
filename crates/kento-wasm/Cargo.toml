@@ -3,8 +3,12 @@ name = "kento-wasm"
 description = "Portable in-memory and WebAssembly (wasm-bindgen) runtime for the Kento design token engine"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
 
 [lib]
 crate-type = ["cdylib", "rlib"]

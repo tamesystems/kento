@@ -3,8 +3,12 @@ name = "kento-plugin-wasm"
 description = "Sandboxed, fuel-metered WebAssembly plugin host for external Kento generators and validators"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
 
 [dependencies]
 kento-core.workspace = true

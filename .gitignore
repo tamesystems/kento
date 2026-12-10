@@ -8,6 +8,10 @@ examples/plugins/*/target
 examples/*/dist
 packages/kento/dist
 packages/kento/node_modules
+editors/vscode/dist
+editors/vscode/node_modules
+*.vsix
+*.tgz
 
 # Tear property-test failure replays
 .tear-failures/

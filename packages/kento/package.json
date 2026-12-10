@@ -9,6 +9,9 @@
     "directory": "packages/kento"
   },
   "homepage": "https://github.com/tamesystems/kento",
+  "publishConfig": {
+    "access": "public"
+  },
   "type": "module",
   "sideEffects": false,
   "bin": {

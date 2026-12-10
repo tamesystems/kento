@@ -3,8 +3,12 @@ name = "kento-parser"
 description = "DTCG 2025.10 design token document parser for Kento"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
 
 [dependencies]
 kento-color.workspace = true

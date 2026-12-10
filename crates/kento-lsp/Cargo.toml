@@ -3,8 +3,12 @@ name = "kento-lsp"
 description = "Language Server Protocol (LSP) server for DTCG 2025.10 design token authoring"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
 
 [dependencies]
 kento-compiler.workspace = true
