@@ -324,6 +324,8 @@ fn wasm_plugin_checksum_pinning_verifies_and_rejects_tampering() {
                 preserve_references: false,
                 contexts: false,
                 sha256: Some("deadbeef".to_owned()),
+                layer: None,
+                rem_base: 16.0,
             },
         )]),
         validation: ValidationConfig {

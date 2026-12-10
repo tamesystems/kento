@@ -158,6 +158,8 @@ fn executes_real_compiled_scss_wasm_plugin_through_kento_compiler() {
                 preserve_references: false,
                 contexts: false,
                 sha256: None,
+                layer: None,
+                rem_base: 16.0,
             },
         )]),
         validation: ValidationConfig {

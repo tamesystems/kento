@@ -1,10 +1,11 @@
 //! In-memory multi-file project evaluation for WebAssembly, browsers, Figma plugins,
 //! and the zero-Rust `@tamesystems/kento` Node CLI.
 
+use kento_compiler::interop::export_figma_variables_with_base;
 use kento_compiler::{
     CssGenerator, DeprecatedReferenceValidator, DocsGenerator, FigmaGenerator, JsonGenerator,
     KotlinGenerator, ReactNativeGenerator, SwiftGenerator, TailwindGenerator, TestCaseResult,
-    TestReport, TypeScriptGenerator, diff_snapshots, export_figma_variables, react_native,
+    TestReport, TypeScriptGenerator, diff_snapshots, generate_context_stylesheet, react_native,
     run_default_lints,
 };
 use kento_core::{
@@ -19,7 +20,6 @@ use kento_resolver::{
 use serde::Serialize;
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
-use std::fmt::Write as _;
 
 struct VirtualProjectOutput {
     config: Config,
@@ -340,25 +340,33 @@ fn generate_virtual_target(
     diagnostics: &mut Vec<Diagnostic>,
 ) {
     let files_res = match ctx.target.plugin.as_str() {
-        "css" => {
+        "css" | "tailwind" | "tailwindcss" => {
             if ctx.target.contexts
                 && let Some(resolver_rel) = &config.project.resolver
                 && let Some(resolver_str) = lookup_vfs(vfs, &resolver_rel.to_string_lossy())
+                && let Ok(doc) = ResolverDocument::parse_str(resolver_str)
             {
-                Ok(build_multi_context_css_vfs(
+                Ok(vec![generate_context_stylesheet(
                     ctx,
-                    resolver_str,
-                    vfs,
+                    &doc,
                     active_contexts,
-                    config.validation.strict,
-                ))
-            } else {
+                    |inputs| {
+                        resolve_document_in_memory(
+                            resolver_str,
+                            vfs,
+                            inputs,
+                            config.validation.strict,
+                        )
+                    },
+                )])
+            } else if ctx.target.plugin == "css" {
                 CssGenerator.generate(ctx)
+            } else {
+                TailwindGenerator.generate(ctx)
             }
         }
         "json" => JsonGenerator.generate(ctx),
         "typescript" => TypeScriptGenerator.generate(ctx),
-        "tailwind" | "tailwindcss" => TailwindGenerator.generate(ctx),
         "swift" | "swiftui" => SwiftGenerator.generate(ctx),
         "kotlin" | "compose" => KotlinGenerator.generate(ctx),
         "docs" | "documentation" | "html" => DocsGenerator.generate(ctx),
@@ -419,88 +427,6 @@ fn generate_virtual_target(
     }
 }
 
-fn build_multi_context_css_vfs(
-    base_ctx: &GenerateContext<'_>,
-    resolver_str: &str,
-    vfs: &BTreeMap<String, String>,
-    base_contexts: &BTreeMap<String, String>,
-    strict: bool,
-) -> Vec<GeneratedFile> {
-    let Ok(mut base_files) = CssGenerator.generate(base_ctx) else {
-        return Vec::new();
-    };
-    let Ok(doc) = ResolverDocument::parse_str(resolver_str) else {
-        return base_files;
-    };
-    let Some(file) = base_files.first_mut() else {
-        return base_files;
-    };
-
-    let base_entries = render_css_map(base_ctx);
-    for (mod_name, modifier) in doc.modifiers_in_order() {
-        let active_default = base_contexts
-            .get(&mod_name)
-            .or(modifier.default.as_ref())
-            .cloned();
-
-        for ctx_name in modifier.contexts.keys() {
-            if active_default.as_deref() == Some(ctx_name.as_str()) {
-                continue;
-            }
-            let mut override_inputs = base_contexts.clone();
-            override_inputs.insert(mod_name.clone(), ctx_name.clone());
-            let run = resolve_document_in_memory(resolver_str, vfs, &override_inputs, strict);
-            if run
-                .diagnostics
-                .iter()
-                .any(|d| d.severity == Severity::Error)
-            {
-                continue;
-            }
-
-            let override_ctx = GenerateContext {
-                graph: &run.graph,
-                resolved: &run.resolution.tokens,
-                target: base_ctx.target,
-            };
-            let override_entries = render_css_map(&override_ctx);
-            let diffs: Vec<(&String, &String)> = override_entries
-                .iter()
-                .filter(|(k, v)| base_entries.get(*k) != Some(*v))
-                .collect();
-
-            if !diffs.is_empty() {
-                let _ = writeln!(file.contents, "\n[data-{mod_name}=\"{ctx_name}\"] {{");
-                for (var_name, css_val) in diffs {
-                    let _ = writeln!(file.contents, "  {var_name}: {css_val};");
-                }
-                file.contents.push_str("}\n");
-            }
-        }
-    }
-
-    base_files
-}
-
-fn render_css_map(ctx: &GenerateContext<'_>) -> BTreeMap<String, String> {
-    // Parse generated `:root` block entries directly from CssGenerator for exact parity.
-    let mut map = BTreeMap::new();
-    if let Ok(files) = CssGenerator.generate(ctx)
-        && let Some(first) = files.first()
-    {
-        for line in first.contents.lines() {
-            let trimmed = line.trim();
-            if trimmed.starts_with("--")
-                && let Some((k, rest)) = trimmed.split_once(':')
-            {
-                let val = rest.trim().trim_end_matches(';').to_owned();
-                map.insert(k.trim().to_owned(), val);
-            }
-        }
-    }
-    map
-}
-
 fn build_multi_context_rn_vfs(
     base_ctx: &GenerateContext<'_>,
     resolver_str: &str,
@@ -541,7 +467,12 @@ fn build_multi_context_rn_vfs(
         return ReactNativeGenerator.generate(base_ctx).unwrap_or_default();
     }
 
-    let contents = react_native::render_multi_context(&default_name, base_ctx.resolved, &themes);
+    let contents = react_native::render_multi_context_with_base(
+        &default_name,
+        base_ctx.resolved,
+        &themes,
+        base_ctx.target.rem_base,
+    );
     vec![GeneratedFile {
         path: base_ctx.target.output.clone(),
         contents,
@@ -585,11 +516,12 @@ fn build_multi_context_figma_vfs(
     if modes.is_empty() {
         return FigmaGenerator.generate(base_ctx).unwrap_or_default();
     }
-    let payload = export_figma_variables(
+    let payload = export_figma_variables_with_base(
         base_ctx.graph,
         &default_name,
         &modes,
         base_ctx.target.preserve_references,
+        base_ctx.target.rem_base,
     );
     let contents = serde_json::to_string_pretty(&payload).unwrap_or_else(|_| "{}".to_owned());
     vec![GeneratedFile {

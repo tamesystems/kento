@@ -2,7 +2,7 @@
 
 use crate::{ResolutionResult, resolve_graph};
 use kento_core::{Diagnostic, DiagnosticCode, TokenGraph};
-use kento_parser::{merge_token_documents, parse_value_into, resolve_json_pointer};
+use kento_parser::{is_valid_json_pointer, merge_token_documents_checked, parse_value_into};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, HashSet};
@@ -80,10 +80,11 @@ impl ResolverDocument {
             let Some(obj) = item.as_object() else {
                 continue;
             };
-            if let Some(ref_str) = obj.get("$ref").and_then(Value::as_str)
-                && let Some(mod_name) = ref_str.strip_prefix("#/modifiers/")
+            if let Some(decoded) = obj
+                .get("$ref")
+                .and_then(Value::as_str)
+                .and_then(|reference| named_reference(reference, "#/modifiers/"))
             {
-                let decoded = decode_pointer_segment(mod_name);
                 if let Some(modifier) = self.modifiers.get(&decoded) {
                     out.push((decoded, modifier.clone()));
                 }
@@ -323,10 +324,27 @@ fn execute_resolver(
             continue;
         };
 
-        if let Some(ref_str) = obj.get("$ref").and_then(Value::as_str) {
-            resolve_order_ref(ref_str, doc, ctx, &mut known_modifiers, &mut merged, out);
-        } else {
-            apply_inline_order_item(idx, item, obj, ctx, &mut known_modifiers, &mut merged, out);
+        match obj.get("$ref") {
+            Some(Value::String(reference)) => {
+                resolve_order_ref(reference, doc, ctx, &mut known_modifiers, &mut merged, out);
+            }
+            Some(_) => push_resolver_err(
+                out,
+                DiagnosticCode::InvalidResolver,
+                format!("resolutionOrder[{idx}].$ref must be a string"),
+                ctx.resolver_path,
+            ),
+            None => {
+                apply_inline_order_item(
+                    idx,
+                    item,
+                    obj,
+                    ctx,
+                    &mut known_modifiers,
+                    &mut merged,
+                    out,
+                );
+            }
         }
     }
 
@@ -366,12 +384,18 @@ fn apply_inline_order_item(
                 .get("name")
                 .and_then(Value::as_str)
                 .unwrap_or("<inline-set>");
-            let sources = obj
-                .get("sources")
-                .and_then(Value::as_array)
-                .cloned()
-                .unwrap_or_default();
-            apply_sources(&sources, ctx, set_name, merged, out);
+            let Some(sources) = obj.get("sources").and_then(Value::as_array) else {
+                push_resolver_err(
+                    out,
+                    DiagnosticCode::InvalidResolver,
+                    format!(
+                        "inline set '{set_name}' at resolutionOrder[{idx}] requires a sources array"
+                    ),
+                    ctx.resolver_path,
+                );
+                return;
+            };
+            apply_sources(sources, ctx, set_name, merged, out);
         }
         Some("modifier") => {
             let Some(mod_name) = obj.get("name").and_then(Value::as_str) else {
@@ -419,8 +443,7 @@ fn resolve_order_ref(
     merged: &mut Value,
     out: &mut ResolverRunOutput,
 ) {
-    if let Some(set_name) = ref_str.strip_prefix("#/sets/") {
-        let decoded = decode_pointer_segment(set_name);
+    if let Some(decoded) = named_reference(ref_str, "#/sets/") {
         if let Some(set) = doc.sets.get(&decoded) {
             apply_sources(&set.sources, ctx, &decoded, merged, out);
         } else {
@@ -434,8 +457,7 @@ fn resolve_order_ref(
         return;
     }
 
-    if let Some(mod_name) = ref_str.strip_prefix("#/modifiers/") {
-        let decoded = decode_pointer_segment(mod_name);
+    if let Some(decoded) = named_reference(ref_str, "#/modifiers/") {
         if let Some(modifier) = doc.modifiers.get(&decoded) {
             known_modifiers.insert(decoded.clone());
             apply_modifier(&decoded, modifier, ctx, merged, out);
@@ -504,21 +526,49 @@ fn apply_sources(
     merged: &mut Value,
     out: &mut ResolverRunOutput,
 ) {
+    let mut refs = SourceRefs {
+        active: HashSet::new(),
+        remaining: MAX_SOURCE_EXPANSIONS,
+    };
     for src in sources {
-        let mut ref_stack = HashSet::new();
-        if let Some(doc_val) = load_source_value(src, ctx, owner_name, &mut ref_stack, out) {
-            merge_token_documents(merged, &doc_val);
+        if let Some(doc_val) = load_source_value(src, ctx, owner_name, &mut refs, out) {
+            merge_source(merged, &doc_val, ctx, out);
+        }
+        if refs.remaining == 0 {
+            break;
         }
     }
 }
 
-fn load_source_value(
-    src: &Value,
-    ctx: &ResolverCtx<'_>,
+const MAX_SOURCE_REF_DEPTH: usize = 128;
+const MAX_SOURCE_EXPANSIONS: usize = 16_384;
+
+struct SourceRefs<'a> {
+    active: HashSet<&'a str>,
+    remaining: usize,
+}
+
+fn load_source_value<'a>(
+    src: &'a Value,
+    ctx: &ResolverCtx<'a>,
     owner_name: &str,
-    ref_stack: &mut HashSet<String>,
+    refs: &mut SourceRefs<'a>,
     out: &mut ResolverRunOutput,
 ) -> Option<Value> {
+    if refs.active.len() == MAX_SOURCE_REF_DEPTH || refs.remaining <= 1 {
+        refs.remaining = refs.remaining.saturating_sub(1);
+        push_resolver_err(
+            out,
+            DiagnosticCode::InvalidResolver,
+            format!(
+                "source expansion in '{owner_name}' exceeds the maximum reference depth or source count"
+            ),
+            ctx.resolver_path,
+        );
+        return None;
+    }
+    refs.remaining -= 1;
+
     let Some(obj) = src.as_object() else {
         push_resolver_err(
             out,
@@ -529,65 +579,127 @@ fn load_source_value(
         return None;
     };
 
-    let Some(ref_str) = obj.get("$ref").and_then(Value::as_str) else {
+    let Some(reference) = obj.get("$ref") else {
         return Some(src.clone());
     };
-
-    if !ref_stack.insert(ref_str.to_owned()) {
+    let Some(ref_str) = reference.as_str().filter(|reference| !reference.is_empty()) else {
         push_resolver_err(
             out,
-            DiagnosticCode::CircularRef,
-            format!("circular $ref detected: '{ref_str}'"),
+            DiagnosticCode::InvalidResolver,
+            format!("source $ref in '{owner_name}' must be a nonempty string"),
             ctx.resolver_path,
         );
         return None;
+    };
+
+    if !refs.active.insert(ref_str) {
+        report_circular_ref(ref_str, ctx, out);
+        return None;
     }
 
-    if let Some(set_name) = ref_str.strip_prefix("#/sets/") {
-        let decoded = decode_pointer_segment(set_name);
-        if let Some(target_sources) = ctx
-            .raw_json
-            .get("sets")
-            .and_then(|s| s.get(&decoded))
-            .and_then(|s| s.get("sources"))
-            .and_then(Value::as_array)
-        {
-            let mut combined = Value::Object(Map::new());
-            for nested in target_sources {
-                if let Some(val) = load_source_value(nested, ctx, &decoded, ref_stack, out) {
-                    merge_token_documents(&mut combined, &val);
-                }
-            }
-            ref_stack.remove(ref_str);
-            return Some(combined);
-        }
+    let value = if let Some(pointer) = ref_str.strip_prefix('#') {
+        load_internal_ref(src, pointer, ctx, owner_name, refs, out)
+    } else {
+        load_external_ref(ref_str, ctx, out)
+    };
+    refs.active.remove(ref_str);
+    value
+}
+
+fn load_internal_ref<'a>(
+    src: &Value,
+    pointer: &str,
+    ctx: &ResolverCtx<'a>,
+    owner_name: &str,
+    refs: &mut SourceRefs<'a>,
+    out: &mut ResolverRunOutput,
+) -> Option<Value> {
+    if matches!(
+        pointer.split('/').nth(1),
+        Some("modifiers" | "resolutionOrder")
+    ) {
         push_resolver_err(
             out,
             DiagnosticCode::UnresolvedRef,
-            format!("unresolved internal set $ref '{ref_str}'"),
+            format!("source JSON Pointer '#{pointer}' targets a modifier or resolutionOrder"),
             ctx.resolver_path,
         );
-        ref_stack.remove(ref_str);
         return None;
     }
-
-    if ref_str.starts_with("#/") {
-        let target = resolve_json_pointer(ctx.raw_json, ref_str).cloned();
-        ref_stack.remove(ref_str);
-        if target.is_none() {
-            push_resolver_err(
-                out,
-                DiagnosticCode::UnresolvedRef,
-                format!("unresolved internal JSON Pointer '{ref_str}'"),
-                ctx.resolver_path,
-            );
+    if let Some(target) = ctx
+        .raw_json
+        .pointer(pointer)
+        .filter(|_| is_valid_json_pointer(pointer))
+    {
+        if let Some(name) = named_reference(pointer, "/sets/")
+            && let Some(sources) = target.get("sources").and_then(Value::as_array)
+        {
+            let mut combined = Value::Object(Map::new());
+            for nested in sources {
+                if let Some(val) = load_source_value(nested, ctx, &name, refs, out) {
+                    merge_source(&mut combined, &val, ctx, out);
+                }
+                if refs.remaining == 0 {
+                    break;
+                }
+            }
+            return Some(combined);
         }
-        return target;
+
+        // A source reference cannot select an enclosing node that contains itself.
+        if pointer.is_empty() || contains_referrer(target, src) {
+            report_circular_ref(&format!("#{pointer}"), ctx, out);
+            return None;
+        }
+
+        return load_source_value(target, ctx, owner_name, refs, out);
     }
 
-    let result = load_external_ref(ref_str, ctx, out);
-    ref_stack.remove(ref_str);
-    result
+    push_resolver_err(
+        out,
+        DiagnosticCode::UnresolvedRef,
+        format!("invalid or unresolved internal JSON Pointer '#{pointer}'"),
+        ctx.resolver_path,
+    );
+    None
+}
+
+fn contains_referrer(root: &Value, source: &Value) -> bool {
+    let mut pending = vec![root];
+    while let Some(value) = pending.pop() {
+        if value.get("$ref").is_some() && value == source {
+            return true;
+        }
+        match value {
+            Value::Object(map) => pending.extend(map.values()),
+            Value::Array(array) => pending.extend(array),
+            _ => {}
+        }
+    }
+    false
+}
+
+fn merge_source(
+    base: &mut Value,
+    source: &Value,
+    ctx: &ResolverCtx<'_>,
+    out: &mut ResolverRunOutput,
+) {
+    if let Err(mut diagnostic) = merge_token_documents_checked(base, source) {
+        if let Some(path) = ctx.resolver_path {
+            diagnostic = diagnostic.with_source(path);
+        }
+        out.diagnostics.push(diagnostic);
+    }
+}
+
+fn report_circular_ref(reference: &str, ctx: &ResolverCtx<'_>, out: &mut ResolverRunOutput) {
+    push_resolver_err(
+        out,
+        DiagnosticCode::CircularRef,
+        format!("circular $ref detected: '{reference}'"),
+        ctx.resolver_path,
+    );
 }
 
 fn load_external_ref(
@@ -596,7 +708,7 @@ fn load_external_ref(
     out: &mut ResolverRunOutput,
 ) -> Option<Value> {
     let (file_part, fragment) = match ref_str.split_once('#') {
-        Some((f, frag)) => (f, Some(format!("#{frag}"))),
+        Some((f, frag)) => (f, Some(frag)),
         None => (ref_str, None),
     };
 
@@ -649,12 +761,12 @@ fn load_external_ref(
     out.loaded_files += 1;
 
     if let Some(ptr) = fragment {
-        let Some(sub) = resolve_json_pointer(&parsed, &ptr).cloned() else {
+        let Some(sub) = parsed.pointer(ptr).filter(|_| is_valid_json_pointer(ptr)) else {
             out.diagnostics.push(
                 Diagnostic::error(
                     DiagnosticCode::UnresolvedRef,
                     format!(
-                        "JSON Pointer '{ptr}' not found in '{}'",
+                        "JSON Pointer '#{ptr}' not found in '{}'",
                         full_path.display()
                     ),
                 )
@@ -662,14 +774,28 @@ fn load_external_ref(
             );
             return None;
         };
-        Some(sub)
-    } else {
-        Some(parsed)
+        if sub.is_object() {
+            return Some(sub.clone());
+        }
+    } else if parsed.is_object() {
+        return Some(parsed);
     }
+
+    push_resolver_err(
+        out,
+        DiagnosticCode::InvalidResolver,
+        format!("source reference '{ref_str}' must point to a JSON object"),
+        Some(&full_path),
+    );
+    None
 }
 
-fn decode_pointer_segment(raw: &str) -> String {
-    raw.replace("~1", "/").replace("~0", "~")
+fn named_reference(reference: &str, prefix: &str) -> Option<String> {
+    let name = reference.strip_prefix(prefix)?;
+    if name.contains('/') || !is_valid_json_pointer(reference.trim_start_matches('#')) {
+        return None;
+    }
+    Some(name.replace("~1", "/").replace("~0", "~"))
 }
 
 fn push_resolver_err(

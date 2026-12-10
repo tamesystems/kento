@@ -77,6 +77,16 @@ pub struct TargetConfig {
     /// Optional expected lowercase hex SHA-256 checksum for external `.wasm` plugins.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sha256: Option<String>,
+    /// Optional CSS cascade layer for the CSS and Tailwind targets.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layer: Option<String>,
+    /// Root font size used to convert rem values for native and Figma targets.
+    #[serde(default = "default_rem_base")]
+    pub rem_base: f64,
+}
+
+const fn default_rem_base() -> f64 {
+    16.0
 }
 
 /// `[validation]` section of `kento.toml`.

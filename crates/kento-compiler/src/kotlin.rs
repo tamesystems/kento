@@ -1,6 +1,6 @@
 //! Built-in Kotlin / Jetpack Compose target generator (`plugin = "kotlin"`).
 
-use crate::react_native::{dimension_to_dp, duration_to_ms, to_style_key};
+use crate::react_native::{dimension_to_dp_with_base, duration_to_ms, to_style_key};
 use kento_color::ColorValue;
 use kento_core::{
     BorderValue, FontFamilyValue, ShadowLayer, TokenDeprecation, TokenPath, TypedValue,
@@ -41,7 +41,7 @@ impl Generator for KotlinGenerator {
         );
 
         for (path, resolved) in ctx.resolved {
-            write_kotlin_member(&mut buf, path, resolved);
+            write_kotlin_member(&mut buf, path, resolved, ctx.target.rem_base);
         }
 
         buf.push_str("}\n");
@@ -53,7 +53,12 @@ impl Generator for KotlinGenerator {
     }
 }
 
-fn write_kotlin_member(buf: &mut String, path: &TokenPath, resolved: &ResolvedToken) {
+fn write_kotlin_member(
+    buf: &mut String,
+    path: &TokenPath,
+    resolved: &ResolvedToken,
+    rem_base: f64,
+) {
     if let Some(desc) = &resolved.description {
         let _ = writeln!(
             buf,
@@ -81,7 +86,13 @@ fn write_kotlin_member(buf: &mut String, path: &TokenPath, resolved: &ResolvedTo
 
     let (ty, expr) = match typed {
         TypedValue::Color(c) => ("Color", kotlin_color(c)),
-        TypedValue::Dimension(d) => ("Dp", format!("{}.dp", format_kt_float(dimension_to_dp(*d)))),
+        TypedValue::Dimension(d) => (
+            "Dp",
+            format!(
+                "{}.dp",
+                format_kt_float(dimension_to_dp_with_base(*d, rem_base))
+            ),
+        ),
         TypedValue::Duration(d) => {
             #[allow(clippy::cast_possible_truncation)]
             let ms = duration_to_ms(*d).round() as i64;
@@ -107,13 +118,13 @@ fn write_kotlin_member(buf: &mut String, path: &TokenPath, resolved: &ResolvedTo
             "String",
             kt_string(crate::react_native::stroke_style_to_rn(s)),
         ),
-        TypedValue::Border(b) => ("KentoBorder", kotlin_border(b)),
+        TypedValue::Border(b) => ("KentoBorder", kotlin_border(b, rem_base)),
         TypedValue::Transition(t) => {
             #[allow(clippy::cast_possible_truncation)]
             let ms = duration_to_ms(t.duration).round() as i64;
             ("Long", format!("{ms}L"))
         }
-        TypedValue::Shadow(layers) => ("KentoShadow", kotlin_shadow(layers)),
+        TypedValue::Shadow(layers) => ("KentoShadow", kotlin_shadow(layers, rem_base)),
         TypedValue::Gradient(stops) => {
             let items: Vec<String> = stops
                 .iter()
@@ -130,7 +141,7 @@ fn write_kotlin_member(buf: &mut String, path: &TokenPath, resolved: &ResolvedTo
                 format!("listOf({})", items.join(", ")),
             )
         }
-        TypedValue::Typography(t) => ("KentoTypography", kotlin_typography(t)),
+        TypedValue::Typography(t) => ("KentoTypography", kotlin_typography(t, rem_base)),
     };
 
     let _ = writeln!(buf, "  val {ident}: {ty} = {expr}");
@@ -147,36 +158,36 @@ pub fn kotlin_color(color: &ColorValue) -> String {
     format!("Color(0x{ai:02X}{ri:02X}{gi:02X}{bi:02X})")
 }
 
-fn kotlin_border(b: &BorderValue) -> String {
+fn kotlin_border(b: &BorderValue, rem_base: f64) -> String {
     format!(
         "KentoBorder(color = {}, width = {}.dp)",
         kotlin_color(&b.color),
-        format_kt_float(dimension_to_dp(b.width)),
+        format_kt_float(dimension_to_dp_with_base(b.width, rem_base)),
     )
 }
 
-fn kotlin_shadow(layers: &[ShadowLayer]) -> String {
+fn kotlin_shadow(layers: &[ShadowLayer], rem_base: f64) -> String {
     let Some(l) = layers.first() else {
         return "KentoShadow(color = Color.Transparent, offsetX = 0.dp, offsetY = 0.dp, blur = 0.dp)".to_owned();
     };
     format!(
         "KentoShadow(color = {}, offsetX = {}.dp, offsetY = {}.dp, blur = {}.dp)",
         kotlin_color(&l.color),
-        format_kt_float(dimension_to_dp(l.offset_x)),
-        format_kt_float(dimension_to_dp(l.offset_y)),
-        format_kt_float(dimension_to_dp(l.blur)),
+        format_kt_float(dimension_to_dp_with_base(l.offset_x, rem_base)),
+        format_kt_float(dimension_to_dp_with_base(l.offset_y, rem_base)),
+        format_kt_float(dimension_to_dp_with_base(l.blur, rem_base)),
     )
 }
 
-fn kotlin_typography(t: &TypographyValue) -> String {
-    let size = dimension_to_dp(t.font_size);
+fn kotlin_typography(t: &TypographyValue, rem_base: f64) -> String {
+    let size = dimension_to_dp_with_base(t.font_size, rem_base);
     let line_height = (size * t.line_height * 100.0).round() / 100.0;
     format!(
         "KentoTypography(fontFamily = {}, fontSize = {}.sp, fontWeight = FontWeight({}), letterSpacing = {}.sp, lineHeight = {}.sp)",
         kt_string(primary_font(&t.font_family)),
         format_kt_float(size),
         t.font_weight.to_numeric().clamp(1, 1000),
-        format_kt_float(dimension_to_dp(t.letter_spacing)),
+        format_kt_float(dimension_to_dp_with_base(t.letter_spacing, rem_base)),
         format_kt_float(line_height),
     )
 }
@@ -193,12 +204,10 @@ fn kt_string(s: &str) -> String {
 }
 
 fn format_kt_float(n: f64) -> String {
-    if n.fract().abs() < 1e-9 {
-        #[allow(clippy::cast_possible_truncation)]
-        let int = n.round() as i64;
-        int.to_string()
+    if n == 0.0 {
+        "0".to_owned()
     } else {
-        format!("{n}")
+        n.to_string()
     }
 }
 

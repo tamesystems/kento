@@ -3,7 +3,10 @@
 pub mod extends;
 pub mod validate;
 
-pub use extends::{expand_extends, merge_token_documents, resolve_json_pointer};
+use extends::exceeds_json_depth;
+pub use extends::{
+    expand_extends, merge_token_documents, merge_token_documents_checked, resolve_json_pointer,
+};
 pub use validate::validate_typed_value;
 
 use kento_core::token::parse_inline_ref;
@@ -14,6 +17,15 @@ use kento_core::{
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+
+/// Checks the syntax of a JSON Pointer after removing any fragment marker.
+#[must_use]
+pub fn is_valid_json_pointer(pointer: &str) -> bool {
+    (pointer.is_empty() || pointer.starts_with('/'))
+        && pointer
+            .match_indices('~')
+            .all(|(index, _)| matches!(pointer.as_bytes().get(index + 1), Some(b'0' | b'1')))
+}
 
 /// Output of parsing one or more DTCG token documents.
 #[derive(Debug, Default)]
@@ -56,11 +68,15 @@ pub fn parse_value_into(
     graph: &mut TokenGraph,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
-    if !root.is_object() {
-        let mut diag = Diagnostic::error(
-            DiagnosticCode::InvalidJson,
-            "DTCG token document root must be a JSON object",
-        );
+    let invalid = if !root.is_object() {
+        Some("DTCG token document root must be a JSON object")
+    } else if exceeds_json_depth(root) {
+        Some("DTCG token document exceeds the maximum JSON nesting depth")
+    } else {
+        None
+    };
+    if let Some(message) = invalid {
+        let mut diag = Diagnostic::error(DiagnosticCode::InvalidJson, message);
         if let Some(src) = source {
             diag = diag.with_source(src);
         }
@@ -69,6 +85,17 @@ pub fn parse_value_into(
     }
 
     expand_extends(root, source, diagnostics);
+    if exceeds_json_depth(root) {
+        let mut diag = Diagnostic::error(
+            DiagnosticCode::InvalidJson,
+            "expanded token document exceeds the maximum JSON nesting depth",
+        );
+        if let Some(src) = source {
+            diag = diag.with_source(src);
+        }
+        diagnostics.push(diag);
+        return;
+    }
 
     let Some(obj) = root.as_object() else {
         return;
@@ -304,6 +331,15 @@ fn parse_value(
     source: Option<&PathBuf>,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> TokenValue {
+    // Preserve property pointers for the resolver. TokenPath can only represent whole tokens.
+    if raw.as_object().is_some_and(|object| object.len() == 1)
+        && let Some(pointer) = raw.get("$ref").and_then(Value::as_str)
+        && let Some(pointer) = pointer.strip_prefix('#')
+        && (pointer.contains("/$value/") || !is_valid_json_pointer(pointer))
+    {
+        return TokenValue::Raw(raw.clone());
+    }
+
     if let Some(ref_res) = parse_inline_ref(raw) {
         match ref_res {
             Ok(r) => return TokenValue::Alias(r.target().clone()),

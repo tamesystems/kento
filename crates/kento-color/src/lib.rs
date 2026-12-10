@@ -145,68 +145,85 @@ impl ColorValue {
         Ok(())
     }
 
-    /// Converts the color into gamma-encoded sRGB `[r, g, b]` (0.0..=1.0, may be out of gamut).
+    /// Converts to gamma-encoded sRGB. Out-of-gamut channels may fall outside `[0, 1]`.
     pub fn to_srgb(&self) -> Result<[f64; 3], ColorError> {
         self.validate()?;
-        let [c0, c1, c2] = [
-            self.components[0].as_f64_or_zero(),
-            self.components[1].as_f64_or_zero(),
-            self.components[2].as_f64_or_zero(),
-        ];
+        let components = self.components.map(ColorComponent::as_f64_or_zero);
+        let [c0, c1, c2] = components;
 
-        match self.color_space {
-            ColorSpace::Srgb => Ok([c0, c1, c2]),
-            ColorSpace::SrgbLinear => {
-                Ok([linear_to_srgb(c0), linear_to_srgb(c1), linear_to_srgb(c2)])
-            }
-            ColorSpace::Hsl => Ok(hsl_to_srgb(c0, c1, c2)),
-            ColorSpace::Hwb => Ok(hwb_to_srgb(c0, c1, c2)),
-            ColorSpace::Oklab => Ok(oklab_to_srgb(c0, c1, c2)),
+        let xyz_d65 = match self.color_space {
+            ColorSpace::Srgb => return Ok(components),
+            ColorSpace::SrgbLinear => return Ok(components.map(linear_to_srgb)),
+            ColorSpace::Hsl => return Ok(hsl_to_srgb(c0, c1, c2)),
+            ColorSpace::Hwb => return Ok(hwb_to_srgb(c0, c1, c2)),
+            ColorSpace::Oklab => return Ok(oklab_to_srgb(c0, c1, c2)),
             ColorSpace::Oklch => {
-                let h_rad = c2.to_radians();
-                let a = c1 * h_rad.cos();
-                let b = c1 * h_rad.sin();
-                Ok(oklab_to_srgb(c0, a, b))
+                let [a, b] = polar_to_cartesian(c1, c2);
+                return Ok(oklab_to_srgb(c0, a, b));
             }
-            ColorSpace::XyzD65 => {
-                let lin = xyz_d65_to_linear_srgb(c0, c1, c2);
-                Ok([
-                    linear_to_srgb(lin[0]),
-                    linear_to_srgb(lin[1]),
-                    linear_to_srgb(lin[2]),
-                ])
+            ColorSpace::DisplayP3 => transform(DISPLAY_P3_TO_XYZ, components.map(srgb_to_linear)),
+            ColorSpace::A98Rgb => transform(
+                A98_RGB_TO_XYZ,
+                components.map(|c| signed_pow(c, 563.0 / 256.0)),
+            ),
+            ColorSpace::Rec2020 => transform(REC2020_TO_XYZ, components.map(rec2020_to_linear)),
+            ColorSpace::ProphotoRgb => {
+                let xyz_d50 =
+                    transform(PROPHOTO_RGB_TO_XYZ_D50, components.map(prophoto_to_linear));
+                transform(D50_TO_D65, xyz_d50)
             }
-            other => Err(ColorError::UnsupportedConversion(other.as_str())),
+            ColorSpace::Lab => transform(D50_TO_D65, lab_to_xyz_d50(c0, c1, c2)),
+            ColorSpace::Lch => {
+                let [a, b] = polar_to_cartesian(c1, c2);
+                transform(D50_TO_D65, lab_to_xyz_d50(c0, a, b))
+            }
+            ColorSpace::XyzD50 => transform(D50_TO_D65, components),
+            ColorSpace::XyzD65 => components,
+        };
+
+        Ok(transform(XYZ_D65_TO_SRGB, xyz_d65).map(linear_to_srgb))
+    }
+
+    /// Returns whether all three converted sRGB channels are within `[0, 1]`.
+    pub fn is_in_srgb_gamut(&self) -> Result<bool, ColorError> {
+        Ok(srgb_in_gamut(self.to_srgb()?))
+    }
+
+    /// Maps to the sRGB gamut using CSS Color 4's OKLCH binary search with local MINDE.
+    pub fn to_srgb_gamut_mapped(&self) -> Result<[f64; 3], ColorError> {
+        let srgb = self.to_srgb()?;
+        if srgb_in_gamut(srgb) {
+            return Ok(srgb);
         }
+        let oklch = self.native_oklch().unwrap_or_else(|| srgb_to_oklch(srgb));
+        Ok(gamut_map_srgb(srgb, oklch))
     }
 
     /// Converts the color into OKLCH `[L, C, H]` (with `L ∈ [0, 1]`, `C ≥ 0`, `H ∈ [0, 360)`).
     pub fn to_oklch(&self) -> Result<[f64; 3], ColorError> {
-        self.validate()?;
-        let [c0, c1, c2] = [
-            self.components[0].as_f64_or_zero(),
-            self.components[1].as_f64_or_zero(),
-            self.components[2].as_f64_or_zero(),
-        ];
+        if let Some(oklch) = self.native_oklch() {
+            self.validate()?;
+            return Ok(oklch);
+        }
+        Ok(srgb_to_oklch(self.to_srgb()?))
+    }
 
+    fn native_oklch(&self) -> Option<[f64; 3]> {
+        let [l, c1, c2] = self.components.map(ColorComponent::as_f64_or_zero);
         match self.color_space {
-            ColorSpace::Oklch => Ok([c0, c1, c2.rem_euclid(360.0)]),
-            ColorSpace::Oklab => Ok(oklab_to_oklch(c0, c1, c2)),
-            _ => {
-                let srgb = self.to_srgb()?;
-                let oklab = srgb_to_oklab(srgb[0], srgb[1], srgb[2]);
-                Ok(oklab_to_oklch(oklab[0], oklab[1], oklab[2]))
-            }
+            ColorSpace::Oklch => Some([l, c1, c2.rem_euclid(360.0)]),
+            ColorSpace::Oklab => Some(oklab_to_oklch(l, c1, c2)),
+            _ => None,
         }
     }
 
-    /// Formats a clamped 6-digit `#rrggbb` hex string (using explicit `hex` fallback when present).
+    /// Formats a gamut-mapped 6-digit `#rrggbb` hex string (using explicit `hex` fallback when present).
     pub fn to_hex(&self) -> Result<String, ColorError> {
-        self.validate()?;
         if let Some(hex) = &self.hex {
+            self.validate()?;
             return Ok(hex.clone());
         }
-        let [r, g, b] = self.to_srgb()?;
+        let [r, g, b] = self.to_srgb_gamut_mapped()?;
         Ok(format!(
             "#{:02x}{:02x}{:02x}",
             float_to_u8(r),
@@ -217,10 +234,10 @@ impl ColorValue {
 
     /// Computes WCAG 2.1 relative luminance (`0.0` for black .. `1.0` for white).
     pub fn relative_luminance(&self) -> Result<f64, ColorError> {
-        let [r, g, b] = self.to_srgb()?;
-        let lr = srgb_to_linear(r.clamp(0.0, 1.0));
-        let lg = srgb_to_linear(g.clamp(0.0, 1.0));
-        let lb = srgb_to_linear(b.clamp(0.0, 1.0));
+        let [r, g, b] = self.to_srgb_gamut_mapped()?;
+        let lr = srgb_to_linear(r);
+        let lg = srgb_to_linear(g);
+        let lb = srgb_to_linear(b);
         Ok(0.2126 * lr + 0.7152 * lg + 0.0722 * lb)
     }
 
@@ -229,7 +246,7 @@ impl ColorValue {
         let l1 = self.relative_luminance()?;
         let l2 = other.relative_luminance()?;
         let (lighter, darker) = if l1 >= l2 { (l1, l2) } else { (l2, l1) };
-        Ok((lighter + 0.05) / (darker + 0.05))
+        Ok(((lighter + 0.05) / (darker + 0.05)).min(21.0))
     }
 
     /// Formats the color into a CSS Color 4 representation.
@@ -294,18 +311,230 @@ fn linear_to_srgb(c: f64) -> f64 {
     }
 }
 
-fn xyz_d65_to_linear_srgb(x: f64, y: f64, z: f64) -> [f64; 3] {
+// CSS Color 4 conversion matrices, in row-major order.
+const DISPLAY_P3_TO_XYZ: [[f64; 3]; 3] = [
     [
-        3.240_969_941_904_521 * x - 1.537_383_177_570_093 * y - 0.498_610_760_293 * z,
-        -0.969_243_636_280_87 * x + 1.875_967_501_507_72 * y + 0.041_555_057_407_175 * z,
-        0.055_630_079_696_993 * x - 0.203_976_958_888_97 * y + 1.056_971_514_242_878 * z,
-    ]
+        608_311.0 / 1_250_200.0,
+        189_793.0 / 714_400.0,
+        198_249.0 / 1_000_160.0,
+    ],
+    [
+        35_783.0 / 156_275.0,
+        247_089.0 / 357_200.0,
+        198_249.0 / 2_500_400.0,
+    ],
+    [0.0, 32_229.0 / 714_400.0, 5_220_557.0 / 5_000_800.0],
+];
+
+const A98_RGB_TO_XYZ: [[f64; 3]; 3] = [
+    [
+        573_536.0 / 994_567.0,
+        263_643.0 / 1_420_810.0,
+        187_206.0 / 994_567.0,
+    ],
+    [
+        591_459.0 / 1_989_134.0,
+        6_239_551.0 / 9_945_670.0,
+        374_412.0 / 4_972_835.0,
+    ],
+    [
+        53_769.0 / 1_989_134.0,
+        351_524.0 / 4_972_835.0,
+        4_929_758.0 / 4_972_835.0,
+    ],
+];
+
+const REC2020_TO_XYZ: [[f64; 3]; 3] = [
+    [
+        63_426_534.0 / 99_577_255.0,
+        20_160_776.0 / 139_408_157.0,
+        47_086_771.0 / 278_816_314.0,
+    ],
+    [
+        26_158_966.0 / 99_577_255.0,
+        472_592_308.0 / 697_040_785.0,
+        8_267_143.0 / 139_408_157.0,
+    ],
+    [
+        0.0,
+        19_567_812.0 / 697_040_785.0,
+        295_819_943.0 / 278_816_314.0,
+    ],
+];
+
+const PROPHOTO_RGB_TO_XYZ_D50: [[f64; 3]; 3] = [
+    [
+        0.797_766_644_900_642_3,
+        0.135_181_297_400_533_08,
+        0.031_347_734_128_392_2,
+    ],
+    [
+        0.288_074_828_819_401_3,
+        0.711_835_234_241_873,
+        0.000_089_936_938_725_64,
+    ],
+    [0.0, 0.0, 0.825_104_602_510_460_2],
+];
+
+const D50_WHITE: [f64; 3] = [0.3457 / 0.3585, 1.0, (1.0 - 0.3457 - 0.3585) / 0.3585];
+
+/// Bradford chromatic adaptation from D50 to the sRGB (D65) white point.
+const D50_TO_D65: [[f64; 3]; 3] = [
+    [
+        0.955_473_421_488_075,
+        -0.023_098_454_948_764_71,
+        0.063_259_243_200_570_72,
+    ],
+    [
+        -0.028_369_709_333_863_7,
+        1.009_995_398_081_304_1,
+        0.021_041_441_191_917_323,
+    ],
+    [
+        0.012_314_014_864_481_998,
+        -0.020_507_649_298_898_964,
+        1.330_365_926_242_124,
+    ],
+];
+
+const XYZ_D65_TO_SRGB: [[f64; 3]; 3] = [
+    [12_831.0 / 3_959.0, -329.0 / 214.0, -1_974.0 / 3_959.0],
+    [
+        -851_781.0 / 878_810.0,
+        1_648_619.0 / 878_810.0,
+        36_519.0 / 878_810.0,
+    ],
+    [705.0 / 12_673.0, -2_585.0 / 12_673.0, 705.0 / 667.0],
+];
+
+fn transform(matrix: [[f64; 3]; 3], [x, y, z]: [f64; 3]) -> [f64; 3] {
+    matrix.map(|[a, b, c]| a * x + b * y + c * z)
 }
 
-fn srgb_to_oklab(red: f64, green: f64, blue: f64) -> [f64; 3] {
-    let lr = srgb_to_linear(red);
-    let lg = srgb_to_linear(green);
-    let lb = srgb_to_linear(blue);
+fn signed_pow(value: f64, exponent: f64) -> f64 {
+    value.abs().powf(exponent).copysign(value)
+}
+
+fn prophoto_to_linear(value: f64) -> f64 {
+    if value.abs() <= 16.0 / 512.0 {
+        value / 16.0
+    } else {
+        signed_pow(value, 1.8)
+    }
+}
+
+fn rec2020_to_linear(value: f64) -> f64 {
+    // Invert the BT.2020-2 transfer curve used by CSS Color 4 in 2025.
+    const ALPHA: f64 = 1.099_296_826_809_44;
+    const BETA: f64 = 0.018_053_968_510_807;
+    if value.abs() < 4.5 * BETA {
+        value / 4.5
+    } else {
+        ((value.abs() + (ALPHA - 1.0)) / ALPHA)
+            .powf(1.0 / 0.45)
+            .copysign(value)
+    }
+}
+
+fn lab_to_xyz_d50(lightness: f64, a: f64, b: f64) -> [f64; 3] {
+    let fy = (lightness + 16.0) / 116.0;
+    let f = [fy + a / 500.0, fy, fy - b / 200.0];
+    std::array::from_fn(|i| {
+        let coordinate = if f[i] > 6.0 / 29.0 {
+            f[i].powi(3)
+        } else {
+            (116.0 * f[i] - 16.0) / (24_389.0 / 27.0)
+        };
+        D50_WHITE[i] * coordinate
+    })
+}
+
+fn polar_to_cartesian(chroma: f64, hue: f64) -> [f64; 2] {
+    let (sin, cos) = hue.rem_euclid(360.0).to_radians().sin_cos();
+    [chroma * cos, chroma * sin]
+}
+
+fn srgb_in_gamut(srgb: [f64; 3]) -> bool {
+    srgb.into_iter()
+        .all(|channel| (0.0..=1.0).contains(&channel))
+}
+
+fn clip_srgb(srgb: [f64; 3]) -> [f64; 3] {
+    srgb.map(|channel| {
+        // Extended-range conversions can overflow for extreme finite inputs.
+        if channel.is_nan() {
+            0.0
+        } else {
+            channel.clamp(0.0, 1.0)
+        }
+    })
+}
+
+fn gamut_map_srgb(srgb: [f64; 3], [lightness, chroma, hue]: [f64; 3]) -> [f64; 3] {
+    const JND: f64 = 0.02;
+    const EPSILON: f64 = 0.0001;
+    const ROUNDING_EPSILON: f64 = 1e-9;
+
+    let clipped = clip_srgb(srgb);
+    if srgb
+        .into_iter()
+        .all(|channel| (-ROUNDING_EPSILON..=1.0 + ROUNDING_EPSILON).contains(&channel))
+    {
+        return clipped;
+    }
+    if lightness >= 1.0 {
+        return [1.0; 3];
+    }
+    if lightness <= 0.0 {
+        return [0.0; 3];
+    }
+
+    if !lightness.is_finite() || !hue.is_finite() {
+        return clipped;
+    }
+
+    let [a, b] = polar_to_cartesian(chroma, hue);
+    if delta_e_ok([lightness, a, b], clipped) < JND {
+        return clipped;
+    }
+
+    let mut min = 0.0;
+    // The sRGB gamut and its just-noticeable neighborhood have chroma below 1.
+    let mut max = chroma.abs().min(1.0);
+    let mut best = clip_srgb(oklab_to_srgb(lightness, 0.0, 0.0));
+    let mut min_in_gamut = true;
+    while max - min > EPSILON {
+        let mid = f64::midpoint(min, max);
+        let [a, b] = polar_to_cartesian(mid.copysign(chroma), hue);
+        let candidate = oklab_to_srgb(lightness, a, b);
+        if min_in_gamut && srgb_in_gamut(candidate) {
+            min = mid;
+            best = candidate;
+            continue;
+        }
+        let clipped = clip_srgb(candidate);
+        let delta = delta_e_ok([lightness, a, b], clipped);
+        if delta < JND {
+            if JND - delta < EPSILON {
+                return clipped;
+            }
+            min_in_gamut = false;
+            min = mid;
+            best = clipped;
+        } else {
+            max = mid;
+        }
+    }
+    best
+}
+
+fn delta_e_ok([l, a, b]: [f64; 3], srgb: [f64; 3]) -> f64 {
+    let [other_l, other_a, other_b] = srgb_to_oklab(srgb);
+    ((l - other_l).powi(2) + (a - other_a).powi(2) + (b - other_b).powi(2)).sqrt()
+}
+
+fn srgb_to_oklab(srgb: [f64; 3]) -> [f64; 3] {
+    let [lr, lg, lb] = srgb.map(srgb_to_linear);
 
     let l_cone = (0.412_221_470_8 * lr + 0.536_332_536_3 * lg + 0.051_445_992_9 * lb).cbrt();
     let m_cone = (0.211_903_498_2 * lr + 0.680_699_545_1 * lg + 0.107_396_956_6 * lb).cbrt();
@@ -316,6 +545,11 @@ fn srgb_to_oklab(red: f64, green: f64, blue: f64) -> [f64; 3] {
         1.977_998_495_1 * l_cone - 2.428_592_205 * m_cone + 0.450_593_709_9 * s_cone,
         0.025_904_037_1 * l_cone + 0.782_771_766_2 * m_cone - 0.808_675_766 * s_cone,
     ]
+}
+
+fn srgb_to_oklch(srgb: [f64; 3]) -> [f64; 3] {
+    let [l, a, b] = srgb_to_oklab(srgb);
+    oklab_to_oklch(l, a, b)
 }
 
 fn oklab_to_srgb(l_in: f64, a_in: f64, b_in: f64) -> [f64; 3] {

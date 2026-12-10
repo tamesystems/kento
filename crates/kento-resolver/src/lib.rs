@@ -7,12 +7,12 @@ pub use document::{
     resolve_document_file, resolve_document_in_memory, resolve_document_str,
 };
 
-use kento_core::token::parse_inline_ref;
+use kento_core::token::{TokenPathError, parse_inline_ref};
 use kento_core::{
-    Diagnostic, DiagnosticCode, TokenDeprecation, TokenGraph, TokenPath, TokenType, TokenValue,
-    TypedValue,
+    Diagnostic, DiagnosticCode, TokenDeprecation, TokenGraph, TokenNode, TokenPath, TokenType,
+    TokenValue, TypedValue,
 };
-use kento_parser::validate_typed_value;
+use kento_parser::{is_valid_json_pointer, validate_typed_value};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, HashSet};
@@ -53,21 +53,18 @@ pub fn resolve_graph(graph: &TokenGraph, strict_types: bool) -> ResolutionResult
     let mut result = ResolutionResult::default();
 
     for (path, node) in graph.iter() {
-        let mut visiting = HashSet::new();
-        visiting.insert(path.clone());
-
-        let mut alias_chain = Vec::new();
-        let Some((resolved_val, effective_type)) = resolve_token_value(
+        let mut resolver = ValueResolver {
             graph,
-            path,
-            node.source.as_ref(),
-            path,
-            &mut visiting,
-            &mut alias_chain,
-            &mut result.diagnostics,
-        ) else {
+            root: node,
+            visiting: HashSet::new(),
+            alias_chain: Vec::new(),
+            diagnostics: &mut result.diagnostics,
+            remaining_values: MAX_RESOLVED_VALUES,
+        };
+        let Some((resolved_val, effective_type)) = resolver.resolve_target(path, "", 0) else {
             continue;
         };
+        let alias_chain = resolver.alias_chain;
 
         if strict_types && effective_type.is_none() {
             let mut diag = Diagnostic::error(
@@ -120,195 +117,194 @@ pub fn resolve_graph(graph: &TokenGraph, strict_types: bool) -> ResolutionResult
     result
 }
 
-fn resolve_token_value(
-    graph: &TokenGraph,
-    root_path: &TokenPath,
-    root_source: Option<&PathBuf>,
-    path: &TokenPath,
-    visiting: &mut HashSet<TokenPath>,
-    alias_chain: &mut Vec<TokenPath>,
-    diagnostics: &mut Vec<Diagnostic>,
-) -> Option<(Value, Option<TokenType>)> {
-    let node = graph.get(path)?;
+const MAX_RESOLUTION_DEPTH: usize = 256;
+const MAX_RESOLVED_VALUES: usize = 1_000_000;
 
-    match &node.value {
-        TokenValue::Alias(target) => {
-            if !visiting.insert(target.clone()) {
-                let via = if path == root_path {
-                    String::new()
-                } else {
-                    format!(" (via '{path}')")
-                };
-                let mut diag = Diagnostic::error(
-                    DiagnosticCode::CircularAlias,
-                    format!(
-                        "circular alias detected: '{root_path}' cycles back through '{target}'{via}"
-                    ),
-                )
-                .with_token_path(root_path.as_str());
-                if let Some(src) = root_source {
-                    diag = diag.with_source(src);
-                }
-                diagnostics.push(diag);
-                return None;
-            }
-
-            if graph.get(target).is_none() {
-                let via = if path == root_path {
-                    String::new()
-                } else {
-                    format!(" (via '{path}')")
-                };
-                let mut diag = Diagnostic::error(
-                    DiagnosticCode::UnresolvedAlias,
-                    format!("unresolved alias '{{{target}}}' referenced by '{root_path}'{via}"),
-                )
-                .with_token_path(root_path.as_str());
-                if let Some(src) = root_source {
-                    diag = diag.with_source(src);
-                }
-                diagnostics.push(diag);
-                visiting.remove(target);
-                return None;
-            }
-
-            alias_chain.push(target.clone());
-            let resolved = resolve_token_value(
-                graph,
-                root_path,
-                root_source,
-                target,
-                visiting,
-                alias_chain,
-                diagnostics,
-            );
-            visiting.remove(target);
-
-            let (val, target_type) = resolved?;
-            let effective_type = node.token_type.or(target_type);
-            Some((val, effective_type))
-        }
-        TokenValue::Raw(raw) => {
-            let resolved_val = resolve_nested_value(
-                graph,
-                root_path,
-                root_source,
-                raw,
-                visiting,
-                alias_chain,
-                diagnostics,
-            )?;
-            Some((resolved_val, node.token_type))
-        }
-    }
+struct ValueResolver<'a> {
+    graph: &'a TokenGraph,
+    root: &'a TokenNode,
+    visiting: HashSet<(TokenPath, String)>,
+    alias_chain: Vec<TokenPath>,
+    diagnostics: &'a mut Vec<Diagnostic>,
+    remaining_values: usize,
 }
 
-fn resolve_nested_value(
-    graph: &TokenGraph,
-    root_path: &TokenPath,
-    root_source: Option<&PathBuf>,
-    val: &Value,
-    visiting: &mut HashSet<TokenPath>,
-    alias_chain: &mut Vec<TokenPath>,
-    diagnostics: &mut Vec<Diagnostic>,
-) -> Option<Value> {
-    if let Some(ref_res) = parse_inline_ref(val) {
-        match ref_res {
-            Ok(token_ref) => {
-                let target = token_ref.target();
-                if !visiting.insert(target.clone()) {
-                    let mut diag = Diagnostic::error(
-                        DiagnosticCode::CircularAlias,
-                        format!(
-                            "circular alias detected in '{root_path}' referencing '{{{target}}}'"
-                        ),
-                    )
-                    .with_token_path(root_path.as_str());
-                    if let Some(src) = root_source {
-                        diag = diag.with_source(src);
-                    }
-                    diagnostics.push(diag);
-                    return None;
-                }
-
-                if graph.get(target).is_none() {
-                    let mut diag = Diagnostic::error(
-                        DiagnosticCode::UnresolvedAlias,
-                        format!(
-                            "unresolved nested alias '{{{target}}}' referenced by '{root_path}'"
-                        ),
-                    )
-                    .with_token_path(root_path.as_str());
-                    if let Some(src) = root_source {
-                        diag = diag.with_source(src);
-                    }
-                    diagnostics.push(diag);
-                    visiting.remove(target);
-                    return None;
-                }
-
-                alias_chain.push(target.clone());
-                let resolved = resolve_token_value(
-                    graph,
-                    root_path,
-                    root_source,
-                    target,
-                    visiting,
-                    alias_chain,
-                    diagnostics,
-                );
-                visiting.remove(target);
-                return resolved.map(|(v, _)| v);
-            }
-            Err(err) => {
-                let mut diag = Diagnostic::error(
-                    DiagnosticCode::InvalidPath,
-                    format!("invalid nested token reference: {err}"),
-                )
-                .with_token_path(root_path.as_str());
-                if let Some(src) = root_source {
-                    diag = diag.with_source(src);
-                }
-                diagnostics.push(diag);
-                return None;
-            }
+impl ValueResolver<'_> {
+    fn error(&mut self, code: DiagnosticCode, message: impl Into<String>) {
+        let mut diagnostic =
+            Diagnostic::error(code, message).with_token_path(self.root.path.as_str());
+        if let Some(source) = &self.root.source {
+            diagnostic = diagnostic.with_source(source);
         }
+        self.diagnostics.push(diagnostic);
     }
 
-    match val {
-        Value::Array(items) => {
-            let mut out = Vec::with_capacity(items.len());
-            for item in items {
-                out.push(resolve_nested_value(
-                    graph,
-                    root_path,
-                    root_source,
-                    item,
-                    visiting,
-                    alias_chain,
-                    diagnostics,
-                )?);
-            }
-            Some(Value::Array(out))
+    fn resolve_target(
+        &mut self,
+        path: &TokenPath,
+        pointer: &str,
+        depth: usize,
+    ) -> Option<(Value, Option<TokenType>)> {
+        if depth > MAX_RESOLUTION_DEPTH {
+            self.error(
+                DiagnosticCode::InvalidValue,
+                "token resolution exceeds the maximum nesting depth",
+            );
+            return None;
         }
-        Value::Object(map) => {
-            let mut out = serde_json::Map::with_capacity(map.len());
-            for (k, v) in map {
-                out.insert(
-                    k.clone(),
-                    resolve_nested_value(
-                        graph,
-                        root_path,
-                        root_source,
-                        v,
-                        visiting,
-                        alias_chain,
-                        diagnostics,
-                    )?,
+
+        let location = (path.clone(), pointer.to_owned());
+        if !self.visiting.insert(location.clone()) {
+            self.error(
+                DiagnosticCode::CircularAlias,
+                format!(
+                    "circular alias detected in '{}' through '{path}/$value{pointer}'",
+                    self.root.path
+                ),
+            );
+            return None;
+        }
+
+        let resolved = self.resolve_target_value(path, pointer, depth);
+        self.visiting.remove(&location);
+        resolved
+    }
+
+    fn resolve_target_value(
+        &mut self,
+        path: &TokenPath,
+        pointer: &str,
+        depth: usize,
+    ) -> Option<(Value, Option<TokenType>)> {
+        if let Some(node) = self.graph.get(path) {
+            if pointer.is_empty() {
+                return match &node.value {
+                    TokenValue::Alias(target) => {
+                        self.alias_chain.push(target.clone());
+                        let (val, target_type) = self.resolve_target(target, "", depth + 1)?;
+                        Some((val, node.token_type.or(target_type)))
+                    }
+                    TokenValue::Raw(raw) => {
+                        let (val, target_type) = self.resolve_value_refs(raw, depth + 1)?;
+                        Some((val, node.token_type.or(target_type)))
+                    }
+                };
+            }
+            if let TokenValue::Raw(raw) = &node.value
+                && let Some(property) = raw.pointer(pointer)
+            {
+                return self
+                    .resolve_value_refs(property, depth + 1)
+                    .map(|(val, _)| (val, None));
+            }
+        }
+
+        self.error(
+            DiagnosticCode::UnresolvedAlias,
+            format!(
+                "unresolved alias '{}{suffix}' referenced by '{}'",
+                path.to_json_pointer(),
+                self.root.path,
+                suffix = if pointer.is_empty() {
+                    String::new()
+                } else {
+                    format!("/$value{pointer}")
+                }
+            ),
+        );
+        None
+    }
+
+    fn resolve_value_refs(
+        &mut self,
+        val: &Value,
+        depth: usize,
+    ) -> Option<(Value, Option<TokenType>)> {
+        if depth > MAX_RESOLUTION_DEPTH || self.remaining_values == 0 {
+            self.error(
+                DiagnosticCode::InvalidValue,
+                "token resolution exceeds the maximum nesting depth or value count",
+            );
+            return None;
+        }
+        self.remaining_values -= 1;
+
+        if let Some(obj) = val.as_object()
+            && obj.len() == 1
+            && let Some(reference) = obj.get("$ref")
+        {
+            let Some(pointer) = reference.as_str().filter(|reference| {
+                reference.strip_prefix('#').is_some_and(|pointer| {
+                    pointer.starts_with('/') && is_valid_json_pointer(pointer)
+                })
+            }) else {
+                self.error(
+                    DiagnosticCode::InvalidPath,
+                    match reference.as_str() {
+                        Some(reference) => {
+                            format!("invalid token JSON Pointer reference '{reference}'")
+                        }
+                        None => "token $ref must be a JSON Pointer string".to_owned(),
+                    },
                 );
+                return None;
+            };
+            if let Some((token, property)) = pointer.split_once("/$value/") {
+                let target = if token == "#" {
+                    Err(TokenPathError::Empty)
+                } else {
+                    TokenPath::from_json_pointer(token)
+                };
+                return self.follow_reference(target, &format!("/{property}"), depth);
             }
-            Some(Value::Object(out))
         }
-        primitive => Some(primitive.clone()),
+
+        if let Some(reference) = parse_inline_ref(val) {
+            return self.follow_reference(
+                reference.map(|reference| reference.target().clone()),
+                "",
+                depth,
+            );
+        }
+
+        let resolved = match val {
+            Value::Array(items) => Value::Array(
+                items
+                    .iter()
+                    .map(|item| self.resolve_value_refs(item, depth + 1).map(|(val, _)| val))
+                    .collect::<Option<_>>()?,
+            ),
+            Value::Object(map) => Value::Object(
+                map.iter()
+                    .map(|(key, item)| {
+                        self.resolve_value_refs(item, depth + 1)
+                            .map(|(val, _)| (key.clone(), val))
+                    })
+                    .collect::<Option<_>>()?,
+            ),
+            _ => val.clone(),
+        };
+        Some((resolved, None))
+    }
+
+    fn follow_reference(
+        &mut self,
+        target: Result<TokenPath, TokenPathError>,
+        pointer: &str,
+        depth: usize,
+    ) -> Option<(Value, Option<TokenType>)> {
+        match target {
+            Ok(target) => {
+                self.alias_chain.push(target.clone());
+                self.resolve_target(&target, pointer, depth + 1)
+            }
+            Err(err) => {
+                self.error(
+                    DiagnosticCode::InvalidPath,
+                    format!("invalid token reference: {err}"),
+                );
+                None
+            }
+        }
     }
 }

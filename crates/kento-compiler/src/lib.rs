@@ -46,7 +46,8 @@ use kento_core::{
 use kento_parser::{merge_token_documents, parse_value_into};
 use kento_plugin::{GenerateContext, GeneratedFile, Generator, PluginError};
 use kento_resolver::{
-    ResolutionResult, ResolvedToken, ResolverDocument, resolve_document_file, resolve_graph,
+    ResolutionResult, ResolvedToken, ResolverDocument, ResolverRunOutput, resolve_document_file,
+    resolve_graph,
 };
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
@@ -278,38 +279,30 @@ pub fn generate_targets(
         };
 
         let files = match target.plugin.as_str() {
-            "css" => {
+            "css" | "tailwind" | "tailwindcss" => {
                 if target.contexts
-                    && let Some(resolver_rel) = &config.project.resolver
+                    && let Some((resolver_path, doc)) =
+                        config.project.resolver.as_ref().and_then(|rel| {
+                            let path = base_dir.join(rel);
+                            ResolverDocument::load(&path).ok().map(|doc| (path, doc))
+                        })
                 {
-                    let resolver_path = base_dir.join(resolver_rel);
-                    generate_multi_context_css(
+                    vec![generate_context_stylesheet(
                         &ctx,
-                        &resolver_path,
+                        &doc,
                         &check.active_contexts,
-                        config.validation.strict,
-                    )?
-                } else {
+                        |inputs| {
+                            resolve_document_file(&resolver_path, inputs, config.validation.strict)
+                        },
+                    )]
+                } else if target.plugin == "css" {
                     CssGenerator.generate(&ctx)?
-                }
-            }
-            "json" => JsonGenerator.generate(&ctx)?,
-            "typescript" => TypeScriptGenerator.generate(&ctx)?,
-            "tailwind" | "tailwindcss" => {
-                if target.contexts
-                    && let Some(resolver_rel) = &config.project.resolver
-                {
-                    let resolver_path = base_dir.join(resolver_rel);
-                    generate_multi_context_tailwind(
-                        &ctx,
-                        &resolver_path,
-                        &check.active_contexts,
-                        config.validation.strict,
-                    )?
                 } else {
                     TailwindGenerator.generate(&ctx)?
                 }
             }
+            "json" => JsonGenerator.generate(&ctx)?,
+            "typescript" => TypeScriptGenerator.generate(&ctx)?,
             "swift" | "swiftui" => SwiftGenerator.generate(&ctx)?,
             "kotlin" | "compose" => KotlinGenerator.generate(&ctx)?,
             "docs" | "documentation" | "html" => DocsGenerator.generate(&ctx)?,
@@ -392,22 +385,27 @@ fn generate_external_or_err(
     Err(CompileError::UnknownPlugin(plugin_spec.to_owned()))
 }
 
-fn generate_multi_context_css(
+/// Generates CSS or Tailwind for a resolver project, including modifier overrides.
+#[must_use]
+pub fn generate_context_stylesheet(
     base_ctx: &GenerateContext<'_>,
-    resolver_path: &Path,
+    doc: &ResolverDocument,
     base_contexts: &BTreeMap<String, String>,
-    strict: bool,
-) -> Result<Vec<GeneratedFile>, CompileError> {
-    let mut base_files = CssGenerator.generate(base_ctx)?;
-    let Ok(doc) = ResolverDocument::load(resolver_path) else {
-        return Ok(base_files);
+    resolve: impl Fn(&BTreeMap<String, String>) -> ResolverRunOutput,
+) -> GeneratedFile {
+    let (mut contents, entries) = if base_ctx.target.plugin == "css" {
+        (
+            render_css(base_ctx),
+            render_css_entries as fn(&GenerateContext<'_>) -> BTreeMap<String, String>,
+        )
+    } else {
+        (
+            tailwind::render_tailwind(base_ctx),
+            tailwind::render_tailwind_entries
+                as fn(&GenerateContext<'_>) -> BTreeMap<String, String>,
+        )
     };
-
-    let Some(file) = base_files.first_mut() else {
-        return Ok(base_files);
-    };
-
-    let base_entries = render_css_entries(base_ctx);
+    let base_entries = entries(base_ctx);
 
     for (mod_name, modifier) in doc.modifiers_in_order() {
         let active_default = base_contexts
@@ -422,7 +420,7 @@ fn generate_multi_context_css(
 
             let mut override_inputs = base_contexts.clone();
             override_inputs.insert(mod_name.clone(), ctx_name.clone());
-            let run = resolve_document_file(resolver_path, &override_inputs, strict);
+            let run = resolve(&override_inputs);
             if run
                 .diagnostics
                 .iter()
@@ -436,7 +434,7 @@ fn generate_multi_context_css(
                 resolved: &run.resolution.tokens,
                 target: base_ctx.target,
             };
-            let override_entries = render_css_entries(&override_ctx);
+            let override_entries = entries(&override_ctx);
 
             let diffs: Vec<(&String, &String)> = override_entries
                 .iter()
@@ -444,16 +442,16 @@ fn generate_multi_context_css(
                 .collect();
 
             if !diffs.is_empty() {
-                let _ = writeln!(file.contents, "\n[data-{mod_name}=\"{ctx_name}\"] {{");
+                let _ = writeln!(contents, "\n[data-{mod_name}=\"{ctx_name}\"] {{");
                 for (var_name, css_val) in diffs {
-                    let _ = writeln!(file.contents, "  {var_name}: {css_val};");
+                    let _ = writeln!(contents, "  {var_name}: {css_val};");
                 }
-                file.contents.push_str("}\n");
+                contents.push_str("}\n");
             }
         }
     }
 
-    Ok(base_files)
+    stylesheet_file(base_ctx, contents)
 }
 
 fn generate_multi_context_rn(
@@ -496,7 +494,12 @@ fn generate_multi_context_rn(
         return Ok(ReactNativeGenerator.generate(base_ctx)?);
     }
 
-    let contents = react_native::render_multi_context(&default_name, base_ctx.resolved, &themes);
+    let contents = react_native::render_multi_context_with_base(
+        &default_name,
+        base_ctx.resolved,
+        &themes,
+        base_ctx.target.rem_base,
+    );
     Ok(vec![GeneratedFile {
         path: base_ctx.target.output.clone(),
         contents,
@@ -543,11 +546,12 @@ fn generate_multi_context_figma(
         return Ok(FigmaGenerator.generate(base_ctx)?);
     }
 
-    let payload = interop::export_figma_variables(
+    let payload = interop::export_figma_variables_with_base(
         base_ctx.graph,
         &default_name,
         &modes,
         base_ctx.target.preserve_references,
+        base_ctx.target.rem_base,
     );
     let contents =
         serde_json::to_string_pretty(&payload).map_err(|err| PluginError::Generation {
@@ -558,66 +562,6 @@ fn generate_multi_context_figma(
         path: base_ctx.target.output.clone(),
         contents: format!("{contents}\n"),
     }])
-}
-
-fn generate_multi_context_tailwind(
-    base_ctx: &GenerateContext<'_>,
-    resolver_path: &Path,
-    base_contexts: &BTreeMap<String, String>,
-    strict: bool,
-) -> Result<Vec<GeneratedFile>, CompileError> {
-    let mut base_files = TailwindGenerator.generate(base_ctx)?;
-    let Ok(doc) = ResolverDocument::load(resolver_path) else {
-        return Ok(base_files);
-    };
-    let Some(file) = base_files.first_mut() else {
-        return Ok(base_files);
-    };
-
-    let base_entries = tailwind::render_tailwind_entries(base_ctx);
-
-    for (mod_name, modifier) in doc.modifiers_in_order() {
-        let active_default = base_contexts
-            .get(&mod_name)
-            .or(modifier.default.as_ref())
-            .cloned();
-
-        for ctx_name in modifier.contexts.keys() {
-            if active_default.as_deref() == Some(ctx_name.as_str()) {
-                continue;
-            }
-            let mut override_inputs = base_contexts.clone();
-            override_inputs.insert(mod_name.clone(), ctx_name.clone());
-            let run = resolve_document_file(resolver_path, &override_inputs, strict);
-            if run
-                .diagnostics
-                .iter()
-                .any(|d| d.severity == Severity::Error)
-            {
-                continue;
-            }
-            let override_ctx = GenerateContext {
-                graph: &run.graph,
-                resolved: &run.resolution.tokens,
-                target: base_ctx.target,
-            };
-            let override_entries = tailwind::render_tailwind_entries(&override_ctx);
-            let diffs: Vec<(&String, &String)> = override_entries
-                .iter()
-                .filter(|(k, v)| base_entries.get(*k) != Some(*v))
-                .collect();
-
-            if !diffs.is_empty() {
-                let _ = writeln!(file.contents, "\n[data-{mod_name}=\"{ctx_name}\"] {{");
-                for (var_name, val) in diffs {
-                    let _ = writeln!(file.contents, "  {var_name}: {val};");
-                }
-                file.contents.push_str("}\n");
-            }
-        }
-    }
-
-    Ok(base_files)
 }
 
 /// Writes generated artifacts to disk, creating parent directories as needed.
@@ -646,18 +590,40 @@ impl Generator for CssGenerator {
     }
 
     fn generate(&self, ctx: &GenerateContext<'_>) -> Result<Vec<GeneratedFile>, PluginError> {
-        let mut buf = String::from("/* Generated by Kento — do not edit manually */\n:root {\n");
+        Ok(vec![stylesheet_file(ctx, render_css(ctx))])
+    }
+}
 
-        for (var_name, css_val) in render_css_entries(ctx) {
-            let _ = writeln!(buf, "  {var_name}: {css_val};");
+fn render_css(ctx: &GenerateContext<'_>) -> String {
+    let mut buf = String::from("/* Generated by Kento — do not edit manually */\n:root {\n");
+
+    for (var_name, css_val) in render_css_entries(ctx) {
+        let _ = writeln!(buf, "  {var_name}: {css_val};");
+    }
+
+    buf.push_str("}\n");
+    buf
+}
+
+fn stylesheet_file(ctx: &GenerateContext<'_>, contents: String) -> GeneratedFile {
+    let contents = if let Some(layer) = &ctx.target.layer {
+        let mut wrapped = format!("@layer {layer} {{\n");
+        for line in contents.lines() {
+            if !line.is_empty() {
+                wrapped.push_str("  ");
+            }
+            wrapped.push_str(line);
+            wrapped.push('\n');
         }
+        wrapped.push_str("}\n");
+        wrapped
+    } else {
+        contents
+    };
 
-        buf.push_str("}\n");
-
-        Ok(vec![GeneratedFile {
-            path: ctx.target.output.clone(),
-            contents: buf,
-        }])
+    GeneratedFile {
+        path: ctx.target.output.clone(),
+        contents,
     }
 }
 

@@ -1,6 +1,6 @@
 //! Built-in `SwiftUI` target generator (`plugin = "swift"`).
 
-use crate::react_native::{dimension_to_dp, duration_to_ms, to_style_key};
+use crate::react_native::{dimension_to_dp_with_base, duration_to_ms, to_style_key};
 use kento_color::ColorValue;
 use kento_core::{
     BorderValue, FontFamilyValue, FontWeightValue, ShadowLayer, TokenDeprecation, TokenPath,
@@ -42,7 +42,7 @@ impl Generator for SwiftGenerator {
         );
 
         for (path, resolved) in ctx.resolved {
-            write_swift_member(&mut buf, path, resolved);
+            write_swift_member(&mut buf, path, resolved, ctx.target.rem_base);
         }
 
         buf.push_str("}\n");
@@ -54,7 +54,7 @@ impl Generator for SwiftGenerator {
     }
 }
 
-fn write_swift_member(buf: &mut String, path: &TokenPath, resolved: &ResolvedToken) {
+fn write_swift_member(buf: &mut String, path: &TokenPath, resolved: &ResolvedToken, rem_base: f64) {
     if let Some(desc) = &resolved.description {
         let _ = writeln!(buf, "  /// {}", desc.replace('\n', " "));
     }
@@ -78,7 +78,10 @@ fn write_swift_member(buf: &mut String, path: &TokenPath, resolved: &ResolvedTok
 
     let (ty, expr) = match typed {
         TypedValue::Color(c) => ("Color", swift_color(c)),
-        TypedValue::Dimension(d) => ("CGFloat", format_swift_float(dimension_to_dp(*d))),
+        TypedValue::Dimension(d) => (
+            "CGFloat",
+            format_swift_float(dimension_to_dp_with_base(*d, rem_base)),
+        ),
         TypedValue::Duration(d) => (
             "TimeInterval",
             format_swift_float(duration_to_ms(*d) / 1000.0),
@@ -100,12 +103,12 @@ fn write_swift_member(buf: &mut String, path: &TokenPath, resolved: &ResolvedTok
             "String",
             swift_string(crate::react_native::stroke_style_to_rn(s)),
         ),
-        TypedValue::Border(b) => ("KentoBorder", swift_border(b)),
+        TypedValue::Border(b) => ("KentoBorder", swift_border(b, rem_base)),
         TypedValue::Transition(t) => (
             "TimeInterval",
             format_swift_float(duration_to_ms(t.duration) / 1000.0),
         ),
-        TypedValue::Shadow(layers) => ("KentoShadow", swift_shadow(layers)),
+        TypedValue::Shadow(layers) => ("KentoShadow", swift_shadow(layers, rem_base)),
         TypedValue::Gradient(stops) => {
             let items: Vec<String> = stops
                 .iter()
@@ -119,7 +122,7 @@ fn write_swift_member(buf: &mut String, path: &TokenPath, resolved: &ResolvedTok
                 .collect();
             ("[Gradient.Stop]", format!("[{}]", items.join(", ")))
         }
-        TypedValue::Typography(t) => ("KentoTypography", swift_typography(t)),
+        TypedValue::Typography(t) => ("KentoTypography", swift_typography(t, rem_base)),
     };
 
     let _ = writeln!(buf, "  public static let {ident}: {ty} = {expr}");
@@ -154,36 +157,36 @@ pub const fn swift_font_weight(weight: FontWeightValue) -> &'static str {
     }
 }
 
-fn swift_border(b: &BorderValue) -> String {
+fn swift_border(b: &BorderValue, rem_base: f64) -> String {
     format!(
         "KentoBorder(color: {}, width: {})",
         swift_color(&b.color),
-        format_swift_float(dimension_to_dp(b.width)),
+        format_swift_float(dimension_to_dp_with_base(b.width, rem_base)),
     )
 }
 
-fn swift_shadow(layers: &[ShadowLayer]) -> String {
+fn swift_shadow(layers: &[ShadowLayer], rem_base: f64) -> String {
     let Some(l) = layers.first() else {
         return "KentoShadow(color: .clear, x: 0.0, y: 0.0, radius: 0.0)".to_owned();
     };
     format!(
         "KentoShadow(color: {}, x: {}, y: {}, radius: {})",
         swift_color(&l.color),
-        format_swift_float(dimension_to_dp(l.offset_x)),
-        format_swift_float(dimension_to_dp(l.offset_y)),
-        format_swift_float(dimension_to_dp(l.blur)),
+        format_swift_float(dimension_to_dp_with_base(l.offset_x, rem_base)),
+        format_swift_float(dimension_to_dp_with_base(l.offset_y, rem_base)),
+        format_swift_float(dimension_to_dp_with_base(l.blur, rem_base)),
     )
 }
 
-fn swift_typography(t: &TypographyValue) -> String {
-    let size = dimension_to_dp(t.font_size);
+fn swift_typography(t: &TypographyValue, rem_base: f64) -> String {
+    let size = dimension_to_dp_with_base(t.font_size, rem_base);
     let line_height = (size * t.line_height * 100.0).round() / 100.0;
     format!(
         "KentoTypography(fontFamily: {}, fontSize: {}, fontWeight: {}, letterSpacing: {}, lineHeight: {})",
         swift_string(primary_font(&t.font_family)),
         format_swift_float(size),
         swift_font_weight(t.font_weight),
-        format_swift_float(dimension_to_dp(t.letter_spacing)),
+        format_swift_float(dimension_to_dp_with_base(t.letter_spacing, rem_base)),
         format_swift_float(line_height),
     )
 }
@@ -200,7 +203,7 @@ fn swift_string(s: &str) -> String {
 }
 
 fn format_swift_float(n: f64) -> String {
-    if n.fract().abs() < 1e-9 {
+    if n.fract() == 0.0 {
         format!("{n:.1}")
     } else {
         format!("{n}")

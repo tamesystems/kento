@@ -9,10 +9,9 @@
 //!   string dimensions, `$themes`, `$metadata.tokenSetOrder`) into canonical DTCG 2025.10.
 
 use crate::format::canonicalize_json;
+use crate::react_native::{REM_TO_DP, dimension_to_dp_with_base};
 use kento_color::{ColorComponent, ColorSpace, ColorValue};
-use kento_core::{
-    DimensionUnit, DurationUnit, FontFamilyValue, TokenGraph, TokenPath, TokenValue, TypedValue,
-};
+use kento_core::{DurationUnit, FontFamilyValue, TokenGraph, TokenPath, TokenValue, TypedValue};
 use kento_plugin::{GenerateContext, GeneratedFile, Generator, PluginError};
 use kento_resolver::ResolvedToken;
 use serde::{Deserialize, Serialize};
@@ -117,7 +116,14 @@ pub fn import_figma_variables(raw_json: &str) -> Result<ImportedProject, Interop
     // Map Figma variable ID -> canonical DTCG dot path for VARIABLE_ALIAS resolution.
     let mut id_to_path: BTreeMap<String, String> = BTreeMap::new();
     for (key_id, var) in &variables {
-        let path = figma_name_to_path(&var.name);
+        let segments = figma_name_to_segments(&var.name);
+        // Leave room for token values within the JSON parser's nesting limit.
+        if segments.len() > 124 {
+            return Err(InteropError::InvalidFigma(format!(
+                "variable '{key_id}' exceeds 124 token path segments"
+            )));
+        }
+        let path = segments.join(".");
         id_to_path.insert(key_id.clone(), path.clone());
         if !var.id.is_empty() {
             id_to_path.insert(var.id.clone(), path);
@@ -238,6 +244,25 @@ pub fn export_figma_variables(
     modes: &BTreeMap<String, BTreeMap<TokenPath, ResolvedToken>>,
     preserve_references: bool,
 ) -> Value {
+    export_figma_variables_with_base(
+        graph,
+        default_mode_name,
+        modes,
+        preserve_references,
+        REM_TO_DP,
+    )
+}
+
+/// Exports Figma Variables across one or more modes using the configured root font size.
+#[allow(clippy::too_many_lines)]
+#[must_use]
+pub fn export_figma_variables_with_base(
+    graph: &TokenGraph,
+    default_mode_name: &str,
+    modes: &BTreeMap<String, BTreeMap<TokenPath, ResolvedToken>>,
+    preserve_references: bool,
+    rem_base: f64,
+) -> Value {
     let collection_id = "VariableCollectionId:kento";
     let mut mode_entries = Vec::new();
     let mut mode_ids: BTreeMap<String, String> = BTreeMap::new();
@@ -302,7 +327,7 @@ pub fn export_figma_variables(
                     "id": target_var_id,
                 }))
             } else {
-                resolved_token_to_figma_value(tok)
+                resolved_token_to_figma_value(tok, rem_base)
             };
 
             if let Some(val) = figma_val {
@@ -363,8 +388,13 @@ impl Generator for FigmaGenerator {
     fn generate(&self, ctx: &GenerateContext<'_>) -> Result<Vec<GeneratedFile>, PluginError> {
         let mut modes = BTreeMap::new();
         modes.insert("default".to_owned(), ctx.resolved.clone());
-        let payload =
-            export_figma_variables(ctx.graph, "default", &modes, ctx.target.preserve_references);
+        let payload = export_figma_variables_with_base(
+            ctx.graph,
+            "default",
+            &modes,
+            ctx.target.preserve_references,
+            ctx.target.rem_base,
+        );
         let contents =
             serde_json::to_string_pretty(&payload).map_err(|err| PluginError::Generation {
                 plugin: self.name().to_owned(),
@@ -633,6 +663,9 @@ fn upgrade_tokens_studio_value(val: &Value, token_type: Option<&str>) -> Value {
 #[must_use]
 pub fn parse_legacy_hex_to_dtcg(raw: &str) -> Option<Value> {
     let hex = raw.strip_prefix('#')?;
+    if !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return None;
+    }
     let (r, g, b, a) = match hex.len() {
         3 => {
             let r = u8::from_str_radix(&hex[0..1], 16).ok()? * 17;
@@ -846,7 +879,7 @@ fn dtcg_to_figma_type(tok: &ResolvedToken) -> Option<(&'static str, Vec<&'static
     }
 }
 
-fn resolved_token_to_figma_value(tok: &ResolvedToken) -> Option<Value> {
+fn resolved_token_to_figma_value(tok: &ResolvedToken, rem_base: f64) -> Option<Value> {
     let typed = tok.typed.as_ref()?;
     match typed {
         TypedValue::Color(c) => {
@@ -858,13 +891,7 @@ fn resolved_token_to_figma_value(tok: &ResolvedToken) -> Option<Value> {
                 "a": round6(c.alpha.clamp(0.0, 1.0)),
             }))
         }
-        TypedValue::Dimension(d) => {
-            let px = match d.unit {
-                DimensionUnit::Px => d.value,
-                DimensionUnit::Rem => d.value * 16.0,
-            };
-            Some(json!(px))
-        }
+        TypedValue::Dimension(d) => Some(json!(dimension_to_dp_with_base(*d, rem_base))),
         TypedValue::Duration(d) => {
             let ms = match d.unit {
                 DurationUnit::Ms => d.value,
@@ -897,10 +924,6 @@ fn figma_name_to_segments(name: &str) -> Vec<String> {
         })
         .filter(|s| !s.is_empty())
         .collect()
-}
-
-fn figma_name_to_path(name: &str) -> String {
-    figma_name_to_segments(name).join(".")
 }
 
 fn insert_nested_token(root: &mut Map<String, Value>, segments: &[String], token: Value) {
