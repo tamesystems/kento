@@ -1,8 +1,8 @@
 //! Tests and Tear (`tear-pbt`) properties for Kento's sandboxed external WASM plugin runtime
 //! (`kento-plugin-wasm`).
 
-use kento_compiler::{check_project, generate_targets};
-use kento_core::{Config, ProjectConfig, TargetConfig, ValidationConfig};
+use kento_compiler::{check_project, generate_targets, run_project_lints};
+use kento_core::{Config, DiagnosticCode, ProjectConfig, Severity, TargetConfig, ValidationConfig};
 use kento_plugin::{PluginError, pack_ptr_len, unpack_ptr_len};
 use kento_plugin_wasm::WasmPlugin;
 use std::collections::BTreeMap;
@@ -157,7 +157,10 @@ fn executes_real_compiled_scss_wasm_plugin_through_kento_compiler() {
                 contexts: false,
             },
         )]),
-        validation: ValidationConfig { strict: true },
+        validation: ValidationConfig {
+            strict: true,
+            plugins: Vec::new(),
+        },
     };
 
     let check = check_project(&config, &example_dir, &BTreeMap::new()).unwrap();
@@ -170,4 +173,59 @@ fn executes_real_compiled_scss_wasm_plugin_through_kento_compiler() {
     assert!(scss.contains("$color-blue: #2563EB;"));
     assert!(scss.contains("$color-button-primary-background: #2563EB;"));
     assert!(scss.contains("$spacing-md: 16px;"));
+}
+
+#[test]
+fn executes_real_compiled_naming_policy_wasm_validator_through_project_lints() {
+    let root = workspace_root();
+    let plugin_manifest = root.join("examples/plugins/naming-policy/Cargo.toml");
+
+    let status = Command::new("cargo")
+        .args([
+            "build",
+            "--manifest-path",
+            plugin_manifest.to_str().unwrap(),
+            "--target",
+            "wasm32-unknown-unknown",
+            "--release",
+        ])
+        .status()
+        .expect("cargo must be available");
+    assert!(
+        status.success(),
+        "example naming-policy WASM validator failed to compile"
+    );
+
+    let wasm_path = root.join(
+        "examples/plugins/naming-policy/target/wasm32-unknown-unknown/release/kento_example_naming_policy.wasm",
+    );
+    assert!(wasm_path.exists());
+
+    let example_dir = root.join("examples/basic");
+    let config = Config {
+        project: ProjectConfig {
+            name: "acme-design-system".to_owned(),
+            spec: "2025.10".to_owned(),
+            resolver: Some(PathBuf::from("system.resolver.json")),
+            sources: Vec::new(),
+        },
+        targets: BTreeMap::new(),
+        validation: ValidationConfig {
+            strict: true,
+            plugins: vec![wasm_path],
+        },
+    };
+
+    let check = check_project(&config, &example_dir, &BTreeMap::new()).unwrap();
+    let lints = run_project_lints(&config, &example_dir, &check.graph, &check.resolved);
+
+    // `spacing.button.paddingX` contains uppercase `X` and must be flagged by the WASM validator.
+    assert!(
+        lints.iter().any(|d| {
+            d.code == DiagnosticCode::PluginRule
+                && d.severity == Severity::Warning
+                && d.token_path.as_deref() == Some("spacing.button.paddingX")
+        }),
+        "expected PluginRule warning on spacing.button.paddingX, got: {lints:?}"
+    );
 }

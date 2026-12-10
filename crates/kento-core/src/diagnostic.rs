@@ -45,6 +45,7 @@ pub enum DiagnosticCode {
     DeprecatedReference,
     UnusedToken,
     LowContrast,
+    PluginRule,
 }
 
 impl fmt::Display for DiagnosticCode {
@@ -70,6 +71,7 @@ impl fmt::Display for DiagnosticCode {
             Self::DeprecatedReference => "K401",
             Self::UnusedToken => "K402",
             Self::LowContrast => "K403",
+            Self::PluginRule => "K500",
         };
         f.write_str(code)
     }

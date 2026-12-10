@@ -79,4 +79,7 @@ pub struct TargetConfig {
 pub struct ValidationConfig {
     #[serde(default)]
     pub strict: bool,
+    /// Optional paths to external `.wasm` validator plugins executed by `kento lint`.
+    #[serde(default)]
+    pub plugins: Vec<PathBuf>,
 }

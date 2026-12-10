@@ -113,6 +113,53 @@ pub fn run_default_lints(
     diagnostics
 }
 
+/// Runs built-in lint validators plus any external `.wasm` validators configured in
+/// `[validation] plugins = [...]` of `kento.toml`.
+#[must_use]
+pub fn run_project_lints(
+    config: &kento_core::Config,
+    base_dir: &std::path::Path,
+    graph: &TokenGraph,
+    resolved: &BTreeMap<TokenPath, ResolvedToken>,
+) -> Vec<Diagnostic> {
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = (config, base_dir);
+        run_default_lints(graph, resolved)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let mut diagnostics = run_default_lints(graph, resolved);
+
+        for raw_path in &config.validation.plugins {
+            let raw_str = raw_path.to_string_lossy();
+            let stripped = raw_str.strip_prefix("wasm:").unwrap_or(&raw_str);
+            let full_path = if std::path::Path::new(stripped).is_absolute() {
+                std::path::PathBuf::from(stripped)
+            } else {
+                base_dir.join(stripped)
+            };
+
+            match kento_plugin_wasm::WasmPlugin::from_file(&full_path) {
+                Ok(plugin) => diagnostics.extend(plugin.validate(graph, resolved)),
+                Err(err) => diagnostics.push(
+                    Diagnostic::error(
+                        DiagnosticCode::InvalidResolver,
+                        format!(
+                            "failed to load WASM validator '{}': {err}",
+                            full_path.display()
+                        ),
+                    )
+                    .with_source(&full_path),
+                ),
+            }
+        }
+
+        diagnostics
+    }
+}
+
 const fn is_deprecated(dep: Option<&TokenDeprecation>) -> bool {
     match dep {
         Some(TokenDeprecation::Flag(b)) => *b,

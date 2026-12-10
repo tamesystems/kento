@@ -2,7 +2,7 @@ use clap::{Parser, Subcommand, ValueEnum};
 use kento_compiler::{
     CheckOutput, TokenChangeKind, WatchEngine, check_project, collect_watch_paths, diff_snapshots,
     discover_project_json_files, format_dtcg_str, generate_targets, load_snapshot,
-    render_html_catalog, run_default_lints, snapshot_files, write_outputs,
+    render_html_catalog, run_project_lints, snapshot_files, write_outputs,
 };
 use kento_core::{Config, Severity, TokenPath};
 use kento_lsp::LspServer;
@@ -765,11 +765,11 @@ fn run_lint(
     deny_warnings: bool,
     format: OutputFormat,
 ) -> ExitCode {
-    let Ok((_config, _base_dir, output)) = load_and_check(manifest, contexts) else {
+    let Ok((config, base_dir, output)) = load_and_check(manifest, contexts) else {
         return ExitCode::FAILURE;
     };
 
-    let lint_diags = run_default_lints(&output.graph, &output.resolved);
+    let lint_diags = run_project_lints(&config, &base_dir, &output.graph, &output.resolved);
     let mut all_diags = output.diagnostics;
     all_diags.extend(lint_diags);
 

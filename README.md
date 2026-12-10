@@ -19,6 +19,7 @@ Kento models design tokens as a **typed, contextual dependency graph** rather th
 | [`kento-parser`](crates/kento-parser) | DTCG 2025.10 Format parser (`$value`, `$type` inheritance, aliases, extensions) |
 | [`kento-resolver`](crates/kento-resolver) | Alias, group, and contextual resolution with cycle detection |
 | [`kento-plugin`](crates/kento-plugin) | Extensible generator/validator traits and `kento_plugin_v1` WASM ABI wire types |
+| [`kento-plugin-sdk`](crates/kento-plugin-sdk) | Zero-`unsafe` Rust SDK (`kento_generator!`, `kento_validator!`) for authoring portable `.wasm` plugins |
 | [`kento-plugin-wasm`](crates/kento-plugin-wasm) | Sandboxed, fuel-metered (`wasmi`) host for external `.wasm` plugins |
 | [`kento-compiler`](crates/kento-compiler) | End-to-end compilation pipeline, semantic diff, formatter, lints, watch engine, and built-in generators |
 | [`kento-wasm`](crates/kento-wasm) | Portable `wasm-bindgen` WebAssembly & in-memory JSON runtime (`wasm32-unknown-unknown`) |
@@ -95,6 +96,22 @@ import { init, compileCss, compileReactNative } from "@tamesystems/kento";
 await init();
 const rn = compileReactNative(tokens);
 ```
+
+## Portable WASM Plugins
+
+Author custom generators or policy validators in Rust (zero `unsafe` via [`kento-plugin-sdk`](crates/kento-plugin-sdk)) or any language compiling to `wasm32-unknown-unknown` — executed inside a fuel-metered `wasmi` sandbox with zero filesystem or network access:
+
+```toml
+[targets.scss]
+plugin = "./plugins/scss_generator.wasm"
+output = "dist/scss/_tokens.scss"
+
+[validation]
+strict = true
+plugins = ["./plugins/naming_policy.wasm"]
+```
+
+See [`examples/plugins/scss-generator`](examples/plugins/scss-generator) and [`examples/plugins/naming-policy`](examples/plugins/naming-policy).
 
 ## License
 

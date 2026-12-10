@@ -7,6 +7,7 @@ members = [
     "crates/kento-parser",
     "crates/kento-resolver",
     "crates/kento-plugin",
+    "crates/kento-plugin-sdk",
     "crates/kento-plugin-wasm",
     "crates/kento-compiler",
     "crates/kento-wasm",

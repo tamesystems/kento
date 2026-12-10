@@ -19,7 +19,9 @@ pub use diff::{
 pub use docs::{DocsGenerator, html_escape, render_html_catalog};
 pub use format::{canonicalize_json, format_dtcg_str};
 pub use kotlin::KotlinGenerator;
-pub use lint::{DeprecatedReferenceValidator, UnusedPrimitiveValidator, run_default_lints};
+pub use lint::{
+    DeprecatedReferenceValidator, UnusedPrimitiveValidator, run_default_lints, run_project_lints,
+};
 pub use react_native::ReactNativeGenerator;
 pub use swift::SwiftGenerator;
 pub use tailwind::TailwindGenerator;
