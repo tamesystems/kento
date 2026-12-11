@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none" role="img" aria-label="Kento app icon">
+  <rect x="2" y="2" width="60" height="60" rx="14" fill="#0B0D12"/>
+  <rect x="2.75" y="2.75" width="58.5" height="58.5" rx="13.25" stroke="#222733" stroke-width="1.5"/>
+  <!-- Subtle corner kentō registration ticks -->
+  <path d="M10 15V10H15M49 10H54V15M10 49V54H15M54 49V54H49" stroke="#2D3444" stroke-width="1.25" stroke-linecap="square"/>
+  <!-- Geometric Kento K mark -->
+  <g transform="translate(6.4 6.4) scale(0.8)">
+    <rect x="11" y="10" width="10" height="15" rx="1.5" fill="#F8FAFC"/>
+    <rect x="11" y="28" width="10" height="8" rx="1.5" fill="#F05249"/>
+    <rect x="11" y="39" width="10" height="15" rx="1.5" fill="#F8FAFC"/>
+    <path d="M25 30L42 10H53L36 30H25Z" fill="#F8FAFC"/>
+    <path d="M25 34H36L53 54H42L25 34Z" fill="#F8FAFC"/>
+  </g>
+</svg>

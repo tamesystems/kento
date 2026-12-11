@@ -1,0 +1,231 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Kento Playground — Fullscreen DTCG 2025.10 WebAssembly Compiler</title>
+<link rel="icon" type="image/svg+xml" href="./assets/kento-icon.svg" />
+<style>
+  :root {
+    --bg: #0B0D12;
+    --panel: #11141C;
+    --border: #1E2433;
+    --fg: #F8FAFC;
+    --muted: #94A3B8;
+    --accent: #F05249;
+    --blue: #3B82F6;
+    --ok: #22C55E;
+    --warn: #F59E0B;
+    --err: #EF4444;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    background: var(--bg);
+    color: var(--fg);
+    height: 100vh;
+    display: flex;
+    flex-direction: column;
+  }
+  header {
+    padding: 10px 18px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .brand { display: flex; align-items: center; gap: 12px; text-decoration: none; color: var(--fg); }
+  .brand span { color: var(--muted); font-size: 12px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  select, button, a.btn {
+    background: var(--panel);
+    color: var(--fg);
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    padding: 6px 11px;
+    font-size: 12px;
+    cursor: pointer;
+    text-decoration: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+  button.active { background: var(--blue); border-color: var(--blue); font-weight: 600; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+  button:hover, a.btn:hover { border-color: #475569; }
+  label.toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 12px;
+    color: var(--muted);
+    user-select: none;
+    cursor: pointer;
+  }
+  .status { font-size: 12px; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--border); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .status.ok { color: var(--ok); border-color: rgba(34, 197, 94, 0.4); }
+  .status.warn { color: var(--warn); border-color: rgba(245, 158, 11, 0.45); }
+  .status.err { color: var(--err); border-color: rgba(239, 68, 68, 0.4); }
+  .workspace {
+    flex: 1;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    min-height: 0;
+  }
+  .pane {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    border-right: 1px solid var(--border);
+  }
+  .pane:last-child { border-right: none; }
+  .pane-bar {
+    padding: 8px 14px;
+    background: var(--panel);
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .tabs { display: flex; flex-wrap: wrap; gap: 6px; }
+  textarea, pre {
+    flex: 1;
+    margin: 0;
+    padding: 16px;
+    background: var(--bg);
+    color: var(--fg);
+    border: none;
+    outline: none;
+    resize: none;
+    overflow: auto;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: 12.5px;
+    line-height: 1.55;
+  }
+  iframe {
+    flex: 1;
+    border: none;
+    background: #ffffff;
+    display: none;
+  }
+  .diags {
+    border-top: 1px solid var(--border);
+    background: var(--panel);
+    padding: 8px 14px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 12px;
+    max-height: 135px;
+    overflow: auto;
+    white-space: pre-wrap;
+  }
+  @media (max-width: 900px) {
+    .workspace { grid-template-columns: 1fr; grid-template-rows: 1fr 1fr; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <a class="brand" href="./index.html">
+    <svg width="26" height="26" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+      <rect x="11" y="10" width="10" height="15" rx="1.5" fill="#F8FAFC"/>
+      <rect x="11" y="28" width="10" height="8" rx="1.5" fill="#F05249"/>
+      <rect x="11" y="39" width="10" height="15" rx="1.5" fill="#F8FAFC"/>
+      <path d="M25 30L42 10H53L36 30H25Z" fill="#F8FAFC"/>
+      <path d="M25 34H36L53 54H42L25 34Z" fill="#F8FAFC"/>
+    </svg>
+    <strong style="font-size:16px;letter-spacing:-0.03em">kento</strong>
+    <span>playground · wasm</span>
+  </a>
+  <div class="toolbar">
+    <a class="btn" href="./index.html">← Overview</a>
+    <select id="preset" aria-label="Token preset">
+      <optgroup label="Starter & Imports">
+        <option value="dtcg">DTCG 2025.10 Starter</option>
+        <option value="figma">Figma Variables JSON</option>
+        <option value="tokens-studio">Tokens Studio Legacy JSON</option>
+      </optgroup>
+      <optgroup label="Real-World Open-Source Brands">
+        <option value="brand:shopify-polaris">Shopify Polaris (67 tokens)</option>
+        <option value="brand:figma-sds">Figma SDS (298 tokens)</option>
+        <option value="brand:microsoft-fluent">Microsoft Fluent 2 (179 tokens)</option>
+        <option value="brand:ibm-carbon">IBM Carbon (356 tokens)</option>
+        <option value="brand:github-primer">GitHub Primer (1,473 tokens)</option>
+        <option value="brand:adobe-spectrum">Adobe Spectrum (1,579 tokens)</option>
+      </optgroup>
+    </select>
+    <label class="toggle" title="Uncheck to enable lenient real-world migration mode">
+      <input id="strict-toggle" type="checkbox" checked />
+      Strict DTCG
+    </label>
+    <button id="fix-btn" class="primary" type="button">Fix DTCG</button>
+    <button id="format-btn" type="button">Format</button>
+    <span id="status" class="status">Loading WASM…</span>
+  </div>
+</header>
+
+<div class="workspace">
+  <section class="pane">
+    <div class="pane-bar">
+      <span id="input-label">tokens.json (DTCG 2025.10)</span>
+      <span id="token-count">0 tokens</span>
+    </div>
+    <textarea id="editor" spellcheck="false"></textarea>
+    <div id="diags" class="diags">Initializing Kento WebAssembly runtime…</div>
+  </section>
+
+  <section class="pane">
+    <div class="pane-bar">
+      <div class="tabs" id="target-tabs">
+        <button class="active" data-target="css">CSS</button>
+        <button data-target="tailwind">Tailwind v4</button>
+        <button data-target="typescript">TypeScript</button>
+        <button data-target="react-native">React Native</button>
+        <button data-target="swift">SwiftUI</button>
+        <button data-target="kotlin">Kotlin</button>
+        <button data-target="figma">Figma JSON</button>
+        <button data-target="docs">HTML Docs</button>
+      </div>
+      <button id="copy-btn" type="button">Copy</button>
+    </div>
+    <pre id="output"></pre>
+    <iframe id="docs-frame" sandbox="allow-scripts"></iframe>
+  </section>
+</div>
+
+<script type="module">
+  import * as kento from "../../packages/kento/src/index.mjs";
+  import { mountPlayground } from "./playground-core.mjs";
+
+  const params = new URLSearchParams(window.location.search);
+  const initialPreset = params.get("preset") || "dtcg";
+
+  await mountPlayground({
+    kento,
+    presetBaseUrl: "./dist/presets/",
+    initialPreset,
+    elements: {
+      editor: document.getElementById("editor"),
+      output: document.getElementById("output"),
+      docsFrame: document.getElementById("docs-frame"),
+      diagsEl: document.getElementById("diags"),
+      statusEl: document.getElementById("status"),
+      countEl: document.getElementById("token-count"),
+      presetEl: document.getElementById("preset"),
+      strictToggle: document.getElementById("strict-toggle"),
+      inputLabel: document.getElementById("input-label"),
+      tabs: Array.from(document.querySelectorAll("#target-tabs button")),
+      fixBtn: document.getElementById("fix-btn"),
+      formatBtn: document.getElementById("format-btn"),
+      copyBtn: document.getElementById("copy-btn"),
+    },
+  });
+</script>
+</body>
+</html>

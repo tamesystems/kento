@@ -30,6 +30,7 @@ if (!existsSync(path.join(wasmDist, "kento_wasm_bg.wasm"))) {
 rmSync(distDir, { recursive: true, force: true });
 mkdirSync(path.join(distDir, "kento/wasm"), { recursive: true });
 mkdirSync(path.join(distDir, "presets"), { recursive: true });
+mkdirSync(path.join(distDir, "assets"), { recursive: true });
 
 // Copy JS wrapper and adjust its internal import to `./wasm/kento_wasm.js`.
 const wrapper = readFileSync(kentoSrc, "utf8").replaceAll(
@@ -38,12 +39,21 @@ const wrapper = readFileSync(kentoSrc, "utf8").replaceAll(
 );
 writeFileSync(path.join(distDir, "kento/index.mjs"), wrapper, "utf8");
 cpSync(wasmDist, path.join(distDir, "kento/wasm"), { recursive: true });
+cpSync(path.join(repoRoot, "assets"), path.join(distDir, "assets"), {
+  recursive: true,
+});
 
-// Copy index.html with self-contained relative paths.
-const html = readFileSync(path.join(playgroundDir, "index.html"), "utf8")
-  .replaceAll("../../packages/kento/src/index.mjs", "./kento/index.mjs")
-  .replaceAll("./dist/presets/", "./presets/");
-writeFileSync(path.join(distDir, "index.html"), html, "utf8");
+// Copy shared playground module and HTML entrypoints with self-contained relative paths.
+cpSync(
+  path.join(playgroundDir, "playground-core.mjs"),
+  path.join(distDir, "playground-core.mjs"),
+);
+for (const page of ["index.html", "playground.html"]) {
+  const html = readFileSync(path.join(playgroundDir, page), "utf8")
+    .replaceAll("../../packages/kento/src/index.mjs", "./kento/index.mjs")
+    .replaceAll("./dist/presets/", "./presets/");
+  writeFileSync(path.join(distDir, page), html, "utf8");
+}
 
 function deepMerge(target, source) {
   if (!source || typeof source !== "object" || Array.isArray(source)) {

@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none" role="img" aria-label="Kento mark (dark mode)">
+  <rect x="11" y="10" width="10" height="15" rx="1.5" fill="#F8FAFC"/>
+  <rect x="11" y="28" width="10" height="8" rx="1.5" fill="#F05249"/>
+  <rect x="11" y="39" width="10" height="15" rx="1.5" fill="#F8FAFC"/>
+  <path d="M25 30L42 10H53L36 30H25Z" fill="#F8FAFC"/>
+  <path d="M25 34H36L53 54H42L25 34Z" fill="#F8FAFC"/>
+</svg>

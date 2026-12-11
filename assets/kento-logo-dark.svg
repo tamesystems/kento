@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 186 64" fill="none" role="img" aria-label="Kento">
+  <g>
+    <rect x="6" y="10" width="10" height="15" rx="1.5" fill="#F8FAFC"/>
+    <rect x="6" y="28" width="10" height="8" rx="1.5" fill="#F05249"/>
+    <rect x="6" y="39" width="10" height="15" rx="1.5" fill="#F8FAFC"/>
+    <path d="M20 30L37 10H48L31 30H20Z" fill="#F8FAFC"/>
+    <path d="M20 34H31L48 54H37L20 34Z" fill="#F8FAFC"/>
+  </g>
+  <text x="60" y="46" fill="#F8FAFC" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="40" font-weight="700" letter-spacing="-0.045em">kento</text>
+</svg>

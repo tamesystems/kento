@@ -3,449 +3,1071 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Kento Playground — DTCG 2025.10 WebAssembly Compiler</title>
+<title>Kento — DTCG 2025.10 Design Token Compiler in Rust &amp; WebAssembly</title>
+<meta name="description" content="Design tokens, locked in registration. Specification-first DTCG 2025.10 compiler in Rust &amp; WebAssembly — 9 targets, 14 color spaces, kento fix autofixer, 41–66× faster." />
+<meta property="og:title" content="Kento — Design tokens, locked in registration." />
+<meta property="og:description" content="DTCG 2025.10 compiler in Rust &amp; WebAssembly. 9 native targets, 14 color spaces, sandboxed WASM plugins, MCP &amp; LSP." />
+<meta property="og:image" content="./assets/kento-og.svg" />
+<link rel="icon" type="image/svg+xml" href="./assets/kento-icon.svg" />
 <style>
   :root {
-    --bg: #0b1120;
-    --panel: #111827;
-    --border: #1e293b;
-    --fg: #f8fafc;
-    --muted: #94a3b8;
-    --accent: #3b82f6;
-    --ok: #22c55e;
-    --warn: #f59e0b;
-    --err: #ef4444;
+    --bg: #0B0D12;
+    --surface: #11141C;
+    --surface-2: #161A24;
+    --border: #1E2433;
+    --border-strong: #2C3448;
+    --fg: #F8FAFC;
+    --muted: #94A3B8;
+    --subtle: #64748B;
+    --vermilion: #F05249;
+    --vermilion-dim: rgba(240, 82, 73, 0.14);
+    --blue: #3B82F6;
+    --ok: #22C55E;
+    --warn: #F59E0B;
+    --err: #EF4444;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    --sans: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+    --max-w: 1180px;
   }
+
   * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
   body {
     margin: 0;
-    font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
     background: var(--bg);
     color: var(--fg);
-    height: 100vh;
-    display: flex;
-    flex-direction: column;
+    font-family: var(--sans);
+    line-height: 1.55;
+    -webkit-font-smoothing: antialiased;
   }
-  header {
-    padding: 12px 18px;
+
+  a { color: inherit; }
+
+  /* Subtle background drafting grid */
+  .grid-backdrop {
+    background-image:
+      linear-gradient(to right, rgba(255, 255, 255, 0.025) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(255, 255, 255, 0.025) 1px, transparent 1px);
+    background-size: 64px 64px;
+  }
+
+  .container {
+    width: 100%;
+    max-width: var(--max-w);
+    margin: 0 auto;
+    padding: 0 24px;
+  }
+
+  /* Navigation */
+  nav.top-nav {
+    position: sticky;
+    top: 0;
+    z-index: 40;
+    background: rgba(11, 13, 18, 0.86);
+    backdrop-filter: blur(12px);
     border-bottom: 1px solid var(--border);
+  }
+  .nav-inner {
+    height: 62px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+  }
+  .nav-brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    text-decoration: none;
+    font-weight: 700;
+    font-size: 18px;
+    letter-spacing: -0.04em;
+  }
+  .nav-links {
+    display: flex;
+    align-items: center;
+    gap: 22px;
+    font-size: 13.5px;
+    color: var(--muted);
+  }
+  .nav-links a {
+    text-decoration: none;
+    transition: color 0.15s;
+  }
+  .nav-links a:hover { color: var(--fg); }
+  .nav-actions {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+
+  /* Buttons */
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    padding: 9px 16px;
+    border-radius: 8px;
+    font-size: 13.5px;
+    font-weight: 600;
+    text-decoration: none;
+    border: 1px solid var(--border-strong);
+    background: var(--surface);
+    color: var(--fg);
+    cursor: pointer;
+    transition: border-color 0.15s, background 0.15s, transform 0.1s;
+  }
+  .btn:hover { border-color: #4B5775; background: var(--surface-2); }
+  .btn-primary {
+    background: var(--vermilion);
+    border-color: var(--vermilion);
+    color: #FFFFFF;
+  }
+  .btn-primary:hover { background: #DC3E35; border-color: #DC3E35; }
+  .btn-sm { padding: 6px 12px; font-size: 12.5px; }
+
+  /* Hero */
+  .hero {
+    padding: 72px 0 52px;
+    border-bottom: 1px solid var(--border);
+  }
+  .eyebrow {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-family: var(--mono);
+    font-size: 11.5px;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--muted);
+    padding: 5px 12px;
+    border-radius: 999px;
+    border: 1px solid var(--border-strong);
+    background: var(--surface);
+    margin-bottom: 22px;
+  }
+  .eyebrow-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 2px;
+    background: var(--vermilion);
+  }
+  .hero h1 {
+    margin: 0 0 18px;
+    font-size: clamp(38px, 5.6vw, 64px);
+    font-weight: 700;
+    line-height: 1.04;
+    letter-spacing: -0.045em;
+    max-width: 820px;
+  }
+  .hero h1 .accent { color: var(--vermilion); }
+  .hero-lead {
+    margin: 0 0 28px;
+    font-size: clamp(16px, 1.9vw, 19px);
+    color: var(--muted);
+    max-width: 670px;
+    line-height: 1.55;
+  }
+  .hero-cta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 34px;
+  }
+
+  /* Install Box */
+  .install-bar {
+    display: inline-flex;
+    flex-direction: column;
+    max-width: 100%;
+    border: 1px solid var(--border-strong);
+    border-radius: 10px;
+    background: var(--surface);
+    overflow: hidden;
+    margin-bottom: 42px;
+  }
+  .install-tabs {
+    display: flex;
+    border-bottom: 1px solid var(--border);
+    background: rgba(255, 255, 255, 0.015);
+  }
+  .install-tabs button {
+    background: transparent;
+    border: none;
+    border-bottom: 2px solid transparent;
+    color: var(--muted);
+    font-family: var(--mono);
+    font-size: 11.5px;
+    padding: 8px 14px;
+    cursor: pointer;
+  }
+  .install-tabs button.active {
+    color: var(--fg);
+    border-bottom-color: var(--vermilion);
+  }
+  .install-cmd-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 18px;
+    padding: 12px 14px;
+    font-family: var(--mono);
+    font-size: 13px;
+  }
+  .install-cmd-row code { color: #E2E8F0; white-space: nowrap; overflow-x: auto; }
+  .install-cmd-row .prompt { color: var(--vermilion); margin-right: 8px; user-select: none; }
+
+  /* Registration metrics strip */
+  .metrics-strip {
+    position: relative;
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--surface);
+    overflow: hidden;
+  }
+  .metric {
+    padding: 20px 22px;
+    border-right: 1px solid var(--border);
+  }
+  .metric:last-child { border-right: none; }
+  .metric-val {
+    font-family: var(--mono);
+    font-size: 26px;
+    font-weight: 700;
+    letter-spacing: -0.03em;
+    color: var(--fg);
+    margin-bottom: 4px;
+  }
+  .metric-val span { color: var(--vermilion); font-size: 14px; font-weight: 600; margin-left: 6px; }
+  .metric-label { font-size: 12.5px; color: var(--muted); }
+
+  /* Section chrome */
+  section.block {
+    padding: 72px 0;
+    border-bottom: 1px solid var(--border);
+  }
+  .section-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 16px;
+    margin-bottom: 28px;
+  }
+  .section-kicker {
+    font-family: var(--mono);
+    font-size: 11.5px;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--vermilion);
+    margin-bottom: 8px;
+  }
+  .section-head h2 {
+    margin: 0;
+    font-size: clamp(24px, 3vw, 34px);
+    font-weight: 700;
+    letter-spacing: -0.035em;
+  }
+  .section-sub {
+    margin: 8px 0 0;
+    color: var(--muted);
+    font-size: 15px;
+    max-width: 640px;
+  }
+
+  /* Embedded Live WASM Playground */
+  .pg-shell {
+    border: 1px solid var(--border-strong);
+    border-radius: 12px;
+    background: var(--surface);
+    overflow: hidden;
+    box-shadow: 0 24px 64px rgba(0, 0, 0, 0.45);
+  }
+  .pg-header {
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--border);
+    background: var(--surface-2);
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
     gap: 10px;
   }
-  .brand { display: flex; align-items: baseline; gap: 10px; }
-  .brand h1 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -0.02em; }
-  .brand span { color: var(--muted); font-size: 12px; }
-  .toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-  select, button {
-    background: var(--panel);
+  .pg-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+  .pg-shell select,
+  .pg-shell button,
+  .pg-shell a.pg-link {
+    background: var(--bg);
     color: var(--fg);
-    border: 1px solid var(--border);
+    border: 1px solid var(--border-strong);
     border-radius: 7px;
-    padding: 6px 11px;
+    padding: 5px 10px;
     font-size: 12px;
     cursor: pointer;
+    text-decoration: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
   }
-  button.active { background: var(--accent); border-color: var(--accent); font-weight: 600; }
-  button.primary { background: #1d4ed8; border-color: #2563eb; font-weight: 600; }
-  button:hover { border-color: #475569; }
-  label.toggle {
+  .pg-shell button.active {
+    background: var(--blue);
+    border-color: var(--blue);
+    font-weight: 600;
+  }
+  .pg-shell button.fix-btn {
+    background: var(--vermilion);
+    border-color: var(--vermilion);
+    color: #fff;
+    font-weight: 600;
+  }
+  .pg-shell label.toggle {
     display: inline-flex;
     align-items: center;
     gap: 5px;
     font-size: 12px;
     color: var(--muted);
-    user-select: none;
     cursor: pointer;
+    user-select: none;
   }
-  .status { font-size: 12px; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--border); }
+  .status {
+    font-family: var(--mono);
+    font-size: 11.5px;
+    padding: 4px 10px;
+    border-radius: 999px;
+    border: 1px solid var(--border-strong);
+  }
   .status.ok { color: var(--ok); border-color: rgba(34, 197, 94, 0.4); }
   .status.warn { color: var(--warn); border-color: rgba(245, 158, 11, 0.45); }
-  .status.err { color: var(--err); border-color: rgba(239, 68, 68, 0.4); }
-  .workspace {
-    flex: 1;
+  .status.err { color: var(--err); border-color: rgba(239, 68, 68, 0.45); }
+
+  .pg-workspace {
     display: grid;
     grid-template-columns: 1fr 1fr;
-    min-height: 0;
+    height: 540px;
   }
-  .pane {
+  .pg-pane {
     display: flex;
     flex-direction: column;
     min-height: 0;
     border-right: 1px solid var(--border);
   }
-  .pane:last-child { border-right: none; }
-  .pane-bar {
-    padding: 8px 14px;
-    background: var(--panel);
+  .pg-pane:last-child { border-right: none; }
+  .pg-bar {
+    padding: 7px 12px;
+    background: var(--surface);
     border-bottom: 1px solid var(--border);
     display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
+    flex-wrap: nowrap;
     align-items: center;
     justify-content: space-between;
+    gap: 8px;
     font-size: 12px;
     color: var(--muted);
+    min-height: 40px;
   }
-  .tabs { display: flex; flex-wrap: wrap; gap: 6px; }
-  textarea, pre {
+  .pg-tabs { display: flex; flex-wrap: nowrap; gap: 4px; overflow-x: auto; }
+  .pg-tabs button { padding: 4px 8px; font-size: 11.5px; white-space: nowrap; }
+  .pg-pane textarea,
+  .pg-pane pre {
     flex: 1;
     margin: 0;
-    padding: 16px;
+    padding: 14px;
     background: var(--bg);
     color: var(--fg);
     border: none;
     outline: none;
     resize: none;
     overflow: auto;
-    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-    font-size: 12.5px;
+    font-family: var(--mono);
+    font-size: 12px;
     line-height: 1.55;
   }
-  iframe {
+  .pg-pane iframe {
     flex: 1;
     border: none;
     background: #ffffff;
     display: none;
   }
-  .diags {
+  .pg-diags {
     border-top: 1px solid var(--border);
-    background: var(--panel);
-    padding: 8px 14px;
-    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-    font-size: 12px;
-    max-height: 135px;
+    background: var(--surface);
+    padding: 8px 12px;
+    font-family: var(--mono);
+    font-size: 11.5px;
+    max-height: 112px;
     overflow: auto;
     white-space: pre-wrap;
+    color: #CBD5E1;
   }
-  @media (max-width: 900px) {
-    .workspace { grid-template-columns: 1fr; grid-template-rows: 1fr 1fr; }
+
+  /* Benchmarks */
+  .bench-grid {
+    display: grid;
+    grid-template-columns: 1.05fr 1fr;
+    gap: 24px;
+    align-items: start;
+  }
+  .card {
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    background: var(--surface);
+    padding: 22px;
+  }
+  .bar-group { margin-bottom: 18px; }
+  .bar-group:last-child { margin-bottom: 0; }
+  .bar-title {
+    display: flex;
+    justify-content: space-between;
+    font-size: 12.5px;
+    margin-bottom: 8px;
+    color: var(--muted);
+  }
+  .bar-title strong { color: var(--fg); }
+  .bar-row {
+    display: grid;
+    grid-template-columns: 132px 1fr 64px;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 7px;
+    font-family: var(--mono);
+    font-size: 11.5px;
+  }
+  .bar-track {
+    height: 18px;
+    background: rgba(255, 255, 255, 0.04);
+    border-radius: 4px;
+    overflow: hidden;
+  }
+  .bar-fill {
+    height: 100%;
+    border-radius: 4px;
+  }
+  .bar-fill.kento { background: var(--vermilion); }
+  .bar-fill.wasm { background: #3B82F6; }
+  .bar-fill.other { background: #334155; }
+
+  table.data-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+  }
+  table.data-table th,
+  table.data-table td {
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--border);
+    text-align: left;
+  }
+  table.data-table th {
+    font-family: var(--mono);
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--muted);
+    font-weight: 600;
+  }
+  table.data-table td.num,
+  table.data-table th.num {
+    text-align: right;
+    font-family: var(--mono);
+  }
+  table.data-table tr:last-child td { border-bottom: none; }
+  .pill-ok {
+    display: inline-block;
+    font-family: var(--mono);
+    font-size: 11px;
+    padding: 2px 7px;
+    border-radius: 999px;
+    color: var(--ok);
+    background: rgba(34, 197, 94, 0.12);
+  }
+  .pill-warn {
+    display: inline-block;
+    font-family: var(--mono);
+    font-size: 11px;
+    padding: 2px 7px;
+    border-radius: 999px;
+    color: var(--warn);
+    background: rgba(245, 158, 11, 0.12);
+  }
+
+  /* Capabilities Bento Grid */
+  .features-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 16px;
+  }
+  .feature-card {
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    background: var(--surface);
+    padding: 22px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .feature-tag {
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--vermilion);
+    text-transform: uppercase;
+    letter-spacing: 0.07em;
+  }
+  .feature-card h3 {
+    margin: 0;
+    font-size: 16.5px;
+    letter-spacing: -0.02em;
+  }
+  .feature-card p {
+    margin: 0;
+    font-size: 13.5px;
+    color: var(--muted);
+  }
+  .feature-card code {
+    font-family: var(--mono);
+    font-size: 12px;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    padding: 2px 6px;
+    border-radius: 5px;
+    color: #E2E8F0;
+  }
+
+  /* Footer */
+  footer {
+    padding: 40px 0 56px;
+    color: var(--muted);
+    font-size: 13px;
+  }
+  .footer-inner {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+  }
+  .footer-links { display: flex; flex-wrap: wrap; gap: 18px; }
+  .footer-links a { text-decoration: none; }
+  .footer-links a:hover { color: var(--fg); }
+
+  @media (max-width: 960px) {
+    .metrics-strip { grid-template-columns: repeat(2, 1fr); }
+    .metric:nth-child(2) { border-right: none; }
+    .metric:nth-child(1), .metric:nth-child(2) { border-bottom: 1px solid var(--border); }
+    .pg-workspace { grid-template-columns: 1fr; height: 780px; }
+    .pg-pane { border-right: none; border-bottom: 1px solid var(--border); }
+    .bench-grid { grid-template-columns: 1fr; }
+    .features-grid { grid-template-columns: 1fr; }
+    .nav-links { display: none; }
   }
 </style>
 </head>
 <body>
-<header>
-  <div class="brand">
-    <h1>Kento Playground</h1>
-    <span>DTCG 2025.10 · Rust + WebAssembly (100% client-side)</span>
-  </div>
-  <div class="toolbar">
-    <label style="font-size:12px;color:var(--muted)" for="preset">Preset:</label>
-    <select id="preset">
-      <optgroup label="Starter & Imports">
-        <option value="dtcg">DTCG 2025.10 Starter</option>
-        <option value="figma">Figma Variables JSON</option>
-        <option value="tokens-studio">Tokens Studio Legacy JSON</option>
-      </optgroup>
-      <optgroup label="Real-World Open-Source Brands">
-        <option value="brand:shopify-polaris">Shopify Polaris (67 tokens)</option>
-        <option value="brand:figma-sds">Figma SDS (298 tokens)</option>
-        <option value="brand:microsoft-fluent">Microsoft Fluent 2 (179 tokens)</option>
-        <option value="brand:ibm-carbon">IBM Carbon (356 tokens)</option>
-        <option value="brand:github-primer">GitHub Primer (1,473 tokens)</option>
-        <option value="brand:adobe-spectrum">Adobe Spectrum (1,579 tokens)</option>
-      </optgroup>
-    </select>
-    <label class="toggle" title="Uncheck to enable lenient real-world migration mode">
-      <input id="strict-toggle" type="checkbox" checked />
-      Strict DTCG
-    </label>
-    <button id="fix-btn" class="primary" type="button" title="Run kento fix to auto-upgrade real-world quirks to strict DTCG 2025.10">Fix DTCG</button>
-    <button id="format-btn" type="button">Format</button>
-    <span id="status" class="status">Loading WASM…</span>
-  </div>
-</header>
 
-<div class="workspace">
-  <section class="pane">
-    <div class="pane-bar">
-      <span id="input-label">tokens.json (DTCG 2025.10)</span>
-      <span id="token-count">0 tokens</span>
+<nav class="top-nav">
+  <div class="container nav-inner">
+    <a class="nav-brand" href="#top">
+      <svg width="28" height="28" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+        <rect x="11" y="10" width="10" height="15" rx="1.5" fill="#F8FAFC"/>
+        <rect x="11" y="28" width="10" height="8" rx="1.5" fill="#F05249"/>
+        <rect x="11" y="39" width="10" height="15" rx="1.5" fill="#F8FAFC"/>
+        <path d="M25 30L42 10H53L36 30H25Z" fill="#F8FAFC"/>
+        <path d="M25 34H36L53 54H42L25 34Z" fill="#F8FAFC"/>
+      </svg>
+      <span>kento</span>
+    </a>
+    <div class="nav-links">
+      <a href="#playground">Playground</a>
+      <a href="#benchmarks">Benchmarks</a>
+      <a href="#features">Capabilities</a>
+      <a href="#corpus">Real-World Corpus</a>
+      <a href="./playground.html">Fullscreen IDE</a>
     </div>
-    <textarea id="editor" spellcheck="false"></textarea>
-    <div id="diags" class="diags">Initializing Kento WebAssembly runtime…</div>
-  </section>
+    <div class="nav-actions">
+      <a class="btn btn-sm" href="https://github.com/tamesystems/kento" target="_blank" rel="noreferrer">GitHub ↗</a>
+      <a class="btn btn-primary btn-sm" href="#playground">Try Live</a>
+    </div>
+  </div>
+</nav>
 
-  <section class="pane">
-    <div class="pane-bar">
-      <div class="tabs" id="target-tabs">
-        <button class="active" data-target="css">CSS</button>
-        <button data-target="tailwind">Tailwind v4</button>
-        <button data-target="typescript">TypeScript</button>
-        <button data-target="react-native">React Native</button>
-        <button data-target="swift">SwiftUI</button>
-        <button data-target="kotlin">Kotlin</button>
-        <button data-target="figma">Figma JSON</button>
-        <button data-target="docs">HTML Docs</button>
+<main id="top">
+  <!-- HERO -->
+  <section class="hero grid-backdrop">
+    <div class="container">
+      <div class="eyebrow">
+        <span class="eyebrow-dot"></span>
+        <span>DTCG 2025.10 · Rust + WebAssembly · Open Source</span>
       </div>
-      <button id="copy-btn" type="button">Copy</button>
+      <h1>Design tokens, <span class="accent">locked in registration.</span></h1>
+      <p class="hero-lead">
+        A specification-first design token compiler in Rust and WebAssembly.
+        Validate DTCG 2025.10, auto-fix messy legacy token repos, and compile 9 platforms in milliseconds — zero config, zero Node runtime required.
+      </p>
+
+      <div class="hero-cta">
+        <a class="btn btn-primary" href="#playground">Launch Live Playground ↓</a>
+        <a class="btn" href="#benchmarks">See Benchmarks</a>
+        <a class="btn" href="https://github.com/tamesystems/kento" target="_blank" rel="noreferrer">Star on GitHub ↗</a>
+      </div>
+
+      <div class="install-bar">
+        <div class="install-tabs" id="install-tabs">
+          <button class="active" data-cmd="npx @tamesystems/kento build">npx (WASM)</button>
+          <button data-cmd="cargo install kento-cli">cargo (Native)</button>
+          <button data-cmd="kento fix --dry-run">kento fix</button>
+          <button data-cmd="kento diff main/kento.toml kento.toml --fail-on-breaking">CI Gate</button>
+        </div>
+        <div class="install-cmd-row">
+          <code><span class="prompt">$</span><span id="install-cmd">npx @tamesystems/kento build</span></code>
+          <button class="btn btn-sm" id="install-copy" type="button">Copy</button>
+        </div>
+      </div>
+
+      <div class="metrics-strip">
+        <div class="metric">
+          <div class="metric-val">2.3ms<span>66.6×</span></div>
+          <div class="metric-label">Shopify Polaris CSS vs. Terrazzo CLI</div>
+        </div>
+        <div class="metric">
+          <div class="metric-val">12.9ms<span>41.5×</span></div>
+          <div class="metric-label">2,500-token stress build vs. Terrazzo</div>
+        </div>
+        <div class="metric">
+          <div class="metric-val">9<span>targets</span></div>
+          <div class="metric-label">CSS, Tailwind v4, TS, RN, Swift, Kotlin, Figma, Docs</div>
+        </div>
+        <div class="metric">
+          <div class="metric-val">14<span>spaces</span></div>
+          <div class="metric-label">Full DTCG Color 4, OKLCH gamut mapping &amp; WCAG</div>
+        </div>
+      </div>
     </div>
-    <pre id="output"></pre>
-    <iframe id="docs-frame" sandbox="allow-scripts"></iframe>
   </section>
-</div>
+
+  <!-- LIVE WASM PLAYGROUND -->
+  <section id="playground" class="block">
+    <div class="container">
+      <div class="section-head">
+        <div>
+          <div class="section-kicker">01 · Interactive WebAssembly Compiler</div>
+          <h2>Try Kento live in your browser</h2>
+          <p class="section-sub">
+            100% client-side Rust compiled to WebAssembly. Load real open-source design systems like Figma SDS or Microsoft Fluent 2, inspect strict DTCG 2025.10 diagnostics, and click <strong>Fix DTCG</strong> to watch Kento auto-upgrade them to zero errors.
+          </p>
+        </div>
+        <a class="btn btn-sm" href="./playground.html">Expand Fullscreen ↗</a>
+      </div>
+
+      <div class="pg-shell">
+        <div class="pg-header">
+          <div class="pg-toolbar">
+            <select id="preset" aria-label="Token preset">
+              <optgroup label="Starter &amp; Imports">
+                <option value="dtcg">DTCG 2025.10 Starter</option>
+                <option value="figma">Figma Variables JSON</option>
+                <option value="tokens-studio">Tokens Studio Legacy JSON</option>
+              </optgroup>
+              <optgroup label="Real-World Open-Source Brands">
+                <option value="brand:shopify-polaris">Shopify Polaris (67 tokens)</option>
+                <option value="brand:figma-sds">Figma SDS (298 tokens · try Fix!)</option>
+                <option value="brand:microsoft-fluent">Microsoft Fluent 2 (179 tokens · try Fix!)</option>
+                <option value="brand:ibm-carbon">IBM Carbon (356 tokens)</option>
+                <option value="brand:github-primer">GitHub Primer (1,473 tokens)</option>
+                <option value="brand:adobe-spectrum">Adobe Spectrum (1,579 tokens)</option>
+              </optgroup>
+            </select>
+            <label class="toggle" title="Uncheck to enable lenient real-world migration mode">
+              <input id="strict-toggle" type="checkbox" checked />
+              Strict DTCG
+            </label>
+            <button id="fix-btn" class="fix-btn" type="button">Fix DTCG</button>
+            <button id="format-btn" type="button">Format</button>
+          </div>
+          <span id="status" class="status">Loading WASM…</span>
+        </div>
+
+        <div class="pg-workspace">
+          <div class="pg-pane">
+            <div class="pg-bar">
+              <span id="input-label">tokens.json (DTCG 2025.10)</span>
+              <span id="token-count">0 tokens</span>
+            </div>
+            <textarea id="editor" spellcheck="false" aria-label="Token JSON editor">{
+  "color": {
+    "$type": "color",
+    "vermilion": {
+      "$root": {
+        "$value": {
+          "colorSpace": "oklch",
+          "components": [0.635, 0.205, 27.5],
+          "hex": "#e8453c"
+        }
+      }
+    },
+    "button": {
+      "primary": {
+        "background": { "$value": "{color.vermilion.$root}" }
+      }
+    }
+  }
+}</textarea>
+            <div id="diags" class="diags">Initializing Kento WebAssembly runtime…</div>
+          </div>
+
+          <div class="pg-pane">
+            <div class="pg-bar">
+              <div class="pg-tabs" id="target-tabs">
+                <button class="active" data-target="css">CSS</button>
+                <button data-target="tailwind">Tailwind</button>
+                <button data-target="typescript">TS</button>
+                <button data-target="react-native">RN</button>
+                <button data-target="swift">Swift</button>
+                <button data-target="kotlin">Kotlin</button>
+                <button data-target="figma">Figma</button>
+                <button data-target="docs">Docs</button>
+              </div>
+              <button id="copy-btn" type="button" style="padding:4px 8px;font-size:11.5px">Copy</button>
+            </div>
+            <pre id="output">/* Generated by Kento — do not edit manually */
+:root {
+  --color-vermilion: oklch(0.635 0.205 27.5);
+  --color-button-primary-background: var(--color-vermilion);
+}</pre>
+            <iframe id="docs-frame" sandbox="allow-scripts" title="Generated HTML Token Catalog"></iframe>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- BENCHMARKS -->
+  <section id="benchmarks" class="block">
+    <div class="container">
+      <div class="section-head">
+        <div>
+          <div class="section-kicker">02 · Verified Performance</div>
+          <h2>41–66× faster than Node token compilers</h2>
+          <p class="section-sub">
+            Median of 7 cold CLI runs on Apple M3 (<code>darwin/arm64</code>), compiling identical DTCG 2025.10 corpora to a single CSS file. Reproduce locally with <code>npm --prefix benchmarks run bench</code>.
+          </p>
+        </div>
+      </div>
+
+      <div class="bench-grid">
+        <div class="card">
+          <div class="bar-group">
+            <div class="bar-title"><strong>2,500-token Stress Corpus</strong><span>Lower is faster</span></div>
+            <div class="bar-row">
+              <span>Kento CLI</span>
+              <div class="bar-track"><div class="bar-fill kento" style="width:2.4%"></div></div>
+              <span>12.9ms</span>
+            </div>
+            <div class="bar-row">
+              <span>Kento WASM</span>
+              <div class="bar-track"><div class="bar-fill wasm" style="width:4.4%"></div></div>
+              <span>23.4ms</span>
+            </div>
+            <div class="bar-row">
+              <span>Style Dict v4</span>
+              <div class="bar-track"><div class="bar-fill other" style="width:39.1%"></div></div>
+              <span>210.1ms</span>
+            </div>
+            <div class="bar-row">
+              <span>Terrazzo 2.11</span>
+              <div class="bar-track"><div class="bar-fill other" style="width:100%"></div></div>
+              <span>536.8ms</span>
+            </div>
+          </div>
+
+          <div class="bar-group">
+            <div class="bar-title"><strong>Shopify Polaris (67 tokens)</strong><span>Cold CLI → CSS</span></div>
+            <div class="bar-row">
+              <span>Kento CLI</span>
+              <div class="bar-track"><div class="bar-fill kento" style="width:1.5%"></div></div>
+              <span>2.3ms</span>
+            </div>
+            <div class="bar-row">
+              <span>Kento WASM</span>
+              <div class="bar-track"><div class="bar-fill wasm" style="width:0.9%"></div></div>
+              <span>1.4ms</span>
+            </div>
+            <div class="bar-row">
+              <span>Style Dict v4</span>
+              <div class="bar-track"><div class="bar-fill other" style="width:72.9%"></div></div>
+              <span>111.4ms</span>
+            </div>
+            <div class="bar-row">
+              <span>Terrazzo 2.11</span>
+              <div class="bar-track"><div class="bar-fill other" style="width:100%"></div></div>
+              <span>152.8ms</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="card" style="padding:10px 14px;overflow-x:auto">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Corpus</th>
+                <th class="num">Tokens</th>
+                <th class="num">Kento CLI</th>
+                <th class="num">Terrazzo</th>
+                <th class="num">Style Dict</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Shopify Polaris</td>
+                <td class="num">67</td>
+                <td class="num"><strong style="color:var(--vermilion)">2.3ms</strong></td>
+                <td class="num">152.8ms</td>
+                <td class="num">111.4ms</td>
+              </tr>
+              <tr>
+                <td>Figma SDS</td>
+                <td class="num">298</td>
+                <td class="num"><strong style="color:var(--vermilion)">3.2ms</strong></td>
+                <td class="num">193.2ms</td>
+                <td class="num">125.6ms</td>
+              </tr>
+              <tr>
+                <td>GitHub Primer</td>
+                <td class="num">1,473</td>
+                <td class="num"><strong style="color:var(--vermilion)">17.2ms</strong></td>
+                <td class="num">—</td>
+                <td class="num">299.3ms</td>
+              </tr>
+              <tr>
+                <td>Stress Corpus</td>
+                <td class="num">2,500</td>
+                <td class="num"><strong style="color:var(--vermilion)">12.9ms</strong></td>
+                <td class="num">536.8ms</td>
+                <td class="num">210.1ms</td>
+              </tr>
+            </tbody>
+          </table>
+          <p style="margin:12px 12px 6px;font-size:12px;color:var(--muted)">
+            Multi-context 52-file GitHub Primer (all 6 <code>theme</code> + <code>size</code> contexts → CSS): <strong style="color:var(--fg)">104.2ms</strong> cold-to-disk.
+          </p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- CAPABILITIES -->
+  <section id="features" class="block">
+    <div class="container">
+      <div class="section-head">
+        <div>
+          <div class="section-kicker">03 · Full-Stack Design System Toolchain</div>
+          <h2>Everything between Figma and production</h2>
+        </div>
+      </div>
+
+      <div class="features-grid">
+        <article class="feature-card">
+          <div class="feature-tag">Color 4 + WCAG</div>
+          <h3>All 14 DTCG Color Spaces</h3>
+          <p>Native conversions across <code>oklch</code>, <code>display-p3</code>, <code>lab</code>, <code>rec2020</code>, and 10 more spaces — with CSS Color 4 binary-search gamut mapping, <code>@supports</code> fallbacks, and WCAG 2.1 contrast assertions.</p>
+        </article>
+        <article class="feature-card">
+          <div class="feature-tag">Migration Wedge</div>
+          <h3><code>kento fix</code> &amp; <code>--lenient</code></h3>
+          <p>Mechanically upgrade shorthand <code>#000</code> fallbacks, legacy hex strings, string/numeric typography quirks, and missing <code>$type</code> into strict DTCG 2025.10 — or compile messy repos today with <code>--lenient</code>.</p>
+        </article>
+        <article class="feature-card">
+          <div class="feature-tag">Resolver v2025.10</div>
+          <h3>Multi-Context Compilation</h3>
+          <p>Resolve <code>sets</code>, <code>modifiers</code>, and <code>contexts</code> into CSS <code>mode_selectors</code> (<code>@media</code>, <code>.dark</code>, <code>[data-theme]</code>), Tailwind v4 <code>@theme</code>, Figma modes, and React Native <code>createStyles</code>.</p>
+        </article>
+        <article class="feature-card">
+          <div class="feature-tag">Sandboxed Plugins</div>
+          <h3>Portable <code>.wasm</code> Extensions</h3>
+          <p>Extend <code>kento build</code> and <code>kento lint</code> with zero-import, fuel-metered WebAssembly plugins pinned by FIPS SHA-256 checksums. Write zero-<code>unsafe</code> plugins with <code>kento-plugin-sdk</code>.</p>
+        </article>
+        <article class="feature-card">
+          <div class="feature-tag">CI Governance</div>
+          <h3>Diffs, SemVer &amp; Token Tests</h3>
+          <p>Compute transitive blast radius and SemVer bumps with <code>kento diff --fail-on-breaking</code>, enforce policy rules under <code>[validation.rules]</code>, and post deduplicated PR comments via <code>tamesystems/kento</code> Action.</p>
+        </article>
+        <article class="feature-card">
+          <div class="feature-tag">AI + Editors</div>
+          <h3>Native MCP &amp; LSP Servers</h3>
+          <p>Give coding agents live token search and WCAG checks over stdio with <code>kento mcp</code>, and get exact JSON <code>line:col</code> diagnostics, <code>{alias}</code> autocomplete, and hover previews via <code>kento lsp</code>.</p>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <!-- REAL-WORLD CORPUS -->
+  <section id="corpus" class="block">
+    <div class="container">
+      <div class="section-head">
+        <div>
+          <div class="section-kicker">04 · Battle-Tested on Real Design Systems</div>
+          <h2>Verified against 7 open-source brands (3,981 tokens)</h2>
+          <p class="section-sub">
+            Vendored verbatim from MIT-licensed <code>terrazzoapp/dtcg-examples</code> and tested on every commit. Click any brand to load it straight into the live WebAssembly playground above.
+          </p>
+        </div>
+      </div>
+
+      <div class="card" style="padding:10px 14px;overflow-x:auto">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Design System</th>
+              <th class="num">Files</th>
+              <th class="num">Tokens</th>
+              <th>Strict DTCG</th>
+              <th>After <code>kento fix</code> / <code>--lenient</code></th>
+              <th class="num">Action</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>Shopify Polaris</strong></td>
+              <td class="num">3</td>
+              <td class="num">67</td>
+              <td><span class="pill-ok">0 errors</span></td>
+              <td>100% strict DTCG 2025.10 out of the box</td>
+              <td class="num"><button class="btn btn-sm load-brand" data-brand="brand:shopify-polaris">Try ↑</button></td>
+            </tr>
+            <tr>
+              <td><strong>Figma SDS</strong></td>
+              <td class="num">4</td>
+              <td class="num">298</td>
+              <td><span class="pill-warn">19 errors</span></td>
+              <td><span class="pill-ok">0 errors</span> after <code>kento fix</code></td>
+              <td class="num"><button class="btn btn-sm load-brand" data-brand="brand:figma-sds">Try ↑</button></td>
+            </tr>
+            <tr>
+              <td><strong>Microsoft Fluent 2</strong></td>
+              <td class="num">5</td>
+              <td class="num">179</td>
+              <td><span class="pill-warn">32 errors</span></td>
+              <td><span class="pill-ok">0 errors</span> after <code>kento fix</code></td>
+              <td class="num"><button class="btn btn-sm load-brand" data-brand="brand:microsoft-fluent">Try ↑</button></td>
+            </tr>
+            <tr>
+              <td><strong>IBM Carbon</strong></td>
+              <td class="num">3</td>
+              <td class="num">356</td>
+              <td><span class="pill-warn">68 errors</span></td>
+              <td>3 viewport <code>vw</code> units remain · 0 errors lenient</td>
+              <td class="num"><button class="btn btn-sm load-brand" data-brand="brand:ibm-carbon">Try ↑</button></td>
+            </tr>
+            <tr>
+              <td><strong>GitHub Primer</strong></td>
+              <td class="num">52</td>
+              <td class="num">1,473</td>
+              <td><span class="pill-warn">5 errors</span></td>
+              <td><span class="pill-ok">0 errors</span> lenient · 6 contexts compiled</td>
+              <td class="num"><button class="btn btn-sm load-brand" data-brand="brand:github-primer">Try ↑</button></td>
+            </tr>
+            <tr>
+              <td><strong>Adobe Spectrum</strong></td>
+              <td class="num">3</td>
+              <td class="num">1,579</td>
+              <td><span class="pill-warn">177 errors</span></td>
+              <td><span class="pill-ok">0 errors</span> lenient · 2,419 CSS lines</td>
+              <td class="num"><button class="btn btn-sm load-brand" data-brand="brand:adobe-spectrum">Try ↑</button></td>
+            </tr>
+            <tr>
+              <td><strong>Apple HIG</strong></td>
+              <td class="num">2</td>
+              <td class="num">29</td>
+              <td><span class="pill-warn">28 errors</span></td>
+              <td>Catches 11 genuinely broken upstream aliases</td>
+              <td class="num"><span style="font-size:12px;color:var(--subtle)">CLI corpus</span></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="container footer-inner">
+    <div style="display:flex;align-items:center;gap:12px">
+      <svg width="22" height="22" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+        <rect x="11" y="10" width="10" height="15" rx="1.5" fill="#F8FAFC"/>
+        <rect x="11" y="28" width="10" height="8" rx="1.5" fill="#F05249"/>
+        <rect x="11" y="39" width="10" height="15" rx="1.5" fill="#F8FAFC"/>
+        <path d="M25 30L42 10H53L36 30H25Z" fill="#F8FAFC"/>
+        <path d="M25 34H36L53 54H42L25 34Z" fill="#F8FAFC"/>
+      </svg>
+      <span><strong>kento</strong> · Inspired by Japanese woodblock <em>kentō</em> registration marks · MIT / Apache-2.0</span>
+    </div>
+    <div class="footer-links">
+      <a href="https://github.com/tamesystems/kento" target="_blank" rel="noreferrer">GitHub</a>
+      <a href="./playground.html">Fullscreen Playground</a>
+      <a href="#benchmarks">Benchmarks</a>
+      <a href="#corpus">Real-World Corpus</a>
+    </div>
+  </div>
+</footer>
 
 <script type="module">
   import * as kento from "../../packages/kento/src/index.mjs";
+  import { mountPlayground } from "./playground-core.mjs";
 
-  const PRESETS = {
-    dtcg: JSON.stringify({
-      color: {
-        $type: "color",
-        blue: {
-          $root: {
-            $value: { colorSpace: "srgb", components: [0.145, 0.388, 0.922], hex: "#2563EB" }
-          },
-          500: {
-            $value: { colorSpace: "oklch", components: [0.623, 0.214, 259.815] }
-          }
-        },
-        neutral: {
-          0: { $value: { colorSpace: "srgb", components: [1, 1, 1], hex: "#FFFFFF" } }
-        },
-        button: {
-          primary: {
-            background: { $value: "{color.blue.$root}", $description: "Primary CTA background" },
-            foreground: { $value: "{color.neutral.0}", $description: "Primary CTA label" }
-          }
-        }
-      },
-      spacing: {
-        $type: "dimension",
-        md: { $value: { value: 16, unit: "px" } },
-        buttonPaddingX: { $value: "{spacing.md}" }
-      }
-    }, null, 2),
-    figma: JSON.stringify({
-      meta: {
-        variableCollections: {
-          "col:1": {
-            id: "col:1",
-            name: "Theme",
-            defaultModeId: "mode:light",
-            modes: [{ modeId: "mode:light", name: "Light" }]
-          }
-        },
-        variables: {
-          "var:1": {
-            id: "var:1",
-            name: "color/brand/primary",
-            variableCollectionId: "col:1",
-            resolvedType: "COLOR",
-            valuesByMode: { "mode:light": { r: 0.145, g: 0.388, b: 0.922, a: 1 } }
-          },
-          "var:2": {
-            id: "var:2",
-            name: "color/button/bg",
-            variableCollectionId: "col:1",
-            resolvedType: "COLOR",
-            valuesByMode: { "mode:light": { type: "VARIABLE_ALIAS", id: "var:1" } }
-          },
-          "var:3": {
-            id: "var:3",
-            name: "spacing/md",
-            variableCollectionId: "col:1",
-            resolvedType: "FLOAT",
-            scopes: ["GAP"],
-            valuesByMode: { "mode:light": 16 }
-          }
-        }
-      }
-    }, null, 2),
-    "tokens-studio": JSON.stringify({
-      global: {
-        color: {
-          brand: { value: "#2563eb", type: "color" },
-          surface: { value: "#ffffff", type: "color" }
-        },
-        spacing: {
-          md: { value: "16px", type: "spacing" }
-        }
-      }
-    }, null, 2)
-  };
+  // Install command switcher
+  const installTabs = Array.from(document.querySelectorAll("#install-tabs button"));
+  const installCmd = document.getElementById("install-cmd");
+  const installCopy = document.getElementById("install-copy");
 
-  const brandCache = new Map();
-  const editor = document.getElementById("editor");
-  const output = document.getElementById("output");
-  const docsFrame = document.getElementById("docs-frame");
-  const diagsEl = document.getElementById("diags");
-  const statusEl = document.getElementById("status");
-  const countEl = document.getElementById("token-count");
-  const presetEl = document.getElementById("preset");
-  const strictToggle = document.getElementById("strict-toggle");
-  const inputLabel = document.getElementById("input-label");
-  const tabs = Array.from(document.querySelectorAll("#target-tabs button"));
-
-  let activeTarget = "css";
-  let lastOutput = "";
-  let flashNote = "";
-
-  function isDtcgMode() {
-    return presetEl.value === "dtcg" || presetEl.value.startsWith("brand:");
-  }
-
-  function toDtcgSource() {
-    const mode = presetEl.value;
-    const raw = editor.value;
-    if (isDtcgMode()) return { ok: true, dtcg: raw };
-    const res = mode === "figma" ? kento.importFigma(raw) : kento.importTokensStudio(raw);
-    if (!res.ok) return { ok: false, error: res.error };
-    const firstTokenFile = Object.entries(res.files).find(([k]) => k.endsWith(".tokens.json"));
-    if (!firstTokenFile) return { ok: false, error: "Import succeeded but produced no .tokens.json file." };
-    return { ok: true, dtcg: firstTokenFile[1] };
-  }
-
-  function compileNow() {
-    const t0 = performance.now();
-    const converted = toDtcgSource();
-    if (!converted.ok) {
-      statusEl.textContent = "Import error";
-      statusEl.className = "status err";
-      diagsEl.textContent = converted.error;
-      return;
-    }
-
-    const strict = strictToggle.checked;
-    const parsed = kento.parseAndResolve(converted.dtcg, { strict });
-    const tokenCount = Object.keys(parsed.tokens ?? {}).length;
-
-    let res;
-    switch (activeTarget) {
-      case "css": res = kento.compileCss(converted.dtcg, { preserveReferences: true }); break;
-      case "tailwind": res = kento.compileTailwind(converted.dtcg, { preserveReferences: true }); break;
-      case "typescript": res = kento.compileTypeScript(converted.dtcg); break;
-      case "react-native": res = kento.compileReactNative(converted.dtcg); break;
-      case "swift": res = kento.compileSwift(converted.dtcg); break;
-      case "kotlin": res = kento.compileKotlin(converted.dtcg); break;
-      case "figma": res = kento.exportFigma(converted.dtcg, { preserveReferences: true }); break;
-      case "docs": res = kento.compileDocs(converted.dtcg); break;
-    }
-
-    const elapsedMs = (performance.now() - t0).toFixed(1);
-    countEl.textContent = `${tokenCount.toLocaleString()} tokens · ${elapsedMs}ms`;
-
-    const diags = parsed.diagnostics ?? [];
-    const errors = diags.filter((d) => d.severity === "error");
-    const warnings = diags.filter((d) => d.severity === "warning");
-
-    if (errors.length === 0 && warnings.length === 0) {
-      statusEl.textContent = `Valid DTCG 2025.10 · ${elapsedMs}ms`;
-      statusEl.className = "status ok";
-    } else if (errors.length === 0) {
-      statusEl.textContent = `Lenient OK · ${warnings.length} warn · ${elapsedMs}ms`;
-      statusEl.className = "status warn";
-    } else {
-      statusEl.textContent = `${errors.length} strict error(s) · ${elapsedMs}ms`;
-      statusEl.className = "status err";
-    }
-
-    const prefix = flashNote ? `${flashNote}\n` : "";
-    flashNote = "";
-    if (diags.length === 0) {
-      diagsEl.textContent = `${prefix}0 errors · 0 warnings`;
-    } else {
-      const preview = diags.slice(0, 40).map((d) => `${d.severity}[${d.code}]: ${d.message}`);
-      if (diags.length > 40) preview.push(`… and ${diags.length - 40} more diagnostics`);
-      diagsEl.textContent = prefix + preview.join("\n");
-    }
-
-    if (res && res.ok) {
-      lastOutput = res.output ?? "";
-      if (activeTarget === "docs") {
-        output.style.display = "none";
-        docsFrame.style.display = "block";
-        docsFrame.srcdoc = lastOutput;
-      } else {
-        docsFrame.style.display = "none";
-        output.style.display = "block";
-        output.textContent = lastOutput;
-      }
-    }
-  }
-
-  async function loadPreset(value) {
-    if (value.startsWith("brand:")) {
-      const brand = value.slice("brand:".length);
-      inputLabel.textContent = `${brand} (loading real-world tokens…)`;
-      if (!brandCache.has(brand)) {
-        const resp = await fetch(`./dist/presets/${brand}.json`);
-        if (!resp.ok) {
-          throw new Error(`Preset ${brand} not found. Run \`node apps/playground/scripts/build.mjs\`.`);
-        }
-        brandCache.set(brand, await resp.text());
-      }
-      editor.value = brandCache.get(brand);
-      inputLabel.textContent = `${brand} (real-world DTCG 2025.10 corpus — try "Fix DTCG" or toggle Strict)`;
-    } else {
-      editor.value = PRESETS[value];
-      inputLabel.textContent =
-        value === "dtcg"
-          ? "tokens.json (DTCG 2025.10)"
-          : value === "figma"
-            ? "figma-variables.json (auto-converted to DTCG 2025.10)"
-            : "tokens-studio.json (auto-upgraded to DTCG 2025.10)";
-    }
-    compileNow();
-  }
-
-  for (const btn of tabs) {
+  for (const btn of installTabs) {
     btn.addEventListener("click", () => {
-      activeTarget = btn.dataset.target;
-      for (const t of tabs) t.classList.toggle("active", t === btn);
-      compileNow();
+      for (const b of installTabs) b.classList.toggle("active", b === btn);
+      installCmd.textContent = btn.dataset.cmd;
     });
   }
-
-  presetEl.addEventListener("change", async () => {
-    try {
-      await loadPreset(presetEl.value);
-    } catch (err) {
-      statusEl.textContent = "Preset load failed";
-      statusEl.className = "status err";
-      diagsEl.textContent = String(err);
+  installCopy.addEventListener("click", () => {
+    if (navigator.clipboard) {
+      navigator.clipboard.writeText(installCmd.textContent);
+      installCopy.textContent = "Copied";
+      setTimeout(() => { installCopy.textContent = "Copy"; }, 1200);
     }
   });
 
-  strictToggle.addEventListener("change", compileNow);
-
-  document.getElementById("fix-btn").addEventListener("click", () => {
-    if (!isDtcgMode()) return;
-    const fixed = kento.fixDocument(editor.value);
-    if (fixed.ok && fixed.changed && fixed.formatted) {
-      editor.value = fixed.formatted;
-      flashNote = `✓ kento fix applied ${fixed.changes.length} DTCG 2025.10 upgrade(s)`;
-      compileNow();
-    } else if (fixed.ok) {
-      flashNote = "✓ No mechanical fixes needed";
-      compileNow();
-    }
+  // Mount live embedded WASM playground
+  const pg = await mountPlayground({
+    kento,
+    presetBaseUrl: "./dist/presets/",
+    initialPreset: "dtcg",
+    elements: {
+      editor: document.getElementById("editor"),
+      output: document.getElementById("output"),
+      docsFrame: document.getElementById("docs-frame"),
+      diagsEl: document.getElementById("diags"),
+      statusEl: document.getElementById("status"),
+      countEl: document.getElementById("token-count"),
+      presetEl: document.getElementById("preset"),
+      strictToggle: document.getElementById("strict-toggle"),
+      inputLabel: document.getElementById("input-label"),
+      tabs: Array.from(document.querySelectorAll("#target-tabs button")),
+      fixBtn: document.getElementById("fix-btn"),
+      formatBtn: document.getElementById("format-btn"),
+      copyBtn: document.getElementById("copy-btn"),
+    },
   });
 
-  document.getElementById("format-btn").addEventListener("click", () => {
-    if (!isDtcgMode()) return;
-    const fmt = kento.formatDocument(editor.value);
-    if (fmt.ok && fmt.formatted) {
-      editor.value = fmt.formatted;
-      compileNow();
-    }
-  });
-
-  document.getElementById("copy-btn").addEventListener("click", () => {
-    if (navigator.clipboard) navigator.clipboard.writeText(lastOutput);
-  });
-
-  editor.addEventListener("input", compileNow);
-
-  try {
-    await kento.init();
-    await loadPreset("dtcg");
-  } catch (err) {
-    statusEl.textContent = "WASM load failed";
-    statusEl.className = "status err";
-    diagsEl.textContent = `Build the WASM bundle first: npm --prefix packages/kento run build:wasm\n${err}`;
+  // Wire "Try ↑" buttons in the real-world corpus table directly into the playground
+  for (const btn of document.querySelectorAll(".load-brand")) {
+    btn.addEventListener("click", async () => {
+      document.getElementById("playground").scrollIntoView({ behavior: "smooth" });
+      await pg.loadPreset(btn.dataset.brand);
+    });
   }
 </script>
 </body>

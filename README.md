@@ -1,4 +1,10 @@
-# Kento
+<p>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/kento-logo-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="assets/kento-logo.svg" />
+    <img alt="Kento" src="assets/kento-logo.svg" height="44" />
+  </picture>
+</p>
 
 A specification-first compiler and toolchain for [DTCG 2025.10](https://www.designtokens.org/) design tokens. Define tokens once, validate them against the full spec, test contrast and theme parity in CI, and compile them into CSS, Tailwind v4, TypeScript, React Native, SwiftUI, Jetpack Compose, Figma Variables, and interactive documentation.
 

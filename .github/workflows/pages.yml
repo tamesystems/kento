@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - "apps/playground/**"
+      - "assets/**"
       - "crates/kento-wasm/**"
       - "packages/kento/**"
       - "examples/real-world/**"
