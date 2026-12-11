@@ -1,23 +1,23 @@
 class Kento < Formula
   desc "Specification-first DTCG 2025.10 design token compiler in Rust"
   homepage "https://tamesystems.github.io/kento/"
-  version "0.1.1"
+  version "0.2.0"
   license any_of: ["MIT", "Apache-2.0"]
 
   on_macos do
     if Hardware::CPU.arm?
-      url "https://github.com/tamesystems/kento/releases/download/v0.1.1/kento-aarch64-apple-darwin.tar.gz"
-      sha256 "296369aeedae9d9b02e0aa419be4d56f7bc15399755563103884520134536642"
+      url "https://github.com/tamesystems/kento/releases/download/v0.2.0/kento-aarch64-apple-darwin.tar.gz"
+      sha256 "154d71f372d7f6415dffdbd0f06d02381c9039bd5115a56e8147de3320b057e1"
     else
-      url "https://github.com/tamesystems/kento/releases/download/v0.1.1/kento-x86_64-apple-darwin.tar.gz"
-      sha256 "afd89f8b06f401cb6cfa91ef2efcd495a9ea547802449a0bdd626e99503b3951"
+      url "https://github.com/tamesystems/kento/releases/download/v0.2.0/kento-x86_64-apple-darwin.tar.gz"
+      sha256 "0fe5898ed4ca78ac80b50bfd7faa2062bb3fdcf1f2165d065af7ebf18171600a"
     end
   end
 
   on_linux do
     if Hardware::CPU.intel?
-      url "https://github.com/tamesystems/kento/releases/download/v0.1.1/kento-x86_64-unknown-linux-gnu.tar.gz"
-      sha256 "f670cb38c5a6f3581ae007c04f6c96adefd9af549c1c8cac3c915f071eebabad"
+      url "https://github.com/tamesystems/kento/releases/download/v0.2.0/kento-x86_64-unknown-linux-gnu.tar.gz"
+      sha256 "cea918a9295b5c8bbc300cf92fceff500bea2cd6b1c2fb47cafbde2fba8d5405"
     end
   end
 
