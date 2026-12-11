@@ -86,10 +86,15 @@ jobs:
           npm --prefix packages/kento test
 
       - name: Publish to npm
-        if: startsWith(github.ref, 'refs/tags/v') && env.NODE_AUTH_TOKEN != ''
+        if: startsWith(github.ref, 'refs/tags/v')
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-        run: npm --prefix packages/kento publish --access public --provenance
+        run: |
+          if [ -n "${NODE_AUTH_TOKEN:-}" ]; then
+            npm --prefix packages/kento publish --access public --provenance
+          else
+            echo "NPM_TOKEN secret not configured; skipping npm publish."
+          fi
 
   github-release:
     name: Create GitHub Release
