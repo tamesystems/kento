@@ -293,7 +293,7 @@
   .pg-shell button.active {
     background: var(--blue);
     border-color: var(--blue);
-    font-weight: 600;
+    color: #fff;
   }
   .pg-shell button.fix-btn {
     background: var(--vermilion);
@@ -323,12 +323,13 @@
 
   .pg-workspace {
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     height: 540px;
   }
   .pg-pane {
     display: flex;
     flex-direction: column;
+    min-width: 0;
     min-height: 0;
     border-right: 1px solid var(--border);
   }
@@ -346,8 +347,8 @@
     color: var(--muted);
     min-height: 40px;
   }
-  .pg-tabs { display: flex; flex-wrap: nowrap; gap: 4px; overflow-x: auto; }
-  .pg-tabs button { padding: 4px 8px; font-size: 11.5px; white-space: nowrap; }
+  .pg-tabs { display: flex; flex-wrap: nowrap; gap: 4px; overflow-x: auto; min-width: 0; }
+  .pg-tabs button { padding: 4px 8px; font-size: 11.5px; font-weight: 500; white-space: nowrap; }
   .editor-wrap {
     position: relative;
     flex: 1;

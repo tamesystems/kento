@@ -54,7 +54,7 @@
     align-items: center;
     gap: 5px;
   }
-  button.active { background: var(--blue); border-color: var(--blue); font-weight: 600; }
+  button.active { background: var(--blue); border-color: var(--blue); color: #fff; }
   button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
   button:hover, a.btn:hover { border-color: #475569; }
   label.toggle {
@@ -73,12 +73,13 @@
   .workspace {
     flex: 1;
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     min-height: 0;
   }
   .pane {
     display: flex;
     flex-direction: column;
+    min-width: 0;
     min-height: 0;
     border-right: 1px solid var(--border);
   }
@@ -95,7 +96,8 @@
     font-size: 12px;
     color: var(--muted);
   }
-  .tabs { display: flex; flex-wrap: wrap; gap: 6px; }
+  .tabs { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+  .tabs button { font-weight: 500; }
   .editor-wrap {
     position: relative;
     flex: 1;
