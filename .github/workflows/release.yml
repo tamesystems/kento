@@ -74,8 +74,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: "22"
-          registry-url: "https://registry.npmjs.org"
+          node-version: "24"
 
       - name: Install wasm-bindgen-cli
         run: cargo install --locked wasm-bindgen-cli --version 0.2.130
@@ -88,7 +87,9 @@ jobs:
       - name: Publish to npm (OIDC Trusted Publishing)
         if: startsWith(github.ref, 'refs/tags/v')
         working-directory: packages/kento
-        run: npm publish --access public --provenance
+        run: |
+          npm --version
+          npm publish --access public --provenance
 
   github-release:
     name: Create GitHub Release

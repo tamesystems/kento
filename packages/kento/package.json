@@ -1,6 +1,6 @@
 {
   "name": "@tamesystems/kento",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Specification-first DTCG 2025.10 design token compiler (WebAssembly + CLI) — zero Rust install required.",
   "license": "MIT OR Apache-2.0",
   "repository": {
