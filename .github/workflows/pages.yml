@@ -6,6 +6,11 @@ on:
     paths:
       - "apps/playground/**"
       - "assets/**"
+      - "crates/kento-color/**"
+      - "crates/kento-compiler/**"
+      - "crates/kento-core/**"
+      - "crates/kento-parser/**"
+      - "crates/kento-resolver/**"
       - "crates/kento-wasm/**"
       - "packages/kento/**"
       - "examples/real-world/**"
