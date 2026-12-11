@@ -4,6 +4,15 @@ All notable changes to Kento are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.1] - 2026-12-10
+
+### Changed
+
+- **Redesigned Generated HTML Token Catalog (`kento docs` / `plugin = "docs"`)**:
+  - Zero-dependency, self-contained 3-column documentation portal inspired by Scalar, Fumadocs, Mintlify, and Fern: left Group & Type navigation tree, grouped main reference with visual color swatch cards & Table toggle, and a right sticky Token Inspector.
+  - Added `⌘K` / `/` command palette, 4×2 multi-platform copyable code tabs (`CSS`, `TW v4`, `TS`, `RN`, `Swift`, `Kotlin`, `Flutter`, `SCSS`), clickable alias lineage & blast-radius dependents, interactive **Across Contexts** switcher, inline SVG cubic-bezier plots, and light/dark UI support with responsive mobile card layouts.
+- **Fixed** translucent color contrast badges in generated docs to use alpha-composited WCAG 2.1 contrast (`contrast_ratio_over`) with checkerboard swatch previews.
+
 ## [0.2.0] - 2026-12-10
 
 ### Added

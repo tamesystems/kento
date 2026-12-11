@@ -179,7 +179,7 @@ checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 
 [[package]]
 name = "kento-cli"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "clap",
  "kento-compiler",
@@ -194,7 +194,7 @@ dependencies = [
 
 [[package]]
 name = "kento-color"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "serde",
  "thiserror",
@@ -202,7 +202,7 @@ dependencies = [
 
 [[package]]
 name = "kento-compiler"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "kento-color",
  "kento-core",
@@ -217,7 +217,7 @@ dependencies = [
 
 [[package]]
 name = "kento-conformance"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "kento-color",
  "kento-compiler",
@@ -235,7 +235,7 @@ dependencies = [
 
 [[package]]
 name = "kento-core"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "kento-color",
  "serde",
@@ -246,7 +246,7 @@ dependencies = [
 
 [[package]]
 name = "kento-lsp"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "kento-compiler",
  "kento-core",
@@ -258,7 +258,7 @@ dependencies = [
 
 [[package]]
 name = "kento-mcp"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "kento-color",
  "kento-compiler",
@@ -270,7 +270,7 @@ dependencies = [
 
 [[package]]
 name = "kento-parser"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "kento-color",
  "kento-core",
@@ -279,7 +279,7 @@ dependencies = [
 
 [[package]]
 name = "kento-plugin"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "kento-core",
  "kento-resolver",
@@ -290,7 +290,7 @@ dependencies = [
 
 [[package]]
 name = "kento-plugin-sdk"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -298,7 +298,7 @@ dependencies = [
 
 [[package]]
 name = "kento-plugin-wasm"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "kento-core",
  "kento-plugin",
@@ -309,7 +309,7 @@ dependencies = [
 
 [[package]]
 name = "kento-resolver"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "kento-core",
  "kento-parser",
@@ -320,7 +320,7 @@ dependencies = [
 
 [[package]]
 name = "kento-wasm"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "kento-color",
  "kento-compiler",
