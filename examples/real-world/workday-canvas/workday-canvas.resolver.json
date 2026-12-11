@@ -1,0 +1,40 @@
+{
+  "description": "Workday Canvas (@workday/canvas-tokens-web 5.2.0) native OKLCH color scales, light & dark brand/system semantic tokens, motion, opacity, shape, spacing, and typography.",
+  "modifiers": {
+    "theme": {
+      "contexts": {
+        "dark": [
+          {
+            "$ref": "dark.tokens.json"
+          }
+        ],
+        "light": [
+          {
+            "$ref": "light.tokens.json"
+          }
+        ]
+      },
+      "default": "light",
+      "description": "Color theme (light or dark)"
+    }
+  },
+  "name": "Workday Canvas Design System",
+  "resolutionOrder": [
+    {
+      "$ref": "#/sets/primitives"
+    },
+    {
+      "$ref": "#/modifiers/theme"
+    }
+  ],
+  "sets": {
+    "primitives": {
+      "sources": [
+        {
+          "$ref": "primitives.tokens.json"
+        }
+      ]
+    }
+  },
+  "version": "2025.10"
+}

@@ -1,7 +1,8 @@
-//! Integration tests verifying Kento against all 14 real-world open-source design systems
+//! Integration tests verifying Kento against all 20 real-world open-source design systems
 //! under `examples/real-world/`:
-//! - 7 strict DTCG 2025.10 ports (Vercel Geist, Porsche v3, Red Hat RHDS, Visa Nova,
-//!   Palantir Blueprint, Cisco Momentum, eBay Evo)
+//! - 13 strict DTCG 2025.10 ports (Vercel Geist, Porsche v3, Red Hat RHDS, Visa Nova,
+//!   Palantir Blueprint, Cisco Momentum, eBay Evo, Clarity Design System, `HashiCorp` Helios,
+//!   Workday Canvas, Adobe Spectrum 2, Dell Design System, JSTOR Pharos)
 //! - 7 verbatim `terrazzoapp/dtcg-examples` corpora (Adobe Spectrum, Apple HIG, Figma SDS,
 //!   GitHub Primer, IBM Carbon, Microsoft Fluent 2, Shopify Polaris).
 
@@ -273,58 +274,100 @@ fn kento_fix_upgrades_figma_sds_and_microsoft_fluent_to_zero_strict_errors() {
     let _ = std::fs::remove_dir_all(&tmp_root);
 }
 
+struct PortedBrand {
+    brand: &'static str,
+    contexts: &'static [(&'static str, usize)],
+    has_dark_theme: bool,
+}
+
+const PORTED_BRANDS: &[PortedBrand] = &[
+    PortedBrand {
+        brand: "vercel-geist",
+        contexts: &[("light", 114), ("dark", 114)],
+        has_dark_theme: true,
+    },
+    PortedBrand {
+        brand: "porsche-v3",
+        contexts: &[("light", 58), ("dark", 58)],
+        has_dark_theme: true,
+    },
+    PortedBrand {
+        brand: "redhat-ux",
+        contexts: &[("light", 266), ("dark", 266)],
+        has_dark_theme: true,
+    },
+    PortedBrand {
+        brand: "visa-nova",
+        contexts: &[("light", 120), ("dark", 128), ("hybrid", 128)],
+        has_dark_theme: true,
+    },
+    PortedBrand {
+        brand: "palantir-blueprint",
+        contexts: &[("light", 145), ("dark", 145)],
+        has_dark_theme: true,
+    },
+    PortedBrand {
+        brand: "cisco-momentum",
+        contexts: &[
+            ("light", 694),
+            ("dark", 694),
+            ("hc-light", 721),
+            ("hc-dark", 721),
+        ],
+        has_dark_theme: true,
+    },
+    PortedBrand {
+        brand: "ebay-evo",
+        contexts: &[("light", 337), ("dark", 337)],
+        has_dark_theme: true,
+    },
+    PortedBrand {
+        brand: "clarity-design",
+        contexts: &[("light", 553), ("dark", 553)],
+        has_dark_theme: true,
+    },
+    PortedBrand {
+        brand: "hashicorp-helios",
+        contexts: &[("light", 216), ("dark", 216), ("darkest", 216)],
+        has_dark_theme: true,
+    },
+    PortedBrand {
+        brand: "workday-canvas",
+        contexts: &[("light", 686), ("dark", 686)],
+        has_dark_theme: true,
+    },
+    PortedBrand {
+        brand: "adobe-spectrum-2",
+        contexts: &[("light", 881), ("dark", 881), ("wireframe", 881)],
+        has_dark_theme: true,
+    },
+    PortedBrand {
+        brand: "dell-dds",
+        contexts: &[("light", 305), ("dark", 305)],
+        has_dark_theme: true,
+    },
+    PortedBrand {
+        brand: "jstor-pharos",
+        contexts: &[("", 100)],
+        has_dark_theme: false,
+    },
+];
+
 #[test]
 fn ported_real_world_design_systems_pass_strict_dtcg_and_compile_all_contexts() {
-    struct PortedBrand {
-        brand: &'static str,
-        contexts: &'static [(&'static str, usize)],
-    }
-
-    let brands = [
-        PortedBrand {
-            brand: "vercel-geist",
-            contexts: &[("light", 114), ("dark", 114)],
-        },
-        PortedBrand {
-            brand: "porsche-v3",
-            contexts: &[("light", 58), ("dark", 58)],
-        },
-        PortedBrand {
-            brand: "redhat-ux",
-            contexts: &[("light", 266), ("dark", 266)],
-        },
-        PortedBrand {
-            brand: "visa-nova",
-            contexts: &[("light", 120), ("dark", 128), ("hybrid", 128)],
-        },
-        PortedBrand {
-            brand: "palantir-blueprint",
-            contexts: &[("light", 145), ("dark", 145)],
-        },
-        PortedBrand {
-            brand: "cisco-momentum",
-            contexts: &[
-                ("light", 694),
-                ("dark", 694),
-                ("hc-light", 721),
-                ("hc-dark", 721),
-            ],
-        },
-        PortedBrand {
-            brand: "ebay-evo",
-            contexts: &[("light", 337), ("dark", 337)],
-        },
-    ];
-
-    for case in brands {
+    for case in PORTED_BRANDS {
         let brand = case.brand;
         let dir = real_world_dir(brand);
         let (config, base_dir) = Config::load_or_discover(Some(&dir)).expect(brand);
 
         // Every declared theme context passes strict DTCG 2025.10 with 0 errors and 0 warnings.
         for &(theme, expected_tokens) in case.contexts {
-            let check =
-                check_project(&config, &base_dir, &ctx_map(&[("theme", theme)])).expect(brand);
+            let ctx = if theme.is_empty() {
+                BTreeMap::new()
+            } else {
+                ctx_map(&[("theme", theme)])
+            };
+            let check = check_project(&config, &base_dir, &ctx).expect(brand);
             assert_eq!(
                 check.error_count(),
                 0,
@@ -341,7 +384,7 @@ fn ported_real_world_design_systems_pass_strict_dtcg_and_compile_all_contexts() 
             assert_eq!(check.resolved.len(), expected_tokens, "{brand} ({theme})");
         }
 
-        // Default multi-context build compiles light + dark CSS with zero JSON leaks.
+        // Default multi-context build compiles clean CSS with zero JSON leaks.
         let default_check = check_project(&config, &base_dir, &BTreeMap::new()).expect(brand);
         let outputs = generate_targets(&config, &default_check, &base_dir).expect(brand);
         let css = outputs
@@ -349,10 +392,12 @@ fn ported_real_world_design_systems_pass_strict_dtcg_and_compile_all_contexts() 
             .find(|f| f.path.extension().and_then(|e| e.to_str()) == Some("css"))
             .expect("css output");
         assert!(css.contents.contains(":root {"), "{brand}");
-        assert!(
-            css.contents.contains("[data-theme=\"dark\"]"),
-            "{brand} missing dark mode selector"
-        );
+        if case.has_dark_theme {
+            assert!(
+                css.contents.contains("[data-theme=\"dark\"]"),
+                "{brand} missing dark mode selector"
+            );
+        }
         assert!(
             !css.contents
                 .lines()

@@ -1,8 +1,8 @@
 # Real-World Design System Corpus
 
-Fourteen real-world design systems in DTCG 2025.10 format (`5,715` default-context tokens across `96` token files), combining:
+Twenty real-world design systems in DTCG 2025.10 format (`8,456` default-context tokens across `114` token files), combining:
 
-1. **7 strict DTCG 2025.10 ports (`1,734` tokens across `24` files)** converted directly from official upstream design system packages and stylesheets — passing `kento check` with **0 errors and 0 warnings** across every theme context.
+1. **13 strict DTCG 2025.10 ports (`4,475` tokens across `42` files)** converted directly from official upstream design system packages and stylesheets — passing `kento check` with **0 errors and 0 warnings** across every theme context.
 2. **7 verbatim upstream corpora (`3,981` tokens across `72` files)** vendored from [terrazzoapp/dtcg-examples](https://github.com/terrazzoapp/dtcg-examples) (`v1.1.3`, MIT licensed — see [`UPSTREAM-LICENSE`](UPSTREAM-LICENSE)) to test strict spec auditing, `--lenient` migration, and `kento fix` auto-upgrades.
 
 Every directory is self-contained and runs zero-config with `kento check` and `kento build`.
@@ -18,6 +18,12 @@ Every directory is self-contained and runs zero-config with `kento check` and `k
 | **[Palantir Blueprint](palantir-blueprint/)** | 3 | 145 | `theme`: `light`, `dark` | [`@blueprintjs/colors@5.1.16`](https://blueprintjs.com/docs/#core/colors) + `@blueprintjs/core@5.16.0` (87-color palette, light/dark semantic aliases & multi-layer elevation shadows) | Apache-2.0 |
 | **[Cisco Momentum Design](cisco-momentum/)** | 5 | 694 | `theme`: `light`, `dark`, `hc-light`, `hc-dark` | [`@momentum-design/tokens@0.20.0`](https://momentum.design/en/tokens/theme-stable/) (core scales + 4 Webex stable themes, elevation, motion, typography) | MIT |
 | **[eBay Evo](ebay-evo/)** | 3 | 337 | `theme`: `light`, `dark` | [`@ebay/design-tokens@2.4.3`](https://playbook.ebay.com/design-system/tokens) (core palette, semantic light/dark aliases, DTCG gradients, descriptions, spacing, motion) | MIT |
+| **[Clarity Design System](clarity-design/)** | 3 | 553 | `theme`: `light`, `dark` | [`@cds/core@6.17.0`](https://clarity.design/) (global HSL palette, layout breakpoints, typography, animation & light/dark semantic aliases) | MIT |
+| **[HashiCorp Helios](hashicorp-helios/)** | 4 | 216 | `theme`: `light`, `dark`, `darkest` | [`@hashicorp/design-system-tokens@6.0.1`](https://helios.hashicorp.design/foundations/colors?tab=palette) (core palette, HashiCorp product colors, typography, radii, elevation & light/dark/darkest themes) | MPL-2.0 |
+| **[Workday Canvas](workday-canvas/)** | 3 | 686 | `theme`: `light`, `dark` | [`@workday/canvas-tokens-web@5.2.0`](https://design.workday.com/design-system/tokens/introduction) (native **OKLCH** color scales, light/dark brand & system semantic aliases, motion, opacity, shape & space) | CC-BY-ND-4.0 |
+| **[Adobe Spectrum 2](adobe-spectrum-2/)** | 4 | 881 | `theme`: `light`, `dark`, `wireframe` | [`@adobe/spectrum-tokens@15.9.1`](https://spectrum.adobe.com/foundations/color/colors) (Spectrum 2 color palette, semantic aliases, layout, typography & light/dark/wireframe themes) | Apache-2.0 |
+| **[Dell Design System](dell-dds/)** | 3 | 305 | `theme`: `light`, `dark` | [delldesignsystem.com](https://www.delldesignsystem.com/foundations/foundations-overview) (core color palette, sizes, spacing, radii, borders & light/dark semantic aliases) | Dell Design System |
+| **[JSTOR Pharos](jstor-pharos/)** | 1 | 100 | — | [`@ithaka/pharos@14.27.1`](https://pharos.jstor.org/design-tokens/overview) (editorial color palette, semantic aliases, breakpoints, 5-level multi-layer elevation shadows, typography, radii, spacing & transitions) | MIT |
 
 ## Verbatim `terrazzoapp/dtcg-examples` Audit Corpus
 
@@ -28,7 +34,7 @@ Every directory is self-contained and runs zero-config with `kento check` and `k
 | **[Figma SDS](figma-sds/)** | 4 | 298 | `theme` | 19 errors | **0 errors**, 19 warnings | 19x `letterSpacing` using `em` unit instead of `px`/`rem` |
 | **[Microsoft Fluent 2](microsoft-fluent/)** | 5 | 179 | `theme` | 32 errors | **0 errors**, 32 warnings | 19x 3-digit `#000`/`#fff` hex fallbacks, 13x numeric `letterSpacing: 0` + vendor CSS keys (`WebkitFontSmoothing`) |
 | **[IBM Carbon](ibm-carbon/)** | 3 | 356 | `breakpoint` | 68 errors | **0 errors**, 68 warnings | 6x 3-digit hex fallbacks, `vw`/empty dimension units, string (`"0.16px"`) & numeric (`0`) `letterSpacing` |
-| **[Adobe Spectrum](adobe-spectrum/)** | 3 | 1,579 | `theme`, `size` | 177 errors | **0 errors**, 177 warnings | 154x non-standard `$type: "string"`, 20x 3-digit `#000`/`#fff` hex fallbacks, 3x `dp`/`em` dimension units |
+| **[Adobe Spectrum (v1)](adobe-spectrum/)** | 3 | 1,579 | `theme`, `size` | 177 errors | **0 errors**, 177 warnings | 154x non-standard `$type: "string"`, 20x 3-digit `#000`/`#fff` hex fallbacks, 3x `dp`/`em` dimension units |
 | **[Apple HIG](apple-hig/)** | 2 | 29 | `theme`, `size` | 28 errors | 11 errors | Upstream `apple-hig.resolver.json` omits `{ "$ref": "#/sets/typography" }` from `resolutionOrder` (11 unresolved aliases); `color/light.tokens.json` puts `$type: "color"` on `systemBlue` instead of the `color` group |
 
 ## Try It Yourself
@@ -38,19 +44,18 @@ Every directory works zero-config (no `kento.toml` required).
 ### Strict DTCG 2025.10 check & multi-context build
 
 ```sh
-# 100% clean strict pass across all 7 newly ported design systems
-kento check --manifest examples/real-world/vercel-geist
+# 100% clean strict pass across all 13 newly ported design systems
 kento check --manifest examples/real-world/vercel-geist -c theme=dark
-kento check --manifest examples/real-world/porsche-v3
-kento check --manifest examples/real-world/redhat-ux
-kento check --manifest examples/real-world/visa-nova -c theme=hybrid
-kento check --manifest examples/real-world/palantir-blueprint
-kento check --manifest examples/real-world/cisco-momentum -c theme=hc-dark
-kento check --manifest examples/real-world/ebay-evo
+kento check --manifest examples/real-world/clarity-design -c theme=dark
+kento check --manifest examples/real-world/hashicorp-helios -c theme=darkest
+kento check --manifest examples/real-world/workday-canvas -c theme=dark
+kento check --manifest examples/real-world/adobe-spectrum-2 -c theme=wireframe
+kento check --manifest examples/real-world/dell-dds -c theme=dark
+kento check --manifest examples/real-world/jstor-pharos
 
 # Build multi-context CSS + TypeScript + JSON
-kento build --manifest examples/real-world/vercel-geist
-kento build --manifest examples/real-world/ebay-evo
+kento build --manifest examples/real-world/workday-canvas
+kento build --manifest examples/real-world/adobe-spectrum-2
 ```
 
 ### Lenient migration mode (`--lenient`) on verbatim upstream examples
@@ -69,5 +74,5 @@ kento build --manifest examples/real-world/shopify-polaris
 ## Attribution & Licensing
 
 - **Verbatim upstream corpus:** [terrazzoapp/dtcg-examples](https://github.com/terrazzoapp/dtcg-examples) (`v1.1.3`), licensed under the MIT License (included verbatim in [`UPSTREAM-LICENSE`](UPSTREAM-LICENSE)).
-- **Ported design system token files:** Extracted from official published token packages (`@porsche-design-system/components-js`, `@rhds/tokens`, `@visa/nova-styles`, `@blueprintjs/colors` & `@blueprintjs/core`, `@momentum-design/tokens`, `@ebay/design-tokens`) and the public Vercel Geist color stylesheet (`vercel.com/geist/colors`). No proprietary fonts, logos, icons, or brand assets are included.
+- **Ported design system token files:** Extracted from official published token packages (`@porsche-design-system/components-js`, `@rhds/tokens`, `@visa/nova-styles`, `@blueprintjs/colors` & `@blueprintjs/core`, `@momentum-design/tokens`, `@ebay/design-tokens`, `@cds/core`, `@hashicorp/design-system-tokens`, `@workday/canvas-tokens-web`, `@adobe/spectrum-tokens`, `@ithaka/pharos`) and the public Vercel Geist (`vercel.com/geist/colors`) and Dell Design System (`delldesignsystem.com`) stylesheets. No proprietary fonts, logos, icons, or brand assets are included.
 - All brand names, trademarks, and design system token definitions belong to their respective authors.

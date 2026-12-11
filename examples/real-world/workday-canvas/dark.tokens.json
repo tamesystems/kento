@@ -1,0 +1,327 @@
+{
+  "$description": "Workday Canvas dark theme brand & system color tokens (OKLCH + palette aliases).",
+  "color": {
+    "$type": "color",
+    "brand": {
+      "caution": {
+        "100": {
+          "$value": "{palette.dark-amber.100}"
+        },
+        "200": {
+          "$value": "{palette.dark-amber.200}"
+        },
+        "25": {
+          "$value": "{palette.dark-amber.25}"
+        },
+        "300": {
+          "$value": "{palette.dark-amber.300}"
+        },
+        "400": {
+          "$value": "{palette.dark-amber.400}"
+        },
+        "50": {
+          "$value": "{palette.dark-amber.50}"
+        },
+        "500": {
+          "$value": "{palette.dark-amber.500}"
+        },
+        "600": {
+          "$value": "{palette.dark-amber.600}"
+        },
+        "700": {
+          "$value": "{palette.dark-amber.700}"
+        },
+        "800": {
+          "$value": "{palette.dark-amber.800}"
+        },
+        "900": {
+          "$value": "{palette.dark-amber.900}"
+        },
+        "950": {
+          "$value": "{palette.dark-amber.950}"
+        },
+        "975": {
+          "$value": "{palette.dark-amber.975}"
+        },
+        "a100": {
+          "$value": "{palette.dark-amber.a100}"
+        },
+        "a200": {
+          "$value": "{palette.dark-amber.a200}"
+        },
+        "a25": {
+          "$value": "{palette.dark-amber.a25}"
+        },
+        "a300": {
+          "$value": "{palette.dark-amber.a300}"
+        },
+        "a50": {
+          "$value": "{palette.dark-amber.a50}"
+        }
+      },
+      "critical": {
+        "100": {
+          "$value": "{palette.dark-red.100}"
+        },
+        "200": {
+          "$value": "{palette.dark-red.200}"
+        },
+        "25": {
+          "$value": "{palette.dark-red.25}"
+        },
+        "300": {
+          "$value": "{palette.dark-red.300}"
+        },
+        "400": {
+          "$value": "{palette.dark-red.400}"
+        },
+        "50": {
+          "$value": "{palette.dark-red.50}"
+        },
+        "500": {
+          "$value": "{palette.dark-red.500}"
+        },
+        "600": {
+          "$value": "{palette.dark-red.600}"
+        },
+        "700": {
+          "$value": "{palette.dark-red.700}"
+        },
+        "800": {
+          "$value": "{palette.dark-red.800}"
+        },
+        "900": {
+          "$value": "{palette.dark-red.900}"
+        },
+        "950": {
+          "$value": "{palette.dark-red.950}"
+        },
+        "975": {
+          "$value": "{palette.dark-red.975}"
+        },
+        "a100": {
+          "$value": "{palette.dark-red.a100}"
+        },
+        "a200": {
+          "$value": "{palette.dark-red.a200}"
+        },
+        "a25": {
+          "$value": "{palette.dark-red.a25}"
+        },
+        "a300": {
+          "$value": "{palette.dark-red.a300}"
+        },
+        "a50": {
+          "$value": "{palette.dark-red.a50}"
+        }
+      },
+      "neutral": {
+        "0": {
+          "$value": "{palette.dark-neutral.0}"
+        },
+        "100": {
+          "$value": "{palette.dark-neutral.100}"
+        },
+        "150": {
+          "$value": "{palette.dark-neutral.150}"
+        },
+        "200": {
+          "$value": "{palette.dark-neutral.200}"
+        },
+        "25": {
+          "$value": "{palette.dark-neutral.25}"
+        },
+        "300": {
+          "$value": "{palette.dark-neutral.300}"
+        },
+        "400": {
+          "$value": "{palette.dark-neutral.400}"
+        },
+        "50": {
+          "$value": "{palette.dark-neutral.50}"
+        },
+        "500": {
+          "$value": "{palette.dark-neutral.500}"
+        },
+        "600": {
+          "$value": "{palette.dark-neutral.600}"
+        },
+        "700": {
+          "$value": "{palette.dark-neutral.700}"
+        },
+        "800": {
+          "$value": "{palette.dark-neutral.800}"
+        },
+        "850": {
+          "$value": "{palette.dark-neutral.850}"
+        },
+        "900": {
+          "$value": "{palette.dark-neutral.900}"
+        },
+        "950": {
+          "$value": "{palette.dark-neutral.950}"
+        },
+        "975": {
+          "$value": "{palette.dark-neutral.975}"
+        },
+        "a100": {
+          "$value": "{palette.dark-neutral.a100}"
+        },
+        "a150": {
+          "$value": "{palette.dark-neutral.a150}"
+        },
+        "a200": {
+          "$value": "{palette.dark-neutral.a200}"
+        },
+        "a25": {
+          "$value": "{palette.dark-neutral.a25}"
+        },
+        "a300": {
+          "$value": "{palette.dark-neutral.a300}"
+        },
+        "a400": {
+          "$value": "{palette.dark-neutral.a400}"
+        },
+        "a50": {
+          "$value": "{palette.dark-neutral.a50}"
+        },
+        "a500": {
+          "$value": "{palette.dark-neutral.a500}"
+        },
+        "a600": {
+          "$value": "{palette.dark-neutral.a600}"
+        },
+        "a700": {
+          "$value": "{palette.dark-neutral.a700}"
+        },
+        "a800": {
+          "$value": "{palette.dark-neutral.a800}"
+        },
+        "a850": {
+          "$value": "{palette.dark-neutral.a850}"
+        },
+        "a900": {
+          "$value": "{palette.dark-neutral.a900}"
+        },
+        "a950": {
+          "$value": "{palette.dark-neutral.a950}"
+        },
+        "a975": {
+          "$value": "{palette.dark-neutral.a975}"
+        }
+      },
+      "positive": {
+        "100": {
+          "$value": "{palette.dark-green.100}"
+        },
+        "200": {
+          "$value": "{palette.dark-green.200}"
+        },
+        "25": {
+          "$value": "{palette.dark-green.25}"
+        },
+        "300": {
+          "$value": "{palette.dark-green.300}"
+        },
+        "400": {
+          "$value": "{palette.dark-green.400}"
+        },
+        "50": {
+          "$value": "{palette.dark-green.50}"
+        },
+        "500": {
+          "$value": "{palette.dark-green.500}"
+        },
+        "600": {
+          "$value": "{palette.dark-green.600}"
+        },
+        "700": {
+          "$value": "{palette.dark-green.700}"
+        },
+        "800": {
+          "$value": "{palette.dark-green.800}"
+        },
+        "900": {
+          "$value": "{palette.dark-green.900}"
+        },
+        "950": {
+          "$value": "{palette.dark-green.950}"
+        },
+        "975": {
+          "$value": "{palette.dark-green.975}"
+        },
+        "a100": {
+          "$value": "{palette.dark-green.a100}"
+        },
+        "a200": {
+          "$value": "{palette.dark-green.a200}"
+        },
+        "a25": {
+          "$value": "{palette.dark-green.a25}"
+        },
+        "a300": {
+          "$value": "{palette.dark-green.a300}"
+        },
+        "a50": {
+          "$value": "{palette.dark-green.a50}"
+        }
+      },
+      "primary": {
+        "100": {
+          "$value": "{palette.dark-blue.100}"
+        },
+        "200": {
+          "$value": "{palette.dark-blue.200}"
+        },
+        "25": {
+          "$value": "{palette.dark-blue.25}"
+        },
+        "300": {
+          "$value": "{palette.dark-blue.300}"
+        },
+        "400": {
+          "$value": "{palette.dark-blue.400}"
+        },
+        "50": {
+          "$value": "{palette.dark-blue.50}"
+        },
+        "500": {
+          "$value": "{palette.dark-blue.500}"
+        },
+        "600": {
+          "$value": "{palette.dark-blue.600}"
+        },
+        "700": {
+          "$value": "{palette.dark-blue.700}"
+        },
+        "800": {
+          "$value": "{palette.dark-blue.800}"
+        },
+        "900": {
+          "$value": "{palette.dark-blue.900}"
+        },
+        "950": {
+          "$value": "{palette.dark-blue.950}"
+        },
+        "975": {
+          "$value": "{palette.dark-blue.975}"
+        },
+        "a100": {
+          "$value": "{palette.dark-blue.a100}"
+        },
+        "a200": {
+          "$value": "{palette.dark-blue.a200}"
+        },
+        "a25": {
+          "$value": "{palette.dark-blue.a25}"
+        },
+        "a300": {
+          "$value": "{palette.dark-blue.a300}"
+        },
+        "a50": {
+          "$value": "{palette.dark-blue.a50}"
+        }
+      }
+    }
+  }
+}

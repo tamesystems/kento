@@ -1,0 +1,4774 @@
+{
+  "$description": "Adobe Spectrum 2 wireframe theme color palette & semantic color aliases.",
+  "color": {
+    "alias": {
+      "$type": "color",
+      "accent-background-color-default": {
+        "$value": "{color.semantic.accent-color.900}"
+      },
+      "accent-background-color-down": {
+        "$value": "{color.semantic.accent-color.1000}"
+      },
+      "accent-background-color-hover": {
+        "$value": "{color.semantic.accent-color.1000}"
+      },
+      "accent-background-color-key-focus": {
+        "$value": "{color.semantic.accent-color.1000}"
+      },
+      "accent-content-color-default": {
+        "$value": "{color.semantic.accent-color.900}"
+      },
+      "accent-content-color-down": {
+        "$value": "{color.semantic.accent-color.1000}"
+      },
+      "accent-content-color-hover": {
+        "$value": "{color.semantic.accent-color.1000}"
+      },
+      "accent-content-color-key-focus": {
+        "$value": "{color.semantic.accent-color.1000}"
+      },
+      "accent-content-color-selected": {
+        "$value": "{color.alias.accent-content-color-down}"
+      },
+      "accent-visual-color": {
+        "$value": "{color.semantic.accent-color.800}"
+      },
+      "background-base-color": {
+        "$value": "{color.palette.gray.25}"
+      },
+      "background-elevated-color": {
+        "$value": "{color.palette.gray.25}"
+      },
+      "background-layer-1-color": {
+        "$value": "{color.palette.gray.50}"
+      },
+      "background-layer-2-color": {
+        "$value": "{color.palette.gray.25}"
+      },
+      "background-pasteboard-color": {
+        "$value": "{color.palette.gray.100}"
+      },
+      "blue-background-color-default": {
+        "$value": "{color.palette.blue.900}"
+      },
+      "blue-subtle-background-color-default": {
+        "$value": "{color.palette.blue.200}"
+      },
+      "blue-visual-color": {
+        "$value": "{color.palette.blue.800}"
+      },
+      "brown-background-color-default": {
+        "$value": "{color.palette.brown.900}"
+      },
+      "brown-subtle-background-color-default": {
+        "$value": "{color.palette.brown.200}"
+      },
+      "brown-visual-color": {
+        "$value": "{color.palette.brown.800}"
+      },
+      "celery-background-color-default": {
+        "$value": "{color.palette.celery.600}"
+      },
+      "celery-subtle-background-color-default": {
+        "$value": "{color.palette.celery.200}"
+      },
+      "celery-visual-color": {
+        "$value": "{color.palette.celery.700}"
+      },
+      "chartreuse-background-color-default": {
+        "$value": "{color.palette.chartreuse.500}"
+      },
+      "chartreuse-subtle-background-color-default": {
+        "$value": "{color.palette.chartreuse.200}"
+      },
+      "chartreuse-visual-color": {
+        "$value": "{color.palette.chartreuse.600}"
+      },
+      "cinnamon-background-color-default": {
+        "$value": "{color.palette.cinnamon.900}"
+      },
+      "cinnamon-subtle-background-color-default": {
+        "$value": "{color.palette.cinnamon.200}"
+      },
+      "cinnamon-visual-color": {
+        "$value": "{color.palette.cinnamon.800}"
+      },
+      "cyan-background-color-default": {
+        "$value": "{color.palette.cyan.900}"
+      },
+      "cyan-subtle-background-color-default": {
+        "$value": "{color.palette.cyan.200}"
+      },
+      "cyan-visual-color": {
+        "$value": "{color.palette.cyan.600}"
+      },
+      "disabled-background-color": {
+        "$value": "{color.palette.gray.100}"
+      },
+      "disabled-border-color": {
+        "$value": "{color.palette.gray.300}"
+      },
+      "disabled-content-color": {
+        "$value": "{color.palette.gray.400}"
+      },
+      "disabled-static-black-background-color": {
+        "$value": {
+          "alpha": 0.09,
+          "colorSpace": "srgb",
+          "components": [
+            0,
+            0,
+            0
+          ],
+          "hex": "#000000"
+        }
+      },
+      "disabled-static-black-border-color": {
+        "$value": {
+          "alpha": 0.15,
+          "colorSpace": "srgb",
+          "components": [
+            0,
+            0,
+            0
+          ],
+          "hex": "#000000"
+        }
+      },
+      "disabled-static-black-content-color": {
+        "$value": {
+          "alpha": 0.22,
+          "colorSpace": "srgb",
+          "components": [
+            0,
+            0,
+            0
+          ],
+          "hex": "#000000"
+        }
+      },
+      "disabled-static-white-background-color": {
+        "$value": {
+          "alpha": 0.11,
+          "colorSpace": "srgb",
+          "components": [
+            1,
+            1,
+            1
+          ],
+          "hex": "#ffffff"
+        }
+      },
+      "disabled-static-white-border-color": {
+        "$value": {
+          "alpha": 0.17,
+          "colorSpace": "srgb",
+          "components": [
+            1,
+            1,
+            1
+          ],
+          "hex": "#ffffff"
+        }
+      },
+      "disabled-static-white-content-color": {
+        "$value": {
+          "alpha": 0.21,
+          "colorSpace": "srgb",
+          "components": [
+            1,
+            1,
+            1
+          ],
+          "hex": "#ffffff"
+        }
+      },
+      "drop-shadow-ambient-color": {
+        "$value": {
+          "alpha": 0.08,
+          "colorSpace": "srgb",
+          "components": [
+            0,
+            0,
+            0
+          ],
+          "hex": "#000000"
+        }
+      },
+      "drop-shadow-color-100": {
+        "$value": {
+          "alpha": 0.12,
+          "colorSpace": "srgb",
+          "components": [
+            0,
+            0,
+            0
+          ],
+          "hex": "#000000"
+        }
+      },
+      "drop-shadow-color-200": {
+        "$value": {
+          "alpha": 0.16,
+          "colorSpace": "srgb",
+          "components": [
+            0,
+            0,
+            0
+          ],
+          "hex": "#000000"
+        }
+      },
+      "drop-shadow-color-300": {
+        "$value": {
+          "alpha": 0.2,
+          "colorSpace": "srgb",
+          "components": [
+            0,
+            0,
+            0
+          ],
+          "hex": "#000000"
+        }
+      },
+      "drop-shadow-dragged-color": {
+        "$value": "{color.alias.drop-shadow-color-300}"
+      },
+      "drop-shadow-dragged-key-color": {
+        "$value": {
+          "alpha": 0.16,
+          "colorSpace": "srgb",
+          "components": [
+            0,
+            0,
+            0
+          ],
+          "hex": "#000000"
+        }
+      },
+      "drop-shadow-elevated-color": {
+        "$value": "{color.alias.drop-shadow-color-200}"
+      },
+      "drop-shadow-elevated-key-color": {
+        "$value": {
+          "alpha": 0.12,
+          "colorSpace": "srgb",
+          "components": [
+            0,
+            0,
+            0
+          ],
+          "hex": "#000000"
+        }
+      },
+      "drop-shadow-emphasized-default-color": {
+        "$value": "{color.alias.drop-shadow-color-100}"
+      },
+      "drop-shadow-emphasized-hover-color": {
+        "$value": "{color.alias.drop-shadow-color-200}"
+      },
+      "drop-shadow-emphasized-hover-key-color": {
+        "$value": {
+          "alpha": 0.12,
+          "colorSpace": "srgb",
+          "components": [
+            0,
+            0,
+            0
+          ],
+          "hex": "#000000"
+        }
+      },
+      "drop-shadow-emphasized-key-color": {
+        "$value": {
+          "alpha": 0.08,
+          "colorSpace": "srgb",
+          "components": [
+            0,
+            0,
+            0
+          ],
+          "hex": "#000000"
+        }
+      },
+      "drop-shadow-transition-color": {
+        "$value": {
+          "alpha": 0.04,
+          "colorSpace": "srgb",
+          "components": [
+            0,
+            0,
+            0
+          ],
+          "hex": "#000000"
+        }
+      },
+      "focus-indicator-color": {
+        "$value": "{color.palette.blue.800}"
+      },
+      "fuchsia-background-color-default": {
+        "$value": "{color.palette.fuchsia.900}"
+      },
+      "fuchsia-subtle-background-color-default": {
+        "$value": "{color.palette.fuchsia.200}"
+      },
+      "fuchsia-visual-color": {
+        "$value": "{color.palette.fuchsia.800}"
+      },
+      "gray-background-color-default": {
+        "$value": "{color.palette.gray.700}"
+      },
+      "gray-subtle-background-color-default": {
+        "$value": "{color.palette.gray.100}"
+      },
+      "gray-visual-color": {
+        "$value": "{color.palette.gray.500}"
+      },
+      "green-background-color-default": {
+        "$value": "{color.palette.green.900}"
+      },
+      "green-subtle-background-color-default": {
+        "$value": "{color.palette.green.200}"
+      },
+      "green-visual-color": {
+        "$value": "{color.palette.green.700}"
+      },
+      "indigo-background-color-default": {
+        "$value": "{color.palette.indigo.900}"
+      },
+      "indigo-subtle-background-color-default": {
+        "$value": "{color.palette.indigo.200}"
+      },
+      "indigo-visual-color": {
+        "$value": "{color.palette.indigo.800}"
+      },
+      "informative-background-color-default": {
+        "$value": "{color.semantic.informative-color.900}"
+      },
+      "informative-background-color-down": {
+        "$value": "{color.semantic.informative-color.1000}"
+      },
+      "informative-background-color-hover": {
+        "$value": "{color.semantic.informative-color.1000}"
+      },
+      "informative-background-color-key-focus": {
+        "$value": "{color.semantic.informative-color.1000}"
+      },
+      "informative-visual-color": {
+        "$value": "{color.semantic.informative-color.800}"
+      },
+      "magenta-background-color-default": {
+        "$value": "{color.palette.magenta.900}"
+      },
+      "magenta-subtle-background-color-default": {
+        "$value": "{color.palette.magenta.200}"
+      },
+      "magenta-visual-color": {
+        "$value": "{color.palette.magenta.800}"
+      },
+      "negative-background-color-default": {
+        "$value": "{color.semantic.negative-color.900}"
+      },
+      "negative-background-color-down": {
+        "$value": "{color.semantic.negative-color.1000}"
+      },
+      "negative-background-color-hover": {
+        "$value": "{color.semantic.negative-color.1000}"
+      },
+      "negative-background-color-key-focus": {
+        "$value": "{color.semantic.negative-color.1000}"
+      },
+      "negative-border-color-default": {
+        "$value": "{color.semantic.negative-color.900}"
+      },
+      "negative-border-color-down": {
+        "$value": "{color.semantic.negative-color.1100}"
+      },
+      "negative-border-color-focus": {
+        "$value": "{color.semantic.negative-color.1000}"
+      },
+      "negative-border-color-focus-hover": {
+        "$value": "{color.alias.negative-border-color-down}"
+      },
+      "negative-border-color-hover": {
+        "$value": "{color.semantic.negative-color.1000}"
+      },
+      "negative-border-color-key-focus": {
+        "$value": "{color.semantic.negative-color.1000}"
+      },
+      "negative-content-color-default": {
+        "$value": "{color.semantic.negative-color.900}"
+      },
+      "negative-content-color-down": {
+        "$value": "{color.semantic.negative-color.1000}"
+      },
+      "negative-content-color-hover": {
+        "$value": "{color.semantic.negative-color.1000}"
+      },
+      "negative-content-color-key-focus": {
+        "$value": "{color.semantic.negative-color.1000}"
+      },
+      "negative-visual-color": {
+        "$value": "{color.semantic.negative-color.800}"
+      },
+      "neutral-background-color-default": {
+        "$value": "{color.palette.gray.800}"
+      },
+      "neutral-background-color-down": {
+        "$value": "{color.palette.gray.900}"
+      },
+      "neutral-background-color-hover": {
+        "$value": "{color.palette.gray.900}"
+      },
+      "neutral-background-color-key-focus": {
+        "$value": "{color.palette.gray.900}"
+      },
+      "neutral-background-color-selected-default": {
+        "$value": "{color.palette.gray.800}"
+      },
+      "neutral-background-color-selected-down": {
+        "$value": "{color.palette.gray.900}"
+      },
+      "neutral-background-color-selected-hover": {
+        "$value": "{color.palette.gray.900}"
+      },
+      "neutral-background-color-selected-key-focus": {
+        "$value": "{color.palette.gray.900}"
+      },
+      "neutral-content-color-default": {
+        "$value": "{color.palette.gray.800}"
+      },
+      "neutral-content-color-down": {
+        "$value": "{color.palette.gray.900}"
+      },
+      "neutral-content-color-focus": {
+        "$value": "{color.alias.neutral-content-color-down}"
+      },
+      "neutral-content-color-focus-hover": {
+        "$value": "{color.alias.neutral-content-color-down}"
+      },
+      "neutral-content-color-hover": {
+        "$value": "{color.palette.gray.900}"
+      },
+      "neutral-content-color-key-focus": {
+        "$value": "{color.palette.gray.900}"
+      },
+      "neutral-content-color-selected-default": {
+        "$value": "{color.palette.gray.800}"
+      },
+      "neutral-content-color-selected-hover": {
+        "$value": "{color.palette.gray.900}"
+      },
+      "neutral-content-color-selected-key-focus": {
+        "$value": "{color.palette.gray.900}"
+      },
+      "neutral-subdued-background-color-default": {
+        "$value": "{color.palette.gray.700}"
+      },
+      "neutral-subdued-background-color-down": {
+        "$value": "{color.palette.gray.800}"
+      },
+      "neutral-subdued-background-color-hover": {
+        "$value": "{color.palette.gray.800}"
+      },
+      "neutral-subdued-background-color-key-focus": {
+        "$value": "{color.palette.gray.800}"
+      },
+      "neutral-subdued-content-color-default": {
+        "$value": "{color.palette.gray.700}"
+      },
+      "neutral-subdued-content-color-down": {
+        "$value": "{color.palette.gray.800}"
+      },
+      "neutral-subdued-content-color-hover": {
+        "$value": "{color.palette.gray.800}"
+      },
+      "neutral-subdued-content-color-key-focus": {
+        "$value": "{color.palette.gray.800}"
+      },
+      "neutral-subdued-content-color-selected": {
+        "$value": "{color.alias.neutral-subdued-content-color-down}"
+      },
+      "neutral-subtle-background-color-default": {
+        "$value": "{color.palette.gray.100}"
+      },
+      "neutral-visual-color": {
+        "$value": "{color.palette.gray.500}"
+      },
+      "notice-background-color-default": {
+        "$value": "{color.semantic.notice-color.600}"
+      },
+      "notice-visual-color": {
+        "$value": "{color.semantic.notice-color.800}"
+      },
+      "orange-background-color-default": {
+        "$value": "{color.palette.orange.600}"
+      },
+      "orange-subtle-background-color-default": {
+        "$value": "{color.palette.orange.200}"
+      },
+      "orange-visual-color": {
+        "$value": "{color.palette.orange.700}"
+      },
+      "overlay-color": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [
+            0,
+            0,
+            0
+          ],
+          "hex": "#000000"
+        }
+      },
+      "pink-background-color-default": {
+        "$value": "{color.palette.pink.900}"
+      },
+      "pink-subtle-background-color-default": {
+        "$value": "{color.palette.pink.200}"
+      },
+      "pink-visual-color": {
+        "$value": "{color.palette.pink.800}"
+      },
+      "positive-background-color-default": {
+        "$value": "{color.semantic.positive-color.900}"
+      },
+      "positive-background-color-down": {
+        "$value": "{color.semantic.positive-color.1000}"
+      },
+      "positive-background-color-hover": {
+        "$value": "{color.semantic.positive-color.1000}"
+      },
+      "positive-background-color-key-focus": {
+        "$value": "{color.semantic.positive-color.1000}"
+      },
+      "positive-visual-color": {
+        "$value": "{color.semantic.positive-color.800}"
+      },
+      "purple-background-color-default": {
+        "$value": "{color.palette.purple.900}"
+      },
+      "purple-subtle-background-color-default": {
+        "$value": "{color.palette.purple.200}"
+      },
+      "purple-visual-color": {
+        "$value": "{color.palette.purple.800}"
+      },
+      "red-background-color-default": {
+        "$value": "{color.palette.red.900}"
+      },
+      "red-subtle-background-color-default": {
+        "$value": "{color.palette.red.200}"
+      },
+      "red-visual-color": {
+        "$value": "{color.palette.red.800}"
+      },
+      "seafoam-background-color-default": {
+        "$value": "{color.palette.seafoam.900}"
+      },
+      "seafoam-subtle-background-color-default": {
+        "$value": "{color.palette.seafoam.200}"
+      },
+      "seafoam-visual-color": {
+        "$value": "{color.palette.seafoam.700}"
+      },
+      "silver-background-color-default": {
+        "$value": "{color.palette.silver.900}"
+      },
+      "silver-subtle-background-color-default": {
+        "$value": "{color.palette.silver.200}"
+      },
+      "silver-visual-color": {
+        "$value": "{color.palette.silver.800}"
+      },
+      "stack-item-selected-background-color-highlight": {
+        "$value": "{color.alias.accent-background-color-default}"
+      },
+      "static-black-focus-indicator-color": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [
+            0,
+            0,
+            0
+          ],
+          "hex": "#000000"
+        }
+      },
+      "static-black-text-color": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [
+            0,
+            0,
+            0
+          ],
+          "hex": "#000000"
+        }
+      },
+      "static-black-track-color": {
+        "$value": {
+          "alpha": 0.15,
+          "colorSpace": "srgb",
+          "components": [
+            0,
+            0,
+            0
+          ],
+          "hex": "#000000"
+        }
+      },
+      "static-black-track-indicator-color": {
+        "$value": {
+          "alpha": 0.93,
+          "colorSpace": "srgb",
+          "components": [
+            0,
+            0,
+            0
+          ],
+          "hex": "#000000"
+        }
+      },
+      "static-white-focus-indicator-color": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [
+            1,
+            1,
+            1
+          ],
+          "hex": "#ffffff"
+        }
+      },
+      "static-white-text-color": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [
+            1,
+            1,
+            1
+          ],
+          "hex": "#ffffff"
+        }
+      },
+      "static-white-track-color": {
+        "$value": {
+          "alpha": 0.17,
+          "colorSpace": "srgb",
+          "components": [
+            1,
+            1,
+            1
+          ],
+          "hex": "#ffffff"
+        }
+      },
+      "static-white-track-indicator-color": {
+        "$value": {
+          "alpha": 0.94,
+          "colorSpace": "srgb",
+          "components": [
+            1,
+            1,
+            1
+          ],
+          "hex": "#ffffff"
+        }
+      },
+      "title-color": {
+        "$value": "{color.palette.gray.900}"
+      },
+      "track-color": {
+        "$value": "{color.palette.gray.300}"
+      },
+      "turquoise-background-color-default": {
+        "$value": "{color.palette.turquoise.900}"
+      },
+      "turquoise-subtle-background-color-default": {
+        "$value": "{color.palette.turquoise.200}"
+      },
+      "turquoise-visual-color": {
+        "$value": "{color.palette.turquoise.800}"
+      },
+      "yellow-background-color-default": {
+        "$value": "{color.palette.yellow.400}"
+      },
+      "yellow-subtle-background-color-default": {
+        "$value": "{color.palette.yellow.200}"
+      },
+      "yellow-visual-color": {
+        "$value": "{color.palette.yellow.600}"
+      }
+    },
+    "palette": {
+      "$type": "color",
+      "blue": {
+        "100": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.9647,
+              0.9725,
+              0.9882
+            ],
+            "hex": "#f6f8fc"
+          }
+        },
+        "1000": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.2392,
+              0.3686,
+              0.6471
+            ],
+            "hex": "#3d5ea5"
+          }
+        },
+        "1100": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.2039,
+              0.3098,
+              0.549
+            ],
+            "hex": "#344f8c"
+          }
+        },
+        "1200": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.1647,
+              0.2549,
+              0.4471
+            ],
+            "hex": "#2a4172"
+          }
+        },
+        "1300": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.1333,
+              0.2,
+              0.3569
+            ],
+            "hex": "#22335b"
+          }
+        },
+        "1400": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.098,
+              0.1529,
+              0.2706
+            ],
+            "hex": "#192745"
+          }
+        },
+        "1500": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.0706,
+              0.1059,
+              0.1882
+            ],
+            "hex": "#121b30"
+          }
+        },
+        "1600": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.0314,
+              0.0471,
+              0.0863
+            ],
+            "hex": "#080c16"
+          }
+        },
+        "200": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.9216,
+              0.9373,
+              0.9725
+            ],
+            "hex": "#ebeff8"
+          }
+        },
+        "300": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.8471,
+              0.8784,
+              0.949
+            ],
+            "hex": "#d8e0f2"
+          }
+        },
+        "400": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.7529,
+              0.8039,
+              0.9176
+            ],
+            "hex": "#c0cdea"
+          }
+        },
+        "500": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.6431,
+              0.7176,
+              0.8824
+            ],
+            "hex": "#a4b7e1"
+          }
+        },
+        "600": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.5294,
+              0.6275,
+              0.8431
+            ],
+            "hex": "#87a0d7"
+          }
+        },
+        "700": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.4431,
+              0.5569,
+              0.8157
+            ],
+            "hex": "#718ed0"
+          }
+        },
+        "800": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.3647,
+              0.498,
+              0.7882
+            ],
+            "hex": "#5d7fc9"
+          }
+        },
+        "900": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.2902,
+              0.4353,
+              0.7647
+            ],
+            "hex": "#4a6fc3"
+          }
+        }
+      },
+      "brown": {
+        "100": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.9647,
+              0.9725,
+              0.9882
+            ],
+            "hex": "#f6f8fc"
+          }
+        },
+        "1000": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.2392,
+              0.3686,
+              0.6471
+            ],
+            "hex": "#3d5ea5"
+          }
+        },
+        "1100": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.2039,
+              0.3098,
+              0.549
+            ],
+            "hex": "#344f8c"
+          }
+        },
+        "1200": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.1647,
+              0.2549,
+              0.4471
+            ],
+            "hex": "#2a4172"
+          }
+        },
+        "1300": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.1333,
+              0.2,
+              0.3569
+            ],
+            "hex": "#22335b"
+          }
+        },
+        "1400": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.098,
+              0.1529,
+              0.2706
+            ],
+            "hex": "#192745"
+          }
+        },
+        "1500": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.0706,
+              0.1059,
+              0.1882
+            ],
+            "hex": "#121b30"
+          }
+        },
+        "1600": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.0314,
+              0.0471,
+              0.0863
+            ],
+            "hex": "#080c16"
+          }
+        },
+        "200": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.9216,
+              0.9373,
+              0.9725
+            ],
+            "hex": "#ebeff8"
+          }
+        },
+        "300": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.8471,
+              0.8784,
+              0.949
+            ],
+            "hex": "#d8e0f2"
+          }
+        },
+        "400": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.7529,
+              0.8039,
+              0.9176
+            ],
+            "hex": "#c0cdea"
+          }
+        },
+        "500": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.6431,
+              0.7176,
+              0.8824
+            ],
+            "hex": "#a4b7e1"
+          }
+        },
+        "600": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.5294,
+              0.6275,
+              0.8431
+            ],
+            "hex": "#87a0d7"
+          }
+        },
+        "700": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.4431,
+              0.5569,
+              0.8157
+            ],
+            "hex": "#718ed0"
+          }
+        },
+        "800": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.3647,
+              0.498,
+              0.7882
+            ],
+            "hex": "#5d7fc9"
+          }
+        },
+        "900": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.2902,
+              0.4353,
+              0.7647
+            ],
+            "hex": "#4a6fc3"
+          }
+        }
+      },
+      "celery": {
+        "100": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.9647,
+              0.9725,
+              0.9882
+            ],
+            "hex": "#f6f8fc"
+          }
+        },
+        "1000": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.2392,
+              0.3686,
+              0.6471
+            ],
+            "hex": "#3d5ea5"
+          }
+        },
+        "1100": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.2039,
+              0.3098,
+              0.549
+            ],
+            "hex": "#344f8c"
+          }
+        },
+        "1200": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.1647,
+              0.2549,
+              0.4471
+            ],
+            "hex": "#2a4172"
+          }
+        },
+        "1300": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.1333,
+              0.2,
+              0.3569
+            ],
+            "hex": "#22335b"
+          }
+        },
+        "1400": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.098,
+              0.1529,
+              0.2706
+            ],
+            "hex": "#192745"
+          }
+        },
+        "1500": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.0706,
+              0.1059,
+              0.1882
+            ],
+            "hex": "#121b30"
+          }
+        },
+        "1600": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.0314,
+              0.0471,
+              0.0863
+            ],
+            "hex": "#080c16"
+          }
+        },
+        "200": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.9216,
+              0.9373,
+              0.9725
+            ],
+            "hex": "#ebeff8"
+          }
+        },
+        "300": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.8471,
+              0.8784,
+              0.949
+            ],
+            "hex": "#d8e0f2"
+          }
+        },
+        "400": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.7529,
+              0.8039,
+              0.9176
+            ],
+            "hex": "#c0cdea"
+          }
+        },
+        "500": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.6431,
+              0.7176,
+              0.8824
+            ],
+            "hex": "#a4b7e1"
+          }
+        },
+        "600": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.5294,
+              0.6275,
+              0.8431
+            ],
+            "hex": "#87a0d7"
+          }
+        },
+        "700": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.4431,
+              0.5569,
+              0.8157
+            ],
+            "hex": "#718ed0"
+          }
+        },
+        "800": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.3647,
+              0.498,
+              0.7882
+            ],
+            "hex": "#5d7fc9"
+          }
+        },
+        "900": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.2902,
+              0.4353,
+              0.7647
+            ],
+            "hex": "#4a6fc3"
+          }
+        }
+      },
+      "chartreuse": {
+        "100": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.9647,
+              0.9725,
+              0.9882
+            ],
+            "hex": "#f6f8fc"
+          }
+        },
+        "1000": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.2392,
+              0.3686,
+              0.6471
+            ],
+            "hex": "#3d5ea5"
+          }
+        },
+        "1100": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.2039,
+              0.3098,
+              0.549
+            ],
+            "hex": "#344f8c"
+          }
+        },
+        "1200": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.1647,
+              0.2549,
+              0.4471
+            ],
+            "hex": "#2a4172"
+          }
+        },
+        "1300": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.1333,
+              0.2,
+              0.3569
+            ],
+            "hex": "#22335b"
+          }
+        },
+        "1400": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.098,
+              0.1529,
+              0.2706
+            ],
+            "hex": "#192745"
+          }
+        },
+        "1500": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.0706,
+              0.1059,
+              0.1882
+            ],
+            "hex": "#121b30"
+          }
+        },
+        "1600": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.0314,
+              0.0471,
+              0.0863
+            ],
+            "hex": "#080c16"
+          }
+        },
+        "200": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.9216,
+              0.9373,
+              0.9725
+            ],
+            "hex": "#ebeff8"
+          }
+        },
+        "300": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.8471,
+              0.8784,
+              0.949
+            ],
+            "hex": "#d8e0f2"
+          }
+        },
+        "400": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.7529,
+              0.8039,
+              0.9176
+            ],
+            "hex": "#c0cdea"
+          }
+        },
+        "500": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.6431,
+              0.7176,
+              0.8824
+            ],
+            "hex": "#a4b7e1"
+          }
+        },
+        "600": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.5294,
+              0.6275,
+              0.8431
+            ],
+            "hex": "#87a0d7"
+          }
+        },
+        "700": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.4431,
+              0.5569,
+              0.8157
+            ],
+            "hex": "#718ed0"
+          }
+        },
+        "800": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.3647,
+              0.498,
+              0.7882
+            ],
+            "hex": "#5d7fc9"
+          }
+        },
+        "900": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.2902,
+              0.4353,
+              0.7647
+            ],
+            "hex": "#4a6fc3"
+          }
+        }
+      },
+      "cinnamon": {
+        "100": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.9647,
+              0.9725,
+              0.9882
+            ],
+            "hex": "#f6f8fc"
+          }
+        },
+        "1000": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.2392,
+              0.3686,
+              0.6471
+            ],
+            "hex": "#3d5ea5"
+          }
+        },
+        "1100": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.2039,
+              0.3098,
+              0.549
+            ],
+            "hex": "#344f8c"
+          }
+        },
+        "1200": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.1647,
+              0.2549,
+              0.4471
+            ],
+            "hex": "#2a4172"
+          }
+        },
+        "1300": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.1333,
+              0.2,
+              0.3569
+            ],
+            "hex": "#22335b"
+          }
+        },
+        "1400": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.098,
+              0.1529,
+              0.2706
+            ],
+            "hex": "#192745"
+          }
+        },
+        "1500": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.0706,
+              0.1059,
+              0.1882
+            ],
+            "hex": "#121b30"
+          }
+        },
+        "1600": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.0314,
+              0.0471,
+              0.0863
+            ],
+            "hex": "#080c16"
+          }
+        },
+        "200": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.9216,
+              0.9373,
+              0.9725
+            ],
+            "hex": "#ebeff8"
+          }
+        },
+        "300": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.8471,
+              0.8784,
+              0.949
+            ],
+            "hex": "#d8e0f2"
+          }
+        },
+        "400": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.7529,
+              0.8039,
+              0.9176
+            ],
+            "hex": "#c0cdea"
+          }
+        },
+        "500": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.6431,
+              0.7176,
+              0.8824
+            ],
+            "hex": "#a4b7e1"
+          }
+        },
+        "600": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.5294,
+              0.6275,
+              0.8431
+            ],
+            "hex": "#87a0d7"
+          }
+        },
+        "700": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.4431,
+              0.5569,
+              0.8157
+            ],
+            "hex": "#718ed0"
+          }
+        },
+        "800": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.3647,
+              0.498,
+              0.7882
+            ],
+            "hex": "#5d7fc9"
+          }
+        },
+        "900": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.2902,
+              0.4353,
+              0.7647
+            ],
+            "hex": "#4a6fc3"
+          }
+        }
+      },
+      "cyan": {
+        "100": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.9647,
+              0.9725,
+              0.9882
+            ],
+            "hex": "#f6f8fc"
+          }
+        },
+        "1000": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.2392,
+              0.3686,
+              0.6471
+            ],
+            "hex": "#3d5ea5"
+          }
+        },
+        "1100": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.2039,
+              0.3098,
+              0.549
+            ],
+            "hex": "#344f8c"
+          }
+        },
+        "1200": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.1647,
+              0.2549,
+              0.4471
+            ],
+            "hex": "#2a4172"
+          }
+        },
+        "1300": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.1333,
+              0.2,
+              0.3569
+            ],
+            "hex": "#22335b"
+          }
+        },
+        "1400": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.098,
+              0.1529,
+              0.2706
+            ],
+            "hex": "#192745"
+          }
+        },
+        "1500": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.0706,
+              0.1059,
+              0.1882
+            ],
+            "hex": "#121b30"
+          }
+        },
+        "1600": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.0314,
+              0.0471,
+              0.0863
+            ],
+            "hex": "#080c16"
+          }
+        },
+        "200": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.9216,
+              0.9373,
+              0.9725
+            ],
+            "hex": "#ebeff8"
+          }
+        },
+        "300": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.8471,
+              0.8784,
+              0.949
+            ],
+            "hex": "#d8e0f2"
+          }
+        },
+        "400": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.7529,
+              0.8039,
+              0.9176
+            ],
+            "hex": "#c0cdea"
+          }
+        },
+        "500": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.6431,
+              0.7176,
+              0.8824
+            ],
+            "hex": "#a4b7e1"
+          }
+        },
+        "600": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.5294,
+              0.6275,
+              0.8431
+            ],
+            "hex": "#87a0d7"
+          }
+        },
+        "700": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.4431,
+              0.5569,
+              0.8157
+            ],
+            "hex": "#718ed0"
+          }
+        },
+        "800": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.3647,
+              0.498,
+              0.7882
+            ],
+            "hex": "#5d7fc9"
+          }
+        },
+        "900": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.2902,
+              0.4353,
+              0.7647
+            ],
+            "hex": "#4a6fc3"
+          }
+        }
+      },
+      "fuchsia": {
+        "100": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.9647,
+              0.9725,
+              0.9882
+            ],
+            "hex": "#f6f8fc"
+          }
+        },
+        "1000": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.2392,
+              0.3686,
+              0.6471
+            ],
+            "hex": "#3d5ea5"
+          }
+        },
+        "1100": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.2039,
+              0.3098,
+              0.549
+            ],
+            "hex": "#344f8c"
+          }
+        },
+        "1200": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.1647,
+              0.2549,
+              0.4471
+            ],
+            "hex": "#2a4172"
+          }
+        },
+        "1300": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.1333,
+              0.2,
+              0.3569
+            ],
+            "hex": "#22335b"
+          }
+        },
+        "1400": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.098,
+              0.1529,
+              0.2706
+            ],
+            "hex": "#192745"
+          }
+        },
+        "1500": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.0706,
+              0.1059,
+              0.1882
+            ],
+            "hex": "#121b30"
+          }
+        },
+        "1600": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.0314,
+              0.0471,
+              0.0863
+            ],
+            "hex": "#080c16"
+          }
+        },
+        "200": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.9216,
+              0.9373,
+              0.9725
+            ],
+            "hex": "#ebeff8"
+          }
+        },
+        "300": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.8471,
+              0.8784,
+              0.949
+            ],
+            "hex": "#d8e0f2"
+          }
+        },
+        "400": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.7529,
+              0.8039,
+              0.9176
+            ],
+            "hex": "#c0cdea"
+          }
+        },
+        "500": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.6431,
+              0.7176,
+              0.8824
+            ],
+            "hex": "#a4b7e1"
+          }
+        },
+        "600": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.5294,
+              0.6275,
+              0.8431
+            ],
+            "hex": "#87a0d7"
+          }
+        },
+        "700": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.4431,
+              0.5569,
+              0.8157
+            ],
+            "hex": "#718ed0"
+          }
+        },
+        "800": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.3647,
+              0.498,
+              0.7882
+            ],
+            "hex": "#5d7fc9"
+          }
+        },
+        "900": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.2902,
+              0.4353,
+              0.7647
+            ],
+            "hex": "#4a6fc3"
+          }
+        }
+      },
+      "gray": {
+        "100": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.8941,
+              0.9176,
+              0.9765
+            ],
+            "hex": "#e4eaf9"
+          }
+        },
+        "1000": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0,
+              0,
+              0
+            ],
+            "hex": "#000000"
+          }
+        },
+        "200": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.8392,
+              0.8784,
+              0.9647
+            ],
+            "hex": "#d6e0f6"
+          }
+        },
+        "25": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.9961,
+              0.9961,
+              1
+            ],
+            "hex": "#fefeff"
+          }
+        },
+        "300": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.8118,
+              0.8588,
+              0.9608
+            ],
+            "hex": "#cfdbf5"
+          }
+        },
+        "400": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.7059,
+              0.7804,
+              0.9373
+            ],
+            "hex": "#b4c7ef"
+          }
+        },
+        "50": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.9647,
+              0.9725,
+              0.9922
+            ],
+            "hex": "#f6f8fd"
+          }
+        },
+        "500": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.4235,
+              0.5569,
+              0.851
+            ],
+            "hex": "#6c8ed9"
+          }
+        },
+        "600": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.2824,
+              0.4314,
+              0.7608
+            ],
+            "hex": "#486ec2"
+          }
+        },
+        "700": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.1725,
+              0.302,
+              0.5843
+            ],
+            "hex": "#2c4d95"
+          }
+        },
+        "75": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.9451,
+              0.9569,
+              0.9843
+            ],
+            "hex": "#f1f4fb"
+          }
+        },
+        "800": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.098,
+              0.1804,
+              0.3647
+            ],
+            "hex": "#192e5d"
+          }
+        },
+        "900": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.0392,
+              0.0745,
+              0.1529
+            ],
+            "hex": "#0a1327"
+          }
+        }
+      },
+      "green": {
+        "100": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.9647,
+              0.9725,
+              0.9882
+            ],
+            "hex": "#f6f8fc"
+          }
+        },
+        "1000": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.2392,
+              0.3686,
+              0.6471
+            ],
+            "hex": "#3d5ea5"
+          }
+        },
+        "1100": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.2039,
+              0.3098,
+              0.549
+            ],
+            "hex": "#344f8c"
+          }
+        },
+        "1200": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.1647,
+              0.2549,
+              0.4471
+            ],
+            "hex": "#2a4172"
+          }
+        },
+        "1300": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.1333,
+              0.2,
+              0.3569
+            ],
+            "hex": "#22335b"
+          }
+        },
+        "1400": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.098,
+              0.1529,
+              0.2706
+            ],
+            "hex": "#192745"
+          }
+        },
+        "1500": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.0706,
+              0.1059,
+              0.1882
+            ],
+            "hex": "#121b30"
+          }
+        },
+        "1600": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.0314,
+              0.0471,
+              0.0863
+            ],
+            "hex": "#080c16"
+          }
+        },
+        "200": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.9216,
+              0.9373,
+              0.9725
+            ],
+            "hex": "#ebeff8"
+          }
+        },
+        "300": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.8471,
+              0.8784,
+              0.949
+            ],
+            "hex": "#d8e0f2"
+          }
+        },
+        "400": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.7529,
+              0.8039,
+              0.9176
+            ],
+            "hex": "#c0cdea"
+          }
+        },
+        "500": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.6431,
+              0.7176,
+              0.8824
+            ],
+            "hex": "#a4b7e1"
+          }
+        },
+        "600": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.5294,
+              0.6275,
+              0.8431
+            ],
+            "hex": "#87a0d7"
+          }
+        },
+        "700": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.4431,
+              0.5569,
+              0.8157
+            ],
+            "hex": "#718ed0"
+          }
+        },
+        "800": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.3647,
+              0.498,
+              0.7882
+            ],
+            "hex": "#5d7fc9"
+          }
+        },
+        "900": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.2902,
+              0.4353,
+              0.7647
+            ],
+            "hex": "#4a6fc3"
+          }
+        }
+      },
+      "indigo": {
+        "100": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.9647,
+              0.9725,
+              0.9882
+            ],
+            "hex": "#f6f8fc"
+          }
+        },
+        "1000": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.2392,
+              0.3686,
+              0.6471
+            ],
+            "hex": "#3d5ea5"
+          }
+        },
+        "1100": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.2039,
+              0.3098,
+              0.549
+            ],
+            "hex": "#344f8c"
+          }
+        },
+        "1200": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.1647,
+              0.2549,
+              0.4471
+            ],
+            "hex": "#2a4172"
+          }
+        },
+        "1300": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.1333,
+              0.2,
+              0.3569
+            ],
+            "hex": "#22335b"
+          }
+        },
+        "1400": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.098,
+              0.1529,
+              0.2706
+            ],
+            "hex": "#192745"
+          }
+        },
+        "1500": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.0706,
+              0.1059,
+              0.1882
+            ],
+            "hex": "#121b30"
+          }
+        },
+        "1600": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.0314,
+              0.0471,
+              0.0863
+            ],
+            "hex": "#080c16"
+          }
+        },
+        "200": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.9216,
+              0.9373,
+              0.9725
+            ],
+            "hex": "#ebeff8"
+          }
+        },
+        "300": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.8471,
+              0.8784,
+              0.949
+            ],
+            "hex": "#d8e0f2"
+          }
+        },
+        "400": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.7529,
+              0.8039,
+              0.9176
+            ],
+            "hex": "#c0cdea"
+          }
+        },
+        "500": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.6431,
+              0.7176,
+              0.8824
+            ],
+            "hex": "#a4b7e1"
+          }
+        },
+        "600": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.5294,
+              0.6275,
+              0.8431
+            ],
+            "hex": "#87a0d7"
+          }
+        },
+        "700": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.4431,
+              0.5569,
+              0.8157
+            ],
+            "hex": "#718ed0"
+          }
+        },
+        "800": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.3647,
+              0.498,
+              0.7882
+            ],
+            "hex": "#5d7fc9"
+          }
+        },
+        "900": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.2902,
+              0.4353,
+              0.7647
+            ],
+            "hex": "#4a6fc3"
+          }
+        }
+      },
+      "magenta": {
+        "100": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.9647,
+              0.9725,
+              0.9882
+            ],
+            "hex": "#f6f8fc"
+          }
+        },
+        "1000": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.2392,
+              0.3686,
+              0.6471
+            ],
+            "hex": "#3d5ea5"
+          }
+        },
+        "1100": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.2039,
+              0.3098,
+              0.549
+            ],
+            "hex": "#344f8c"
+          }
+        },
+        "1200": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.1647,
+              0.2549,
+              0.4471
+            ],
+            "hex": "#2a4172"
+          }
+        },
+        "1300": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.1333,
+              0.2,
+              0.3569
+            ],
+            "hex": "#22335b"
+          }
+        },
+        "1400": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.098,
+              0.1529,
+              0.2706
+            ],
+            "hex": "#192745"
+          }
+        },
+        "1500": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.0706,
+              0.1059,
+              0.1882
+            ],
+            "hex": "#121b30"
+          }
+        },
+        "1600": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.0314,
+              0.0471,
+              0.0863
+            ],
+            "hex": "#080c16"
+          }
+        },
+        "200": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.9216,
+              0.9373,
+              0.9725
+            ],
+            "hex": "#ebeff8"
+          }
+        },
+        "300": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.8471,
+              0.8784,
+              0.949
+            ],
+            "hex": "#d8e0f2"
+          }
+        },
+        "400": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.7529,
+              0.8039,
+              0.9176
+            ],
+            "hex": "#c0cdea"
+          }
+        },
+        "500": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.6431,
+              0.7176,
+              0.8824
+            ],
+            "hex": "#a4b7e1"
+          }
+        },
+        "600": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.5294,
+              0.6275,
+              0.8431
+            ],
+            "hex": "#87a0d7"
+          }
+        },
+        "700": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.4431,
+              0.5569,
+              0.8157
+            ],
+            "hex": "#718ed0"
+          }
+        },
+        "800": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.3647,
+              0.498,
+              0.7882
+            ],
+            "hex": "#5d7fc9"
+          }
+        },
+        "900": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.2902,
+              0.4353,
+              0.7647
+            ],
+            "hex": "#4a6fc3"
+          }
+        }
+      },
+      "orange": {
+        "100": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.9647,
+              0.9725,
+              0.9882
+            ],
+            "hex": "#f6f8fc"
+          }
+        },
+        "1000": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.2392,
+              0.3686,
+              0.6471
+            ],
+            "hex": "#3d5ea5"
+          }
+        },
+        "1100": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.2039,
+              0.3098,
+              0.549
+            ],
+            "hex": "#344f8c"
+          }
+        },
+        "1200": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.1647,
+              0.2549,
+              0.4471
+            ],
+            "hex": "#2a4172"
+          }
+        },
+        "1300": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.1333,
+              0.2,
+              0.3569
+            ],
+            "hex": "#22335b"
+          }
+        },
+        "1400": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.098,
+              0.1529,
+              0.2706
+            ],
+            "hex": "#192745"
+          }
+        },
+        "1500": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.0706,
+              0.1059,
+              0.1882
+            ],
+            "hex": "#121b30"
+          }
+        },
+        "1600": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.0314,
+              0.0471,
+              0.0863
+            ],
+            "hex": "#080c16"
+          }
+        },
+        "200": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.9216,
+              0.9373,
+              0.9725
+            ],
+            "hex": "#ebeff8"
+          }
+        },
+        "300": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.8471,
+              0.8784,
+              0.949
+            ],
+            "hex": "#d8e0f2"
+          }
+        },
+        "400": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.7529,
+              0.8039,
+              0.9176
+            ],
+            "hex": "#c0cdea"
+          }
+        },
+        "500": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.6431,
+              0.7176,
+              0.8824
+            ],
+            "hex": "#a4b7e1"
+          }
+        },
+        "600": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.5294,
+              0.6275,
+              0.8431
+            ],
+            "hex": "#87a0d7"
+          }
+        },
+        "700": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.4431,
+              0.5569,
+              0.8157
+            ],
+            "hex": "#718ed0"
+          }
+        },
+        "800": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.3647,
+              0.498,
+              0.7882
+            ],
+            "hex": "#5d7fc9"
+          }
+        },
+        "900": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.2902,
+              0.4353,
+              0.7647
+            ],
+            "hex": "#4a6fc3"
+          }
+        }
+      },
+      "pink": {
+        "100": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.9647,
+              0.9725,
+              0.9882
+            ],
+            "hex": "#f6f8fc"
+          }
+        },
+        "1000": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.2392,
+              0.3686,
+              0.6471
+            ],
+            "hex": "#3d5ea5"
+          }
+        },
+        "1100": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.2039,
+              0.3098,
+              0.549
+            ],
+            "hex": "#344f8c"
+          }
+        },
+        "1200": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.1647,
+              0.2549,
+              0.4471
+            ],
+            "hex": "#2a4172"
+          }
+        },
+        "1300": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.1333,
+              0.2,
+              0.3569
+            ],
+            "hex": "#22335b"
+          }
+        },
+        "1400": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.098,
+              0.1529,
+              0.2706
+            ],
+            "hex": "#192745"
+          }
+        },
+        "1500": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.0706,
+              0.1059,
+              0.1882
+            ],
+            "hex": "#121b30"
+          }
+        },
+        "1600": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.0314,
+              0.0471,
+              0.0863
+            ],
+            "hex": "#080c16"
+          }
+        },
+        "200": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.9216,
+              0.9373,
+              0.9725
+            ],
+            "hex": "#ebeff8"
+          }
+        },
+        "300": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.8471,
+              0.8784,
+              0.949
+            ],
+            "hex": "#d8e0f2"
+          }
+        },
+        "400": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.7529,
+              0.8039,
+              0.9176
+            ],
+            "hex": "#c0cdea"
+          }
+        },
+        "500": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.6431,
+              0.7176,
+              0.8824
+            ],
+            "hex": "#a4b7e1"
+          }
+        },
+        "600": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.5294,
+              0.6275,
+              0.8431
+            ],
+            "hex": "#87a0d7"
+          }
+        },
+        "700": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.4431,
+              0.5569,
+              0.8157
+            ],
+            "hex": "#718ed0"
+          }
+        },
+        "800": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.3647,
+              0.498,
+              0.7882
+            ],
+            "hex": "#5d7fc9"
+          }
+        },
+        "900": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.2902,
+              0.4353,
+              0.7647
+            ],
+            "hex": "#4a6fc3"
+          }
+        }
+      },
+      "purple": {
+        "100": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.9647,
+              0.9725,
+              0.9882
+            ],
+            "hex": "#f6f8fc"
+          }
+        },
+        "1000": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.2392,
+              0.3686,
+              0.6471
+            ],
+            "hex": "#3d5ea5"
+          }
+        },
+        "1100": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.2039,
+              0.3098,
+              0.549
+            ],
+            "hex": "#344f8c"
+          }
+        },
+        "1200": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.1647,
+              0.2549,
+              0.4471
+            ],
+            "hex": "#2a4172"
+          }
+        },
+        "1300": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.1333,
+              0.2,
+              0.3569
+            ],
+            "hex": "#22335b"
+          }
+        },
+        "1400": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.098,
+              0.1529,
+              0.2706
+            ],
+            "hex": "#192745"
+          }
+        },
+        "1500": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.0706,
+              0.1059,
+              0.1882
+            ],
+            "hex": "#121b30"
+          }
+        },
+        "1600": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.0314,
+              0.0471,
+              0.0863
+            ],
+            "hex": "#080c16"
+          }
+        },
+        "200": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.9216,
+              0.9373,
+              0.9725
+            ],
+            "hex": "#ebeff8"
+          }
+        },
+        "300": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.8471,
+              0.8784,
+              0.949
+            ],
+            "hex": "#d8e0f2"
+          }
+        },
+        "400": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.7529,
+              0.8039,
+              0.9176
+            ],
+            "hex": "#c0cdea"
+          }
+        },
+        "500": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.6431,
+              0.7176,
+              0.8824
+            ],
+            "hex": "#a4b7e1"
+          }
+        },
+        "600": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.5294,
+              0.6275,
+              0.8431
+            ],
+            "hex": "#87a0d7"
+          }
+        },
+        "700": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.4431,
+              0.5569,
+              0.8157
+            ],
+            "hex": "#718ed0"
+          }
+        },
+        "800": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.3647,
+              0.498,
+              0.7882
+            ],
+            "hex": "#5d7fc9"
+          }
+        },
+        "900": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.2902,
+              0.4353,
+              0.7647
+            ],
+            "hex": "#4a6fc3"
+          }
+        }
+      },
+      "red": {
+        "100": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.9647,
+              0.9725,
+              0.9882
+            ],
+            "hex": "#f6f8fc"
+          }
+        },
+        "1000": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.2392,
+              0.3686,
+              0.6471
+            ],
+            "hex": "#3d5ea5"
+          }
+        },
+        "1100": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.2039,
+              0.3098,
+              0.549
+            ],
+            "hex": "#344f8c"
+          }
+        },
+        "1200": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.1647,
+              0.2549,
+              0.4471
+            ],
+            "hex": "#2a4172"
+          }
+        },
+        "1300": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.1333,
+              0.2,
+              0.3569
+            ],
+            "hex": "#22335b"
+          }
+        },
+        "1400": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.098,
+              0.1529,
+              0.2706
+            ],
+            "hex": "#192745"
+          }
+        },
+        "1500": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.0706,
+              0.1059,
+              0.1882
+            ],
+            "hex": "#121b30"
+          }
+        },
+        "1600": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.0314,
+              0.0471,
+              0.0863
+            ],
+            "hex": "#080c16"
+          }
+        },
+        "200": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.9216,
+              0.9373,
+              0.9725
+            ],
+            "hex": "#ebeff8"
+          }
+        },
+        "300": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.8471,
+              0.8784,
+              0.949
+            ],
+            "hex": "#d8e0f2"
+          }
+        },
+        "400": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.7529,
+              0.8039,
+              0.9176
+            ],
+            "hex": "#c0cdea"
+          }
+        },
+        "500": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.6431,
+              0.7176,
+              0.8824
+            ],
+            "hex": "#a4b7e1"
+          }
+        },
+        "600": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.5294,
+              0.6275,
+              0.8431
+            ],
+            "hex": "#87a0d7"
+          }
+        },
+        "700": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.4431,
+              0.5569,
+              0.8157
+            ],
+            "hex": "#718ed0"
+          }
+        },
+        "800": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.3647,
+              0.498,
+              0.7882
+            ],
+            "hex": "#5d7fc9"
+          }
+        },
+        "900": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.2902,
+              0.4353,
+              0.7647
+            ],
+            "hex": "#4a6fc3"
+          }
+        }
+      },
+      "seafoam": {
+        "100": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.9647,
+              0.9725,
+              0.9882
+            ],
+            "hex": "#f6f8fc"
+          }
+        },
+        "1000": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.2392,
+              0.3686,
+              0.6471
+            ],
+            "hex": "#3d5ea5"
+          }
+        },
+        "1100": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.2039,
+              0.3098,
+              0.549
+            ],
+            "hex": "#344f8c"
+          }
+        },
+        "1200": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.1647,
+              0.2549,
+              0.4471
+            ],
+            "hex": "#2a4172"
+          }
+        },
+        "1300": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.1333,
+              0.2,
+              0.3569
+            ],
+            "hex": "#22335b"
+          }
+        },
+        "1400": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.098,
+              0.1529,
+              0.2706
+            ],
+            "hex": "#192745"
+          }
+        },
+        "1500": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.0706,
+              0.1059,
+              0.1882
+            ],
+            "hex": "#121b30"
+          }
+        },
+        "1600": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.0314,
+              0.0471,
+              0.0863
+            ],
+            "hex": "#080c16"
+          }
+        },
+        "200": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.9216,
+              0.9373,
+              0.9725
+            ],
+            "hex": "#ebeff8"
+          }
+        },
+        "300": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.8471,
+              0.8784,
+              0.949
+            ],
+            "hex": "#d8e0f2"
+          }
+        },
+        "400": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.7529,
+              0.8039,
+              0.9176
+            ],
+            "hex": "#c0cdea"
+          }
+        },
+        "500": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.6431,
+              0.7176,
+              0.8824
+            ],
+            "hex": "#a4b7e1"
+          }
+        },
+        "600": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.5294,
+              0.6275,
+              0.8431
+            ],
+            "hex": "#87a0d7"
+          }
+        },
+        "700": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.4431,
+              0.5569,
+              0.8157
+            ],
+            "hex": "#718ed0"
+          }
+        },
+        "800": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.3647,
+              0.498,
+              0.7882
+            ],
+            "hex": "#5d7fc9"
+          }
+        },
+        "900": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.2902,
+              0.4353,
+              0.7647
+            ],
+            "hex": "#4a6fc3"
+          }
+        }
+      },
+      "silver": {
+        "100": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.9647,
+              0.9725,
+              0.9882
+            ],
+            "hex": "#f6f8fc"
+          }
+        },
+        "1000": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.2392,
+              0.3686,
+              0.6471
+            ],
+            "hex": "#3d5ea5"
+          }
+        },
+        "1100": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.2039,
+              0.3098,
+              0.549
+            ],
+            "hex": "#344f8c"
+          }
+        },
+        "1200": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.1647,
+              0.2549,
+              0.4471
+            ],
+            "hex": "#2a4172"
+          }
+        },
+        "1300": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.1333,
+              0.2,
+              0.3569
+            ],
+            "hex": "#22335b"
+          }
+        },
+        "1400": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.098,
+              0.1529,
+              0.2706
+            ],
+            "hex": "#192745"
+          }
+        },
+        "1500": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.0706,
+              0.1059,
+              0.1882
+            ],
+            "hex": "#121b30"
+          }
+        },
+        "1600": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.0314,
+              0.0471,
+              0.0863
+            ],
+            "hex": "#080c16"
+          }
+        },
+        "200": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.9216,
+              0.9373,
+              0.9725
+            ],
+            "hex": "#ebeff8"
+          }
+        },
+        "300": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.8471,
+              0.8784,
+              0.949
+            ],
+            "hex": "#d8e0f2"
+          }
+        },
+        "400": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.7529,
+              0.8039,
+              0.9176
+            ],
+            "hex": "#c0cdea"
+          }
+        },
+        "500": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.6431,
+              0.7176,
+              0.8824
+            ],
+            "hex": "#a4b7e1"
+          }
+        },
+        "600": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.5294,
+              0.6275,
+              0.8431
+            ],
+            "hex": "#87a0d7"
+          }
+        },
+        "700": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.4431,
+              0.5569,
+              0.8157
+            ],
+            "hex": "#718ed0"
+          }
+        },
+        "800": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.3647,
+              0.498,
+              0.7882
+            ],
+            "hex": "#5d7fc9"
+          }
+        },
+        "900": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.2902,
+              0.4353,
+              0.7647
+            ],
+            "hex": "#4a6fc3"
+          }
+        }
+      },
+      "transparent-neutral": {
+        "0": {
+          "$value": {
+            "alpha": 0,
+            "colorSpace": "srgb",
+            "components": [
+              0,
+              0,
+              0
+            ],
+            "hex": "#000000"
+          }
+        },
+        "100": {
+          "$value": {
+            "alpha": 0.04,
+            "colorSpace": "srgb",
+            "components": [
+              0,
+              0,
+              0
+            ],
+            "hex": "#000000"
+          }
+        },
+        "1000": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0,
+              0,
+              0
+            ],
+            "hex": "#000000"
+          }
+        },
+        "125": {
+          "$value": {
+            "alpha": 0.06,
+            "colorSpace": "srgb",
+            "components": [
+              0,
+              0,
+              0
+            ],
+            "hex": "#000000"
+          }
+        },
+        "150": {
+          "$value": {
+            "alpha": 0.08,
+            "colorSpace": "srgb",
+            "components": [
+              0,
+              0,
+              0
+            ],
+            "hex": "#000000"
+          }
+        },
+        "200": {
+          "$value": {
+            "alpha": 0.12,
+            "colorSpace": "srgb",
+            "components": [
+              0,
+              0,
+              0
+            ],
+            "hex": "#000000"
+          }
+        },
+        "300": {
+          "$value": {
+            "alpha": 0.16,
+            "colorSpace": "srgb",
+            "components": [
+              0,
+              0,
+              0
+            ],
+            "hex": "#000000"
+          }
+        },
+        "350": {
+          "$value": {
+            "alpha": 0.2,
+            "colorSpace": "srgb",
+            "components": [
+              0,
+              0,
+              0
+            ],
+            "hex": "#000000"
+          }
+        },
+        "400": {
+          "$value": {
+            "alpha": 0.24,
+            "colorSpace": "srgb",
+            "components": [
+              0,
+              0,
+              0
+            ],
+            "hex": "#000000"
+          }
+        },
+        "50": {
+          "$value": {
+            "alpha": 0.02,
+            "colorSpace": "srgb",
+            "components": [
+              0,
+              0,
+              0
+            ],
+            "hex": "#000000"
+          }
+        },
+        "500": {
+          "$value": {
+            "alpha": 0.32,
+            "colorSpace": "srgb",
+            "components": [
+              0,
+              0,
+              0
+            ],
+            "hex": "#000000"
+          }
+        },
+        "600": {
+          "$value": {
+            "alpha": 0.4,
+            "colorSpace": "srgb",
+            "components": [
+              0,
+              0,
+              0
+            ],
+            "hex": "#000000"
+          }
+        },
+        "700": {
+          "$value": {
+            "alpha": 0.48,
+            "colorSpace": "srgb",
+            "components": [
+              0,
+              0,
+              0
+            ],
+            "hex": "#000000"
+          }
+        },
+        "75": {
+          "$value": {
+            "alpha": 0.03,
+            "colorSpace": "srgb",
+            "components": [
+              0,
+              0,
+              0
+            ],
+            "hex": "#000000"
+          }
+        },
+        "750": {
+          "$value": {
+            "alpha": 0.56,
+            "colorSpace": "srgb",
+            "components": [
+              0,
+              0,
+              0
+            ],
+            "hex": "#000000"
+          }
+        },
+        "800": {
+          "$value": {
+            "alpha": 0.64,
+            "colorSpace": "srgb",
+            "components": [
+              0,
+              0,
+              0
+            ],
+            "hex": "#000000"
+          }
+        },
+        "900": {
+          "$value": {
+            "alpha": 0.8,
+            "colorSpace": "srgb",
+            "components": [
+              0,
+              0,
+              0
+            ],
+            "hex": "#000000"
+          }
+        },
+        "950": {
+          "$value": {
+            "alpha": 0.96,
+            "colorSpace": "srgb",
+            "components": [
+              0,
+              0,
+              0
+            ],
+            "hex": "#000000"
+          }
+        }
+      },
+      "transparent-neutral-inverse": {
+        "0": {
+          "$value": {
+            "alpha": 0,
+            "colorSpace": "srgb",
+            "components": [
+              1,
+              1,
+              1
+            ],
+            "hex": "#ffffff"
+          }
+        },
+        "100": {
+          "$value": {
+            "alpha": 0.04,
+            "colorSpace": "srgb",
+            "components": [
+              1,
+              1,
+              1
+            ],
+            "hex": "#ffffff"
+          }
+        },
+        "1000": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              1,
+              1,
+              1
+            ],
+            "hex": "#ffffff"
+          }
+        },
+        "125": {
+          "$value": {
+            "alpha": 0.06,
+            "colorSpace": "srgb",
+            "components": [
+              1,
+              1,
+              1
+            ],
+            "hex": "#ffffff"
+          }
+        },
+        "150": {
+          "$value": {
+            "alpha": 0.08,
+            "colorSpace": "srgb",
+            "components": [
+              1,
+              1,
+              1
+            ],
+            "hex": "#ffffff"
+          }
+        },
+        "200": {
+          "$value": {
+            "alpha": 0.12,
+            "colorSpace": "srgb",
+            "components": [
+              1,
+              1,
+              1
+            ],
+            "hex": "#ffffff"
+          }
+        },
+        "300": {
+          "$value": {
+            "alpha": 0.16,
+            "colorSpace": "srgb",
+            "components": [
+              1,
+              1,
+              1
+            ],
+            "hex": "#ffffff"
+          }
+        },
+        "350": {
+          "$value": {
+            "alpha": 0.2,
+            "colorSpace": "srgb",
+            "components": [
+              1,
+              1,
+              1
+            ],
+            "hex": "#ffffff"
+          }
+        },
+        "400": {
+          "$value": {
+            "alpha": 0.24,
+            "colorSpace": "srgb",
+            "components": [
+              1,
+              1,
+              1
+            ],
+            "hex": "#ffffff"
+          }
+        },
+        "50": {
+          "$value": {
+            "alpha": 0.02,
+            "colorSpace": "srgb",
+            "components": [
+              1,
+              1,
+              1
+            ],
+            "hex": "#ffffff"
+          }
+        },
+        "500": {
+          "$value": {
+            "alpha": 0.32,
+            "colorSpace": "srgb",
+            "components": [
+              1,
+              1,
+              1
+            ],
+            "hex": "#ffffff"
+          }
+        },
+        "600": {
+          "$value": {
+            "alpha": 0.4,
+            "colorSpace": "srgb",
+            "components": [
+              1,
+              1,
+              1
+            ],
+            "hex": "#ffffff"
+          }
+        },
+        "700": {
+          "$value": {
+            "alpha": 0.48,
+            "colorSpace": "srgb",
+            "components": [
+              1,
+              1,
+              1
+            ],
+            "hex": "#ffffff"
+          }
+        },
+        "75": {
+          "$value": {
+            "alpha": 0.03,
+            "colorSpace": "srgb",
+            "components": [
+              1,
+              1,
+              1
+            ],
+            "hex": "#ffffff"
+          }
+        },
+        "750": {
+          "$value": {
+            "alpha": 0.56,
+            "colorSpace": "srgb",
+            "components": [
+              1,
+              1,
+              1
+            ],
+            "hex": "#ffffff"
+          }
+        },
+        "800": {
+          "$value": {
+            "alpha": 0.64,
+            "colorSpace": "srgb",
+            "components": [
+              1,
+              1,
+              1
+            ],
+            "hex": "#ffffff"
+          }
+        },
+        "900": {
+          "$value": {
+            "alpha": 0.8,
+            "colorSpace": "srgb",
+            "components": [
+              1,
+              1,
+              1
+            ],
+            "hex": "#ffffff"
+          }
+        },
+        "950": {
+          "$value": {
+            "alpha": 0.96,
+            "colorSpace": "srgb",
+            "components": [
+              1,
+              1,
+              1
+            ],
+            "hex": "#ffffff"
+          }
+        }
+      },
+      "turquoise": {
+        "100": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.9647,
+              0.9725,
+              0.9882
+            ],
+            "hex": "#f6f8fc"
+          }
+        },
+        "1000": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.2392,
+              0.3686,
+              0.6471
+            ],
+            "hex": "#3d5ea5"
+          }
+        },
+        "1100": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.2039,
+              0.3098,
+              0.549
+            ],
+            "hex": "#344f8c"
+          }
+        },
+        "1200": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.1647,
+              0.2549,
+              0.4471
+            ],
+            "hex": "#2a4172"
+          }
+        },
+        "1300": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.1333,
+              0.2,
+              0.3569
+            ],
+            "hex": "#22335b"
+          }
+        },
+        "1400": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.098,
+              0.1529,
+              0.2706
+            ],
+            "hex": "#192745"
+          }
+        },
+        "1500": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.0706,
+              0.1059,
+              0.1882
+            ],
+            "hex": "#121b30"
+          }
+        },
+        "1600": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.0314,
+              0.0471,
+              0.0863
+            ],
+            "hex": "#080c16"
+          }
+        },
+        "200": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.9216,
+              0.9373,
+              0.9725
+            ],
+            "hex": "#ebeff8"
+          }
+        },
+        "300": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.8471,
+              0.8784,
+              0.949
+            ],
+            "hex": "#d8e0f2"
+          }
+        },
+        "400": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.7529,
+              0.8039,
+              0.9176
+            ],
+            "hex": "#c0cdea"
+          }
+        },
+        "500": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.6431,
+              0.7176,
+              0.8824
+            ],
+            "hex": "#a4b7e1"
+          }
+        },
+        "600": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.5294,
+              0.6275,
+              0.8431
+            ],
+            "hex": "#87a0d7"
+          }
+        },
+        "700": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.4431,
+              0.5569,
+              0.8157
+            ],
+            "hex": "#718ed0"
+          }
+        },
+        "800": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.3647,
+              0.498,
+              0.7882
+            ],
+            "hex": "#5d7fc9"
+          }
+        },
+        "900": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.2902,
+              0.4353,
+              0.7647
+            ],
+            "hex": "#4a6fc3"
+          }
+        }
+      },
+      "yellow": {
+        "100": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.9647,
+              0.9725,
+              0.9882
+            ],
+            "hex": "#f6f8fc"
+          }
+        },
+        "1000": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.2392,
+              0.3686,
+              0.6471
+            ],
+            "hex": "#3d5ea5"
+          }
+        },
+        "1100": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.2039,
+              0.3098,
+              0.549
+            ],
+            "hex": "#344f8c"
+          }
+        },
+        "1200": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.1647,
+              0.2549,
+              0.4471
+            ],
+            "hex": "#2a4172"
+          }
+        },
+        "1300": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.1333,
+              0.2,
+              0.3569
+            ],
+            "hex": "#22335b"
+          }
+        },
+        "1400": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.098,
+              0.1529,
+              0.2706
+            ],
+            "hex": "#192745"
+          }
+        },
+        "1500": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.0706,
+              0.1059,
+              0.1882
+            ],
+            "hex": "#121b30"
+          }
+        },
+        "1600": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.0314,
+              0.0471,
+              0.0863
+            ],
+            "hex": "#080c16"
+          }
+        },
+        "200": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.9216,
+              0.9373,
+              0.9725
+            ],
+            "hex": "#ebeff8"
+          }
+        },
+        "300": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.8471,
+              0.8784,
+              0.949
+            ],
+            "hex": "#d8e0f2"
+          }
+        },
+        "400": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.7529,
+              0.8039,
+              0.9176
+            ],
+            "hex": "#c0cdea"
+          }
+        },
+        "500": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.6431,
+              0.7176,
+              0.8824
+            ],
+            "hex": "#a4b7e1"
+          }
+        },
+        "600": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.5294,
+              0.6275,
+              0.8431
+            ],
+            "hex": "#87a0d7"
+          }
+        },
+        "700": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.4431,
+              0.5569,
+              0.8157
+            ],
+            "hex": "#718ed0"
+          }
+        },
+        "800": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.3647,
+              0.498,
+              0.7882
+            ],
+            "hex": "#5d7fc9"
+          }
+        },
+        "900": {
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [
+              0.2902,
+              0.4353,
+              0.7647
+            ],
+            "hex": "#4a6fc3"
+          }
+        }
+      }
+    },
+    "semantic": {
+      "$type": "color",
+      "accent-color": {
+        "100": {
+          "$value": "{color.palette.blue.100}"
+        },
+        "1000": {
+          "$value": "{color.palette.blue.1000}"
+        },
+        "1100": {
+          "$value": "{color.palette.blue.1100}"
+        },
+        "1200": {
+          "$value": "{color.palette.blue.1200}"
+        },
+        "1300": {
+          "$value": "{color.palette.blue.1300}"
+        },
+        "1400": {
+          "$value": "{color.palette.blue.1400}"
+        },
+        "1500": {
+          "$value": "{color.palette.blue.1500}"
+        },
+        "1600": {
+          "$value": "{color.palette.blue.1600}"
+        },
+        "200": {
+          "$value": "{color.palette.blue.200}"
+        },
+        "300": {
+          "$value": "{color.palette.blue.300}"
+        },
+        "400": {
+          "$value": "{color.palette.blue.400}"
+        },
+        "500": {
+          "$value": "{color.palette.blue.500}"
+        },
+        "600": {
+          "$value": "{color.palette.blue.600}"
+        },
+        "700": {
+          "$value": "{color.palette.blue.700}"
+        },
+        "800": {
+          "$value": "{color.palette.blue.800}"
+        },
+        "900": {
+          "$value": "{color.palette.blue.900}"
+        }
+      },
+      "accent-subtle-background-color-default": {
+        "$value": "{color.semantic.accent-color.200}"
+      },
+      "icon-color-informative": {
+        "$value": "{color.palette.blue.800}"
+      },
+      "icon-color-negative": {
+        "$value": "{color.palette.red.800}"
+      },
+      "icon-color-neutral": {
+        "$value": "{color.palette.gray.500}"
+      },
+      "icon-color-notice": {
+        "$value": "{color.palette.orange.800}"
+      },
+      "icon-color-positive": {
+        "$value": "{color.palette.green.800}"
+      },
+      "informative-color": {
+        "100": {
+          "$value": "{color.palette.blue.100}"
+        },
+        "1000": {
+          "$value": "{color.palette.blue.1000}"
+        },
+        "1100": {
+          "$value": "{color.palette.blue.1100}"
+        },
+        "1200": {
+          "$value": "{color.palette.blue.1200}"
+        },
+        "1300": {
+          "$value": "{color.palette.blue.1300}"
+        },
+        "1400": {
+          "$value": "{color.palette.blue.1400}"
+        },
+        "1500": {
+          "$value": "{color.palette.blue.1500}"
+        },
+        "1600": {
+          "$value": "{color.palette.blue.1600}"
+        },
+        "200": {
+          "$value": "{color.palette.blue.200}"
+        },
+        "300": {
+          "$value": "{color.palette.blue.300}"
+        },
+        "400": {
+          "$value": "{color.palette.blue.400}"
+        },
+        "500": {
+          "$value": "{color.palette.blue.500}"
+        },
+        "600": {
+          "$value": "{color.palette.blue.600}"
+        },
+        "700": {
+          "$value": "{color.palette.blue.700}"
+        },
+        "800": {
+          "$value": "{color.palette.blue.800}"
+        },
+        "900": {
+          "$value": "{color.palette.blue.900}"
+        }
+      },
+      "informative-subtle-background-color-default": {
+        "$value": "{color.semantic.informative-color.200}"
+      },
+      "negative-color": {
+        "100": {
+          "$value": "{color.palette.red.100}"
+        },
+        "1000": {
+          "$value": "{color.palette.red.1000}"
+        },
+        "1100": {
+          "$value": "{color.palette.red.1100}"
+        },
+        "1200": {
+          "$value": "{color.palette.red.1200}"
+        },
+        "1300": {
+          "$value": "{color.palette.red.1300}"
+        },
+        "1400": {
+          "$value": "{color.palette.red.1400}"
+        },
+        "1500": {
+          "$value": "{color.palette.red.1500}"
+        },
+        "1600": {
+          "$value": "{color.palette.red.1600}"
+        },
+        "200": {
+          "$value": "{color.palette.red.200}"
+        },
+        "300": {
+          "$value": "{color.palette.red.300}"
+        },
+        "400": {
+          "$value": "{color.palette.red.400}"
+        },
+        "500": {
+          "$value": "{color.palette.red.500}"
+        },
+        "600": {
+          "$value": "{color.palette.red.600}"
+        },
+        "700": {
+          "$value": "{color.palette.red.700}"
+        },
+        "800": {
+          "$value": "{color.palette.red.800}"
+        },
+        "900": {
+          "$value": "{color.palette.red.900}"
+        }
+      },
+      "negative-subtle-background-color-default": {
+        "$value": "{color.semantic.negative-color.200}"
+      },
+      "notice-color": {
+        "100": {
+          "$value": "{color.palette.orange.100}"
+        },
+        "1000": {
+          "$value": "{color.palette.orange.1000}"
+        },
+        "1100": {
+          "$value": "{color.palette.orange.1100}"
+        },
+        "1200": {
+          "$value": "{color.palette.orange.1200}"
+        },
+        "1300": {
+          "$value": "{color.palette.orange.1300}"
+        },
+        "1400": {
+          "$value": "{color.palette.orange.1400}"
+        },
+        "1500": {
+          "$value": "{color.palette.orange.1500}"
+        },
+        "1600": {
+          "$value": "{color.palette.orange.1600}"
+        },
+        "200": {
+          "$value": "{color.palette.orange.200}"
+        },
+        "300": {
+          "$value": "{color.palette.orange.300}"
+        },
+        "400": {
+          "$value": "{color.palette.orange.400}"
+        },
+        "500": {
+          "$value": "{color.palette.orange.500}"
+        },
+        "600": {
+          "$value": "{color.palette.orange.600}"
+        },
+        "700": {
+          "$value": "{color.palette.orange.700}"
+        },
+        "800": {
+          "$value": "{color.palette.orange.800}"
+        },
+        "900": {
+          "$value": "{color.palette.orange.900}"
+        }
+      },
+      "notice-subtle-background-color-default": {
+        "$value": "{color.semantic.notice-color.200}"
+      },
+      "positive-color": {
+        "100": {
+          "$value": "{color.palette.green.100}"
+        },
+        "1000": {
+          "$value": "{color.palette.green.1000}"
+        },
+        "1100": {
+          "$value": "{color.palette.green.1100}"
+        },
+        "1200": {
+          "$value": "{color.palette.green.1200}"
+        },
+        "1300": {
+          "$value": "{color.palette.green.1300}"
+        },
+        "1400": {
+          "$value": "{color.palette.green.1400}"
+        },
+        "1500": {
+          "$value": "{color.palette.green.1500}"
+        },
+        "1600": {
+          "$value": "{color.palette.green.1600}"
+        },
+        "200": {
+          "$value": "{color.palette.green.200}"
+        },
+        "300": {
+          "$value": "{color.palette.green.300}"
+        },
+        "400": {
+          "$value": "{color.palette.green.400}"
+        },
+        "500": {
+          "$value": "{color.palette.green.500}"
+        },
+        "600": {
+          "$value": "{color.palette.green.600}"
+        },
+        "700": {
+          "$value": "{color.palette.green.700}"
+        },
+        "800": {
+          "$value": "{color.palette.green.800}"
+        },
+        "900": {
+          "$value": "{color.palette.green.900}"
+        }
+      },
+      "positive-subtle-background-color-default": {
+        "$value": "{color.semantic.positive-color.200}"
+      }
+    }
+  }
+}

@@ -1,0 +1,45 @@
+{
+  "description": "HashiCorp Helios (@hashicorp/design-system-tokens 6.0.1) core palette, HashiCorp product colors, typography, radii, elevation shadows, and light, dark (cds-g90), and darkest (cds-g100) themes.",
+  "modifiers": {
+    "theme": {
+      "contexts": {
+        "dark": [
+          {
+            "$ref": "dark.tokens.json"
+          }
+        ],
+        "darkest": [
+          {
+            "$ref": "darkest.tokens.json"
+          }
+        ],
+        "light": [
+          {
+            "$ref": "light.tokens.json"
+          }
+        ]
+      },
+      "default": "light",
+      "description": "Color theme (light, dark, or darkest)"
+    }
+  },
+  "name": "HashiCorp Helios Design System",
+  "resolutionOrder": [
+    {
+      "$ref": "#/sets/primitives"
+    },
+    {
+      "$ref": "#/modifiers/theme"
+    }
+  ],
+  "sets": {
+    "primitives": {
+      "sources": [
+        {
+          "$ref": "primitives.tokens.json"
+        }
+      ]
+    }
+  },
+  "version": "2025.10"
+}

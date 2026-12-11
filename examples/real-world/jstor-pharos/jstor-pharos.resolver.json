@@ -1,0 +1,19 @@
+{
+  "description": "JSTOR Pharos (@ithaka/pharos 14.27.1) academic editorial color palette, semantic color aliases, breakpoints, multi-layer elevation shadows, typography, radii, spacing, and transitions.",
+  "name": "JSTOR Pharos Design System",
+  "resolutionOrder": [
+    {
+      "$ref": "#/sets/base"
+    }
+  ],
+  "sets": {
+    "base": {
+      "sources": [
+        {
+          "$ref": "tokens.tokens.json"
+        }
+      ]
+    }
+  },
+  "version": "2025.10"
+}

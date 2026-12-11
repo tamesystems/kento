@@ -1,0 +1,45 @@
+{
+  "description": "Adobe Spectrum 2 (@adobe/spectrum-tokens 15.9.1) strict DTCG 2025.10 color palette, semantic aliases, layout dimensions, typography, and light, dark, and wireframe themes.",
+  "modifiers": {
+    "theme": {
+      "contexts": {
+        "dark": [
+          {
+            "$ref": "dark.tokens.json"
+          }
+        ],
+        "light": [
+          {
+            "$ref": "light.tokens.json"
+          }
+        ],
+        "wireframe": [
+          {
+            "$ref": "wireframe.tokens.json"
+          }
+        ]
+      },
+      "default": "light",
+      "description": "Spectrum 2 color theme (light, dark, or wireframe)"
+    }
+  },
+  "name": "Adobe Spectrum 2",
+  "resolutionOrder": [
+    {
+      "$ref": "#/sets/primitives"
+    },
+    {
+      "$ref": "#/modifiers/theme"
+    }
+  ],
+  "sets": {
+    "primitives": {
+      "sources": [
+        {
+          "$ref": "primitives.tokens.json"
+        }
+      ]
+    }
+  },
+  "version": "2025.10"
+}

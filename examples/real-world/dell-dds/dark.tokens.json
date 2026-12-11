@@ -1,0 +1,336 @@
+{
+  "$description": "Dell Design System dark theme semantic color tokens (with palette aliases).",
+  "color": {
+    "$type": "color",
+    "background": {
+      "brand-base-hover": {
+        "$value": "{color.palette.blue.60}"
+      },
+      "brand-base-pressed": {
+        "$value": "{color.palette.blue.70}"
+      },
+      "brand-base-rest": {
+        "$value": "{color.palette.blue.50}"
+      },
+      "brand-subtle-hover": {
+        "$value": "{color.palette.blue.80}"
+      },
+      "brand-subtle-pressed": {
+        "$value": "{color.palette.blue.70}"
+      },
+      "brand-subtle-rest": {
+        "$value": "{color.palette.blue.90}"
+      },
+      "error-base-hover": {
+        "$value": "{color.palette.red.60}"
+      },
+      "error-base-pressed": {
+        "$value": "{color.palette.red.70}"
+      },
+      "error-base-rest": {
+        "$value": "{color.palette.red.50}"
+      },
+      "error-subtle-hover": {
+        "$value": "{color.palette.red.80}"
+      },
+      "error-subtle-pressed": {
+        "$value": "{color.palette.red.70}"
+      },
+      "error-subtle-rest": {
+        "$value": "{color.palette.red.90}"
+      },
+      "info-base-hover": {
+        "$value": "{color.palette.blue.60}"
+      },
+      "info-base-pressed": {
+        "$value": "{color.palette.blue.70}"
+      },
+      "info-base-rest": {
+        "$value": "{color.palette.blue.50}"
+      },
+      "info-subtle-hover": {
+        "$value": "{color.palette.blue.80}"
+      },
+      "info-subtle-pressed": {
+        "$value": "{color.palette.blue.70}"
+      },
+      "info-subtle-rest": {
+        "$value": "{color.palette.blue.90}"
+      },
+      "neutral-base-hover": {
+        "$value": "{color.palette.slate.40}"
+      },
+      "neutral-base-pressed": {
+        "$value": "{color.palette.slate.45}"
+      },
+      "neutral-base-rest": {
+        "$value": "{color.palette.slate.30}"
+      },
+      "neutral-ghost-hover": {
+        "$value": {
+          "alpha": 0.2,
+          "colorSpace": "srgb",
+          "components": [
+            0.251,
+            0.3451,
+            0.4275
+          ],
+          "hex": "#40586d"
+        }
+      },
+      "neutral-ghost-pressed": {
+        "$value": {
+          "alpha": 0.3,
+          "colorSpace": "srgb",
+          "components": [
+            0.251,
+            0.3451,
+            0.4275
+          ],
+          "hex": "#40586d"
+        }
+      },
+      "neutral-ghost-rest": {
+        "$value": {
+          "alpha": 0,
+          "colorSpace": "srgb",
+          "components": [
+            0,
+            0,
+            0
+          ],
+          "hex": "#000000"
+        }
+      },
+      "neutral-subtle-hover": {
+        "$value": "{color.palette.slate.50}"
+      },
+      "neutral-subtle-pressed": {
+        "$value": "{color.palette.slate.45}"
+      },
+      "neutral-subtle-rest": {
+        "$value": "{color.palette.slate.60}"
+      },
+      "success-base-hover": {
+        "$value": "{color.palette.green.60}"
+      },
+      "success-base-pressed": {
+        "$value": "{color.palette.green.70}"
+      },
+      "success-base-rest": {
+        "$value": "{color.palette.green.50}"
+      },
+      "success-subtle-hover": {
+        "$value": "{color.palette.green.70}"
+      },
+      "success-subtle-pressed": {
+        "$value": "{color.palette.green.60}"
+      },
+      "success-subtle-rest": {
+        "$value": "{color.palette.green.90}"
+      },
+      "surface-drop-shadow": {
+        "$value": {
+          "alpha": 0.08,
+          "colorSpace": "srgb",
+          "components": [
+            0,
+            0,
+            0
+          ],
+          "hex": "#000000"
+        }
+      },
+      "surface-inactive": {
+        "$value": "{color.palette.slate.90}"
+      },
+      "surface-inverse": {
+        "$value": "{color.palette.neutral-white}"
+      },
+      "surface-neutral": {
+        "$value": "{color.palette.slate.80}"
+      },
+      "surface-overlay": {
+        "$value": {
+          "alpha": 0.4,
+          "colorSpace": "srgb",
+          "components": [
+            0.0549,
+            0.0549,
+            0.0549
+          ],
+          "hex": "#0e0e0e"
+        }
+      },
+      "surface-primary": {
+        "$value": "{color.palette.slate.80}"
+      },
+      "surface-secondary": {
+        "$value": "{color.palette.slate.70}"
+      },
+      "surface-strong": {
+        "$value": "{color.palette.slate.40}"
+      },
+      "surface-tertiary": {
+        "$value": "{color.palette.slate.60}"
+      },
+      "surface-transparent": {
+        "$value": {
+          "alpha": 0,
+          "colorSpace": "srgb",
+          "components": [
+            0,
+            0,
+            0
+          ],
+          "hex": "#000000"
+        }
+      },
+      "warning-base-hover": {
+        "$value": "{color.palette.yellow.60}"
+      },
+      "warning-base-pressed": {
+        "$value": "{color.palette.yellow.70}"
+      },
+      "warning-base-rest": {
+        "$value": "{color.palette.yellow.50}"
+      },
+      "warning-subtle-hover": {
+        "$value": "{color.palette.yellow.80}"
+      },
+      "warning-subtle-pressed": {
+        "$value": "{color.palette.yellow.70}"
+      },
+      "warning-subtle-rest": {
+        "$value": "{color.palette.yellow.90}"
+      }
+    },
+    "border": {
+      "brand-base": {
+        "$value": "{color.palette.blue.40}"
+      },
+      "brand-subtle": {
+        "$value": "{color.palette.blue.40}"
+      },
+      "error-base": {
+        "$value": "{color.palette.red.50}"
+      },
+      "error-subtle": {
+        "$value": "{color.palette.red.40}"
+      },
+      "focus-ring1": {
+        "$value": "{color.palette.slate.90}"
+      },
+      "focus-ring2": {
+        "$value": "{color.palette.blue.20}"
+      },
+      "inactive-base": {
+        "$value": "{color.palette.slate.60}"
+      },
+      "inactive-subtle": {
+        "$value": "{color.palette.slate.30}"
+      },
+      "info-base": {
+        "$value": "{color.palette.blue.40}"
+      },
+      "info-subtle": {
+        "$value": "{color.palette.blue.40}"
+      },
+      "neutral-base": {
+        "$value": "{color.palette.slate.40}"
+      },
+      "neutral-pale": {
+        "$value": "{color.palette.slate.20}"
+      },
+      "neutral-subtle": {
+        "$value": "{color.palette.slate.30}"
+      },
+      "success-base": {
+        "$value": "{color.palette.green.50}"
+      },
+      "success-subtle": {
+        "$value": "{color.palette.green.40}"
+      },
+      "warning-base": {
+        "$value": "{color.palette.yellow.50}"
+      },
+      "warning-subtle": {
+        "$value": "{color.palette.yellow.50}"
+      }
+    },
+    "text": {
+      "brand": {
+        "$value": "{color.palette.blue.60}"
+      },
+      "brand-hover": {
+        "$value": "{color.palette.blue.20}"
+      },
+      "brand-pressed": {
+        "$value": "{color.palette.blue.10}"
+      },
+      "brand-rest": {
+        "$value": "{color.palette.blue.30}"
+      },
+      "error-hover": {
+        "$value": "{color.palette.red.20}"
+      },
+      "error-pressed": {
+        "$value": "{color.palette.red.10}"
+      },
+      "error-rest": {
+        "$value": "{color.palette.red.30}"
+      },
+      "inactive": {
+        "$value": "{color.palette.gray.60}"
+      },
+      "info-hover": {
+        "$value": "{color.palette.blue.20}"
+      },
+      "info-pressed": {
+        "$value": "{color.palette.blue.10}"
+      },
+      "info-rest": {
+        "$value": "{color.palette.blue.30}"
+      },
+      "neutral": {
+        "$value": "{color.palette.neutral-black}"
+      },
+      "neutral-hover": {
+        "$value": "{color.palette.slate.20}"
+      },
+      "neutral-pressed": {
+        "$value": "{color.palette.slate.10}"
+      },
+      "neutral-rest": {
+        "$value": "{color.palette.slate.30}"
+      },
+      "primary": {
+        "$value": "{color.palette.slate.10}"
+      },
+      "secondary": {
+        "$value": "{color.palette.slate.20}"
+      },
+      "success-hover": {
+        "$value": "{color.palette.green.20}"
+      },
+      "success-pressed": {
+        "$value": "{color.palette.green.10}"
+      },
+      "success-rest": {
+        "$value": "{color.palette.green.30}"
+      },
+      "tertiary": {
+        "$value": "{color.palette.slate.30}"
+      },
+      "warning-hover": {
+        "$value": "{color.palette.yellow.20}"
+      },
+      "warning-pressed": {
+        "$value": "{color.palette.yellow.10}"
+      },
+      "warning-rest": {
+        "$value": "{color.palette.yellow.30}"
+      }
+    }
+  }
+}
