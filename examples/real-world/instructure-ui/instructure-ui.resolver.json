@@ -1,0 +1,38 @@
+{
+  "description": "Instructure UI (@instructure/ui-themes 11.7.11) with light, dark, canvas, and high-contrast accessibility themes, colors, spacing, breakpoints, shadows, radii, and typography.",
+  "modifiers": {
+    "theme": {
+      "contexts": {
+        "canvas": [
+          {
+            "$ref": "canvas.tokens.json"
+          }
+        ],
+        "dark": [
+          {
+            "$ref": "dark.tokens.json"
+          }
+        ],
+        "high-contrast": [
+          {
+            "$ref": "high-contrast.tokens.json"
+          }
+        ],
+        "light": [
+          {
+            "$ref": "light.tokens.json"
+          }
+        ]
+      },
+      "default": "light",
+      "description": "Instructure UI theme (light, dark, canvas, or high-contrast)"
+    }
+  },
+  "name": "Instructure UI Design System",
+  "resolutionOrder": [
+    {
+      "$ref": "#/modifiers/theme"
+    }
+  ],
+  "version": "2025.10"
+}

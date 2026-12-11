@@ -1,8 +1,9 @@
-//! Integration tests verifying Kento against all 20 real-world open-source design systems
+//! Integration tests verifying Kento against all 24 real-world open-source design systems
 //! under `examples/real-world/`:
-//! - 13 strict DTCG 2025.10 ports (Vercel Geist, Porsche v3, Red Hat RHDS, Visa Nova,
+//! - 17 strict DTCG 2025.10 ports (Vercel Geist, Porsche v3, Red Hat RHDS, Visa Nova,
 //!   Palantir Blueprint, Cisco Momentum, eBay Evo, Clarity Design System, `HashiCorp` Helios,
-//!   Workday Canvas, Adobe Spectrum 2, Dell Design System, JSTOR Pharos)
+//!   Workday Canvas, Adobe Spectrum 2, Dell Design System, JSTOR Pharos, Instructure UI,
+//!   USWDS, Salesforce Lightning, GOV.UK)
 //! - 7 verbatim `terrazzoapp/dtcg-examples` corpora (Adobe Spectrum, Apple HIG, Figma SDS,
 //!   GitHub Primer, IBM Carbon, Microsoft Fluent 2, Shopify Polaris).
 
@@ -349,6 +350,31 @@ const PORTED_BRANDS: &[PortedBrand] = &[
     PortedBrand {
         brand: "jstor-pharos",
         contexts: &[("", 100)],
+        has_dark_theme: false,
+    },
+    PortedBrand {
+        brand: "instructure-ui",
+        contexts: &[
+            ("light", 103),
+            ("dark", 103),
+            ("canvas", 103),
+            ("high-contrast", 103),
+        ],
+        has_dark_theme: true,
+    },
+    PortedBrand {
+        brand: "uswds",
+        contexts: &[("", 596)],
+        has_dark_theme: false,
+    },
+    PortedBrand {
+        brand: "salesforce-lightning",
+        contexts: &[("", 370)],
+        has_dark_theme: false,
+    },
+    PortedBrand {
+        brand: "govuk",
+        contexts: &[("", 120)],
         has_dark_theme: false,
     },
 ];

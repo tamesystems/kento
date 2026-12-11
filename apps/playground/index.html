@@ -820,6 +820,10 @@
                 <option value="brand:adobe-spectrum-2">Adobe Spectrum 2 (881 tokens)</option>
                 <option value="brand:dell-dds">Dell Design System (305 tokens)</option>
                 <option value="brand:jstor-pharos">JSTOR Pharos (100 tokens)</option>
+                <option value="brand:instructure-ui">Instructure UI (103 tokens · 4 themes)</option>
+                <option value="brand:uswds">USWDS (596 tokens)</option>
+                <option value="brand:salesforce-lightning">Salesforce Lightning (370 tokens)</option>
+                <option value="brand:govuk">GOV.UK Design System (120 tokens)</option>
               </optgroup>
               <optgroup label="Upstream Audit Corpus (Try kento fix!)">
                 <option value="brand:shopify-polaris">Shopify Polaris (67 tokens)</option>
@@ -1080,9 +1084,9 @@
     <div class="container">
       <div class="section-head">
         <div>
-          <h2>Verified against 20 real-world brands (8,456 tokens)</h2>
+          <h2>Verified against 24 real-world brands (9,645 tokens)</h2>
           <p class="section-sub">
-            13 strict DTCG 2025.10 ports extracted directly from official design systems plus 7 verbatim <code>terrazzoapp/dtcg-examples</code> audit corpora — tested on every commit. Click any brand to load it straight into the live WebAssembly playground above.
+            17 strict DTCG 2025.10 ports extracted directly from official design systems plus 7 verbatim <code>terrazzoapp/dtcg-examples</code> audit corpora — tested on every commit. Click any brand to load it straight into the live WebAssembly playground above.
           </p>
         </div>
       </div>
@@ -1203,6 +1207,38 @@
               <td><span class="pill-ok">0 errors</span></td>
               <td>Editorial palette, 5-level elevation shadows, typography &amp; motion</td>
               <td class="num"><button class="btn btn-sm load-brand" data-brand="brand:jstor-pharos">Try ↑</button></td>
+            </tr>
+            <tr>
+              <td><strong>Instructure UI</strong></td>
+              <td class="num">4</td>
+              <td class="num">103</td>
+              <td><span class="pill-ok">0 errors</span></td>
+              <td><code>light</code>, <code>dark</code>, <code>canvas</code> &amp; <code>high-contrast</code> themes + elevation</td>
+              <td class="num"><button class="btn btn-sm load-brand" data-brand="brand:instructure-ui">Try ↑</button></td>
+            </tr>
+            <tr>
+              <td><strong>U.S. Web Design System (USWDS)</strong></td>
+              <td class="num">2</td>
+              <td class="num">596</td>
+              <td><span class="pill-ok">0 errors</span></td>
+              <td>24 color families + vivid scales, theme aliases, 8px spacing &amp; type</td>
+              <td class="num"><button class="btn btn-sm load-brand" data-brand="brand:uswds">Try ↑</button></td>
+            </tr>
+            <tr>
+              <td><strong>Salesforce Lightning (SLDS)</strong></td>
+              <td class="num">1</td>
+              <td class="num">370</td>
+              <td><span class="pill-ok">0 errors</span></td>
+              <td>Official <code>--slds-g-*</code> global hooks: palettes, shadows, durations &amp; radii</td>
+              <td class="num"><button class="btn btn-sm load-brand" data-brand="brand:salesforce-lightning">Try ↑</button></td>
+            </tr>
+            <tr>
+              <td><strong>GOV.UK Design System</strong></td>
+              <td class="num">2</td>
+              <td class="num">120</td>
+              <td><span class="pill-ok">0 errors</span></td>
+              <td>Refreshed brand palette, 20 functional aliases, spacing &amp; GDS Transport</td>
+              <td class="num"><button class="btn btn-sm load-brand" data-brand="brand:govuk">Try ↑</button></td>
             </tr>
             <tr>
               <td><strong>Shopify Polaris</strong></td>

@@ -1,0 +1,19 @@
+{
+  "description": "Salesforce Lightning Design System (@salesforce-ux/design-system 2.264.3) global styling hooks (--slds-g-*): full color palettes, semantic link/surface/feedback colors, shadows, durations, spacing, sizing, radii, and typography.",
+  "name": "Salesforce Lightning Design System (SLDS)",
+  "resolutionOrder": [
+    {
+      "$ref": "#/sets/base"
+    }
+  ],
+  "sets": {
+    "base": {
+      "sources": [
+        {
+          "$ref": "tokens.tokens.json"
+        }
+      ]
+    }
+  },
+  "version": "2025.10"
+}

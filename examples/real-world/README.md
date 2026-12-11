@@ -1,8 +1,8 @@
 # Real-World Design System Corpus
 
-Twenty real-world design systems in DTCG 2025.10 format (`8,456` default-context tokens across `114` token files), combining:
+Twenty-four real-world design systems in DTCG 2025.10 format (`9,645` default-context tokens across `123` token files), combining:
 
-1. **13 strict DTCG 2025.10 ports (`4,475` tokens across `42` files)** converted directly from official upstream design system packages and stylesheets — passing `kento check` with **0 errors and 0 warnings** across every theme context.
+1. **17 strict DTCG 2025.10 ports (`5,664` tokens across `51` files)** converted directly from official upstream design system packages and stylesheets — passing `kento check` with **0 errors and 0 warnings** across every theme context.
 2. **7 verbatim upstream corpora (`3,981` tokens across `72` files)** vendored from [terrazzoapp/dtcg-examples](https://github.com/terrazzoapp/dtcg-examples) (`v1.1.3`, MIT licensed — see [`UPSTREAM-LICENSE`](UPSTREAM-LICENSE)) to test strict spec auditing, `--lenient` migration, and `kento fix` auto-upgrades.
 
 Every directory is self-contained and runs zero-config with `kento check` and `kento build`.
@@ -24,6 +24,10 @@ Every directory is self-contained and runs zero-config with `kento check` and `k
 | **[Adobe Spectrum 2](adobe-spectrum-2/)** | 4 | 881 | `theme`: `light`, `dark`, `wireframe` | [`@adobe/spectrum-tokens@15.9.1`](https://spectrum.adobe.com/foundations/color/colors) (Spectrum 2 color palette, semantic aliases, layout, typography & light/dark/wireframe themes) | Apache-2.0 |
 | **[Dell Design System](dell-dds/)** | 3 | 305 | `theme`: `light`, `dark` | [delldesignsystem.com](https://www.delldesignsystem.com/foundations/foundations-overview) (core color palette, sizes, spacing, radii, borders & light/dark semantic aliases) | Dell Design System |
 | **[JSTOR Pharos](jstor-pharos/)** | 1 | 100 | — | [`@ithaka/pharos@14.27.1`](https://pharos.jstor.org/design-tokens/overview) (editorial color palette, semantic aliases, breakpoints, 5-level multi-layer elevation shadows, typography, radii, spacing & transitions) | MIT |
+| **[Instructure UI](instructure-ui/)** | 4 | 103 | `theme`: `light`, `dark`, `canvas`, `high-contrast` | [`@instructure/ui-themes@11.7.11`](https://instructure.design/contrast) (`light`, `dark`, `canvas`, and WCAG high-contrast accessibility themes, elevation shadows, spacing, radii & stroke widths) | MIT |
+| **[U.S. Web Design System (USWDS)](uswds/)** | 2 | 596 | — | [`@uswds/uswds@3.14.0`](https://designsystem.digital.gov/design-tokens/) (full 24-family color system + vivid scales, semantic theme aliases, 8px spacing scale, breakpoints & typography) | Public Domain (CC0-1.0) |
+| **[Salesforce Lightning (SLDS)](salesforce-lightning/)** | 1 | 370 | — | [`@salesforce-ux/design-system@2.264.3`](https://www.lightningdesignsystem.com/2e1ef8501/p/655b28-color/b/76ba78) (official `--slds-g-*` global styling hooks: color palettes, semantic link/surface/feedback colors, shadows, durations, spacing, sizing, radii & typography) | BSD-3-Clause |
+| **[GOV.UK Design System](govuk/)** | 2 | 120 | — | [`govuk-frontend@6.6.0`](https://design-system.service.gov.uk/styles/) (refreshed brand colour palette, 20 functional colour aliases, spacing points, breakpoints, layout measurements & GDS Transport typography) | MIT |
 
 ## Verbatim `terrazzoapp/dtcg-examples` Audit Corpus
 
@@ -74,5 +78,5 @@ kento build --manifest examples/real-world/shopify-polaris
 ## Attribution & Licensing
 
 - **Verbatim upstream corpus:** [terrazzoapp/dtcg-examples](https://github.com/terrazzoapp/dtcg-examples) (`v1.1.3`), licensed under the MIT License (included verbatim in [`UPSTREAM-LICENSE`](UPSTREAM-LICENSE)).
-- **Ported design system token files:** Extracted from official published token packages (`@porsche-design-system/components-js`, `@rhds/tokens`, `@visa/nova-styles`, `@blueprintjs/colors` & `@blueprintjs/core`, `@momentum-design/tokens`, `@ebay/design-tokens`, `@cds/core`, `@hashicorp/design-system-tokens`, `@workday/canvas-tokens-web`, `@adobe/spectrum-tokens`, `@ithaka/pharos`) and the public Vercel Geist (`vercel.com/geist/colors`) and Dell Design System (`delldesignsystem.com`) stylesheets. No proprietary fonts, logos, icons, or brand assets are included.
+- **Ported design system token files:** Extracted from official published token packages (`@porsche-design-system/components-js`, `@rhds/tokens`, `@visa/nova-styles`, `@blueprintjs/colors` & `@blueprintjs/core`, `@momentum-design/tokens`, `@ebay/design-tokens`, `@cds/core`, `@hashicorp/design-system-tokens`, `@workday/canvas-tokens-web`, `@adobe/spectrum-tokens`, `@ithaka/pharos`, `@instructure/ui-themes`, `@uswds/uswds`, `@salesforce-ux/design-system`, `govuk-frontend`) and the public Vercel Geist (`vercel.com/geist/colors`) and Dell Design System (`delldesignsystem.com`) stylesheets. No proprietary fonts, logos, icons, or brand assets are included.
 - All brand names, trademarks, and design system token definitions belong to their respective authors.

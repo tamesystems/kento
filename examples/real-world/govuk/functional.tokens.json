@@ -1,0 +1,79 @@
+{
+  "$description": "GOV.UK Design System functional colour tokens referencing the GOV.UK colour palette.",
+  "color": {
+    "functional": {
+      "$type": "color",
+      "body-background": {
+        "$value": "{color.palette.white}"
+      },
+      "border": {
+        "$value": "{color.palette.black.tint-80}"
+      },
+      "brand": {
+        "$value": "{color.palette.blue.primary}"
+      },
+      "error": {
+        "$value": "{color.palette.red.primary}"
+      },
+      "focus": {
+        "$value": "{color.palette.yellow.primary}"
+      },
+      "focus-text": {
+        "$value": "{color.palette.black.primary}"
+      },
+      "hover": {
+        "$value": "{color.palette.black.tint-80}"
+      },
+      "input-border": {
+        "$value": "{color.palette.black.primary}"
+      },
+      "inverse-text": {
+        "$value": "{color.palette.white}"
+      },
+      "link": {
+        "$value": "{color.palette.blue.shade-10}"
+      },
+      "link-active": {
+        "$value": "{color.palette.black.primary}"
+      },
+      "link-hover": {
+        "$value": "{color.palette.blue.shade-50}"
+      },
+      "link-visited": {
+        "$value": "{color.palette.purple.primary}"
+      },
+      "print-text": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [
+            0,
+            0,
+            0
+          ],
+          "hex": "#000000"
+        }
+      },
+      "secondary-text": {
+        "$value": "{color.palette.black.tint-25}"
+      },
+      "success": {
+        "$value": "{color.palette.green.primary}"
+      },
+      "surface-background": {
+        "$value": "{color.palette.blue.tint-95}"
+      },
+      "surface-border": {
+        "$value": "{color.palette.blue.tint-50}"
+      },
+      "surface-text": {
+        "$value": "{color.palette.black.primary}"
+      },
+      "template-background": {
+        "$value": "{color.palette.blue.tint-95}"
+      },
+      "text": {
+        "$value": "{color.palette.black.primary}"
+      }
+    }
+  }
+}

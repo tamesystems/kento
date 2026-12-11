@@ -1,0 +1,29 @@
+{
+  "description": "U.S. Web Design System (@uswds/uswds 3.14.0) 24-family color system, semantic theme color aliases, 8px spacing scale, breakpoints, and typography tokens.",
+  "name": "U.S. Web Design System (USWDS)",
+  "resolutionOrder": [
+    {
+      "$ref": "#/sets/system"
+    },
+    {
+      "$ref": "#/sets/theme"
+    }
+  ],
+  "sets": {
+    "system": {
+      "sources": [
+        {
+          "$ref": "system.tokens.json"
+        }
+      ]
+    },
+    "theme": {
+      "sources": [
+        {
+          "$ref": "theme.tokens.json"
+        }
+      ]
+    }
+  },
+  "version": "2025.10"
+}

@@ -1,0 +1,203 @@
+{
+  "$description": "USWDS default semantic theme color tokens referencing the USWDS system color palette.",
+  "color": {
+    "theme": {
+      "$type": "color",
+      "accent": {
+        "cool": {
+          "$root": {
+            "$value": "{color.system.cyan.30v}"
+          },
+          "dark": {
+            "$value": "{color.system.blue-cool.40v}"
+          },
+          "darker": {
+            "$value": "{color.system.blue-cool.60v}"
+          },
+          "light": {
+            "$value": "{color.system.blue-cool.20v}"
+          },
+          "lighter": {
+            "$value": "{color.system.blue-cool.5v}"
+          }
+        },
+        "warm": {
+          "$root": {
+            "$value": "{color.system.orange.30v}"
+          },
+          "dark": {
+            "$value": "{color.system.orange.50v}"
+          },
+          "darker": {
+            "$value": "{color.system.orange.60}"
+          },
+          "light": {
+            "$value": "{color.system.orange.20v}"
+          },
+          "lighter": {
+            "$value": "{color.system.orange.10}"
+          }
+        }
+      },
+      "base": {
+        "$root": {
+          "$value": "{color.system.gray-cool.50}"
+        },
+        "dark": {
+          "$value": "{color.system.gray-cool.60}"
+        },
+        "darker": {
+          "$value": "{color.system.gray-cool.70}"
+        },
+        "darkest": {
+          "$value": "{color.system.gray.90}"
+        },
+        "ink": {
+          "$value": "{color.system.gray.90}"
+        },
+        "light": {
+          "$value": "{color.system.gray-cool.30}"
+        },
+        "lighter": {
+          "$value": "{color.system.gray-cool.10}"
+        },
+        "lightest": {
+          "$value": "{color.system.gray.5}"
+        }
+      },
+      "disabled": {
+        "$root": {
+          "$value": "{color.system.gray.50}"
+        },
+        "dark": {
+          "$value": "{color.system.gray.70}"
+        },
+        "darker": {
+          "$value": "{color.system.gray.90}"
+        },
+        "light": {
+          "$value": "{color.system.gray.40}"
+        },
+        "lighter": {
+          "$value": "{color.system.gray.20}"
+        }
+      },
+      "emergency": {
+        "$root": {
+          "$value": "{color.system.red-warm.60v}"
+        },
+        "dark": {
+          "$value": "{color.system.red-warm.80}"
+        }
+      },
+      "error": {
+        "$root": {
+          "$value": "{color.system.red-warm.50v}"
+        },
+        "dark": {
+          "$value": "{color.system.red.60v}"
+        },
+        "darker": {
+          "$value": "{color.system.red.70}"
+        },
+        "light": {
+          "$value": "{color.system.red-warm.30v}"
+        },
+        "lighter": {
+          "$value": "{color.system.red-warm.10}"
+        }
+      },
+      "info": {
+        "$root": {
+          "$value": "{color.system.cyan.30v}"
+        },
+        "dark": {
+          "$value": "{color.system.cyan.40v}"
+        },
+        "darker": {
+          "$value": "{color.system.blue-cool.60}"
+        },
+        "light": {
+          "$value": "{color.system.cyan.20}"
+        },
+        "lighter": {
+          "$value": "{color.system.cyan.5}"
+        }
+      },
+      "primary": {
+        "$root": {
+          "$value": "{color.system.blue.60v}"
+        },
+        "dark": {
+          "$value": "{color.system.blue-warm.70v}"
+        },
+        "darker": {
+          "$value": "{color.system.blue-warm.80v}"
+        },
+        "light": {
+          "$value": "{color.system.blue.30}"
+        },
+        "lighter": {
+          "$value": "{color.system.blue.10}"
+        },
+        "vivid": {
+          "$value": "{color.system.blue-warm.60v}"
+        }
+      },
+      "secondary": {
+        "$root": {
+          "$value": "{color.system.red.50}"
+        },
+        "dark": {
+          "$value": "{color.system.red.60v}"
+        },
+        "darker": {
+          "$value": "{color.system.red.70v}"
+        },
+        "light": {
+          "$value": "{color.system.red.30}"
+        },
+        "lighter": {
+          "$value": "{color.system.red-cool.10}"
+        },
+        "vivid": {
+          "$value": "{color.system.red-cool.50v}"
+        }
+      },
+      "success": {
+        "$root": {
+          "$value": "{color.system.green-cool.40v}"
+        },
+        "dark": {
+          "$value": "{color.system.green-cool.50v}"
+        },
+        "darker": {
+          "$value": "{color.system.green-cool.60v}"
+        },
+        "light": {
+          "$value": "{color.system.green-cool.20v}"
+        },
+        "lighter": {
+          "$value": "{color.system.green-cool.5}"
+        }
+      },
+      "warning": {
+        "$root": {
+          "$value": "{color.system.gold.20v}"
+        },
+        "dark": {
+          "$value": "{color.system.gold.30v}"
+        },
+        "darker": {
+          "$value": "{color.system.gold.50v}"
+        },
+        "light": {
+          "$value": "{color.system.yellow.10v}"
+        },
+        "lighter": {
+          "$value": "{color.system.yellow.5}"
+        }
+      }
+    }
+  }
+}

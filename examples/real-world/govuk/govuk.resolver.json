@@ -1,0 +1,29 @@
+{
+  "description": "GOV.UK Design System (govuk-frontend 6.6.0) refreshed brand colour palette, functional colour aliases, spacing points, breakpoints, layout measurements, and GDS Transport typography.",
+  "name": "GOV.UK Design System",
+  "resolutionOrder": [
+    {
+      "$ref": "#/sets/primitives"
+    },
+    {
+      "$ref": "#/sets/functional"
+    }
+  ],
+  "sets": {
+    "functional": {
+      "sources": [
+        {
+          "$ref": "functional.tokens.json"
+        }
+      ]
+    },
+    "primitives": {
+      "sources": [
+        {
+          "$ref": "primitives.tokens.json"
+        }
+      ]
+    }
+  },
+  "version": "2025.10"
+}
