@@ -4,6 +4,30 @@ All notable changes to Kento are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0] - 2026-12-10
+
+### Added
+
+- **8 New Built-In Targets (17 Total)**
+  - **Flutter / Dart (`flutter`)**: `Color(0xAARRGGBB)`, `double` (scaled by `rem_base`), `FontWeight`, `TextStyle`, `BoxShadow`, `Duration`, `Cubic`, plus multi-context `ThemeExtension<KentoTheme>` with `copyWith` & `lerp`.
+  - **SCSS / Sass (`scss`)**: `!default` variables with alias preservation, `$kento-tokens`, and multi-context `$kento-themes` map.
+  - **Android XML Resources (`android-xml`)**: `<color>`, `<dimen>` (`dp`/`sp`), `<integer>`, `<string>`, plus automatic `values-night/` and `values-<ctx>/` override files.
+  - **iOS Asset Catalog (`xcassets`)**: `Contents.json` + `<Name>.colorset/Contents.json` with native `display-p3` wide-gamut colors and automatic `luminosity: dark` / `contrast: high` appearances.
+  - **Tailwind CSS v3 Preset (`tailwind-v3`)**: typed `kentoPreset` (`theme.extend`) with optional `preserve_references` CSS variable bindings.
+  - **StyleX (`stylex`) & vanilla-extract (`vanilla-extract`)**: `stylex.defineVars` + `stylex.createTheme`, and `createThemeContract` + `createTheme` across all modifier contexts.
+  - **Bidirectional Tokens Studio Export (`tokens-studio` & `kento export tokens-studio`)**: multi-set JSON export (`$themes`, `$metadata.tokenSetOrder`) with full round-trip compatibility into `kento import tokens-studio`.
+- **Uniwind `@variant` Support on Tailwind v4 (`uniwind = true`)**: splits invariant tokens into `@theme` and emits all context-varying tokens inside `@layer theme { :root { @variant dark { … } @variant light { … } } }` (with `mode_selectors` and `gamut_fallbacks` support).
+- **Alpha-Composited WCAG 2.1 Contrast**:
+  - Added Porter-Duff `source-over` compositing (`ColorValue::composite_over`, `contrast_ratio_over`, WASM `compositeColor`, `checkColorContrast(fg, bg, over?)`).
+  - `[[tests.contrast]]` and MCP `check_contrast` automatically composite translucent foregrounds onto surfaces and support `over = "<surface.token>"` for translucent tonal fills painted over opaque surfaces.
+- **WASM CLI `-V` / `--version`** flag support in `@tamesystems/kento`.
+
+## [0.1.1] - 2026-12-10
+
+### Fixed
+
+- Normalized `@tamesystems/kento` `package.json` `bin` path (`bin/kento.mjs`) and enabled zero-secret GitHub Actions OIDC Trusted Publishing with Sigstore SLSA v1 provenance.
+
 ## [0.1.0] - 2026-12-10
 
 ### Added

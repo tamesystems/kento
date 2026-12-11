@@ -18,7 +18,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.1"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.98"
 license = "MIT OR Apache-2.0"
@@ -37,16 +37,16 @@ toml = "0.8"
 wasm-bindgen = "=0.2.130"
 wasmi = "2"
 
-kento-core = { version = "0.1.1", path = "crates/kento-core" }
-kento-color = { version = "0.1.1", path = "crates/kento-color" }
-kento-parser = { version = "0.1.1", path = "crates/kento-parser" }
-kento-resolver = { version = "0.1.1", path = "crates/kento-resolver" }
-kento-plugin = { version = "0.1.1", path = "crates/kento-plugin" }
-kento-plugin-wasm = { version = "0.1.1", path = "crates/kento-plugin-wasm" }
-kento-compiler = { version = "0.1.1", path = "crates/kento-compiler" }
-kento-wasm = { version = "0.1.1", path = "crates/kento-wasm" }
-kento-mcp = { version = "0.1.1", path = "crates/kento-mcp" }
-kento-lsp = { version = "0.1.1", path = "crates/kento-lsp" }
+kento-core = { version = "0.2.0", path = "crates/kento-core" }
+kento-color = { version = "0.2.0", path = "crates/kento-color" }
+kento-parser = { version = "0.2.0", path = "crates/kento-parser" }
+kento-resolver = { version = "0.2.0", path = "crates/kento-resolver" }
+kento-plugin = { version = "0.2.0", path = "crates/kento-plugin" }
+kento-plugin-wasm = { version = "0.2.0", path = "crates/kento-plugin-wasm" }
+kento-compiler = { version = "0.2.0", path = "crates/kento-compiler" }
+kento-wasm = { version = "0.2.0", path = "crates/kento-wasm" }
+kento-mcp = { version = "0.2.0", path = "crates/kento-mcp" }
+kento-lsp = { version = "0.2.0", path = "crates/kento-lsp" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
