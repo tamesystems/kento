@@ -639,6 +639,33 @@
     border-radius: 5px;
     color: #E2E8F0;
   }
+  a.module-card {
+    text-decoration: none;
+    transition: border-color 0.15s, background 0.15s;
+  }
+  a.module-card:hover {
+    border-color: var(--border-strong);
+    background: var(--surface-2);
+  }
+  a.module-card h3 {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  a.module-card .ext-arrow {
+    color: var(--vermilion);
+    font-size: 14px;
+    font-weight: 600;
+  }
+  .inline-link {
+    color: var(--fg);
+    text-decoration: underline;
+    text-decoration-color: var(--border-strong);
+    text-underline-offset: 3px;
+    transition: text-decoration-color 0.15s;
+  }
+  .inline-link:hover { text-decoration-color: var(--vermilion); }
 
   /* Footer */
   footer {
@@ -685,11 +712,11 @@
     </a>
     <div class="nav-links">
       <a href="#playground">Playground</a>
+      <a href="#dtcg">DTCG 2025.10</a>
       <a href="#benchmarks">Benchmarks</a>
       <a href="#features">Capabilities</a>
       <a href="#corpus">Corpus</a>
       <a href="./docs.html">Docs</a>
-      <a href="./playground.html">Fullscreen</a>
     </div>
     <div class="nav-actions">
       <a class="btn btn-sm" href="https://github.com/tamesystems/kento" target="_blank" rel="noreferrer">GitHub ↗</a>
@@ -705,7 +732,7 @@
       <h1>Design tokens, <span class="accent">locked in registration.</span></h1>
       <p class="hero-lead">
         A specification-first design token compiler in Rust and WebAssembly.
-        Validate DTCG 2025.10, auto-fix messy legacy token repos, and compile 9 platforms in milliseconds — zero config, zero Node runtime required.
+        Validate <a class="inline-link" href="#dtcg">DTCG 2025.10</a>, auto-fix messy legacy token repos, and compile 9 platforms in milliseconds — zero config, zero Node runtime required.
       </p>
 
       <div class="hero-cta">
@@ -839,6 +866,36 @@
             <iframe id="docs-frame" sandbox="allow-scripts" title="Generated HTML Token Catalog"></iframe>
           </div>
         </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- DTCG 2025.10 EXPLAINER -->
+  <section id="dtcg" class="block">
+    <div class="container">
+      <div class="section-head">
+        <div>
+          <h2>Built on DTCG 2025.10</h2>
+          <p class="section-sub">
+            <a class="inline-link" href="https://www.designtokens.org/TR/2025.10/" target="_blank" rel="noreferrer">DTCG 2025.10</a> is the first stable, vendor-neutral design token standard from the W3C Design Tokens Community Group. Instead of locking your design system into a proprietary Figma plugin or build-tool JSON dialect, you author tokens once across three interoperable modules and compile them everywhere.
+          </p>
+        </div>
+        <a class="btn btn-sm" href="https://www.designtokens.org/TR/2025.10/" target="_blank" rel="noreferrer">Read the Specification ↗</a>
+      </div>
+
+      <div class="features-grid">
+        <a class="feature-card module-card" href="https://www.designtokens.org/TR/2025.10/format/" target="_blank" rel="noreferrer">
+          <h3><span>Format Module</span><span class="ext-arrow">↗</span></h3>
+          <p>Defines <code>.tokens.json</code> files, <code>$value</code>, group <code>$type</code> inheritance, <code>$root</code> tokens, <code>$extends</code> deep-merge, <code>$deprecated</code> metadata, curly <code>{alias}</code> &amp; JSON Pointer <code>$ref</code> references, and all 13 primitive and composite token types.</p>
+        </a>
+        <a class="feature-card module-card" href="https://www.designtokens.org/TR/2025.10/color/" target="_blank" rel="noreferrer">
+          <h3><span>Color Module</span><span class="ext-arrow">↗</span></h3>
+          <p>Replaces ambiguous hex strings with structured color objects covering all 14 CSS Color 4 spaces (<code>oklch</code>, <code>display-p3</code>, <code>srgb</code>, <code>lab</code>, <code>rec2020</code>, …), missing <code>"none"</code> channels, explicit alpha, and 6-digit <code>#rrggbb</code> fallbacks.</p>
+        </a>
+        <a class="feature-card module-card" href="https://www.designtokens.org/TR/2025.10/resolver/" target="_blank" rel="noreferrer">
+          <h3><span>Resolver Module</span><span class="ext-arrow">↗</span></h3>
+          <p>Standardizes multi-theme, multi-brand, and multi-density token resolution via <code>.resolver.json</code> documents declaring <code>sets</code>, <code>modifiers</code>, <code>contexts</code>, and a deterministic <code>resolutionOrder</code>.</p>
+        </a>
       </div>
     </div>
   </section>
@@ -1096,6 +1153,7 @@
     </div>
     <div class="footer-links">
       <a href="https://github.com/tamesystems/kento" target="_blank" rel="noreferrer">GitHub</a>
+      <a href="https://www.designtokens.org/TR/2025.10/" target="_blank" rel="noreferrer">DTCG 2025.10 Spec ↗</a>
       <a href="./docs.html">Docs</a>
       <a href="./playground.html">Fullscreen Playground</a>
       <a href="#benchmarks">Benchmarks</a>
