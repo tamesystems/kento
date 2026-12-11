@@ -1019,3 +1019,202 @@ fn round6(v: f64) -> f64 {
 fn float_to_u8(v: f64) -> u8 {
     (v.clamp(0.0, 1.0) * 255.0).round() as u8
 }
+
+/// Exports a single- or multi-context DTCG 2025.10 token graph into Tokens Studio JSON
+/// (`{ global: { ... }, <context>: { ... }, $themes: [...], $metadata: { tokenSetOrder: [...] } }`).
+#[must_use]
+pub fn export_tokens_studio(
+    graph: &TokenGraph,
+    default_set: &str,
+    sets: &BTreeMap<String, BTreeMap<TokenPath, ResolvedToken>>,
+    preserve_references: bool,
+) -> Value {
+    let mut root = Map::new();
+    let mut set_order: Vec<Value> = Vec::new();
+    let mut themes: Vec<Value> = Vec::new();
+
+    // Always emit the default/base set first as "global" (or `default_set`).
+    let ordered_keys: Vec<String> = {
+        let mut keys = Vec::new();
+        if sets.contains_key(default_set) {
+            keys.push(default_set.to_owned());
+        }
+        for k in sets.keys() {
+            if k != default_set {
+                keys.push(k.clone());
+            }
+        }
+        keys
+    };
+
+    let base_tokens = sets.get(default_set);
+    for set_name in &ordered_keys {
+        let Some(tokens) = sets.get(set_name) else {
+            continue;
+        };
+        let is_base = set_name == default_set;
+        let mut set_obj = Map::new();
+
+        for (path, tok) in tokens {
+            if !is_base
+                && let Some(base) = base_tokens
+                && base.get(path).is_some_and(|bt| bt.value == tok.value)
+            {
+                continue;
+            }
+            let ts_val = if preserve_references
+                && is_base
+                && let Some(node) = graph.get(path)
+                && let TokenValue::Alias(target) = &node.value
+            {
+                Value::String(format!("{{{target}}}"))
+            } else {
+                resolved_token_to_tokens_studio_value(tok)
+            };
+
+            let mut entry = Map::new();
+            entry.insert("value".to_owned(), ts_val);
+            if let Some(ty) = tok.token_type {
+                entry.insert(
+                    "type".to_owned(),
+                    Value::String(tokens_studio_type_name(ty).to_owned()),
+                );
+            }
+            if let Some(desc) = &tok.description {
+                entry.insert("description".to_owned(), Value::String(desc.clone()));
+            }
+            insert_tokens_studio_entry(&mut set_obj, path.as_str(), Value::Object(entry));
+        }
+
+        if !set_obj.is_empty() || is_base {
+            root.insert(set_name.clone(), Value::Object(set_obj));
+            set_order.push(Value::String(set_name.clone()));
+
+            let mut selected = Map::new();
+            selected.insert(default_set.to_owned(), Value::String("enabled".to_owned()));
+            if !is_base {
+                selected.insert(set_name.clone(), Value::String("enabled".to_owned()));
+            }
+            themes.push(json!({
+                "id": format!("kento-theme-{set_name}"),
+                "name": set_name,
+                "selectedTokenSets": Value::Object(selected),
+            }));
+        }
+    }
+
+    if ordered_keys.len() > 1 {
+        root.insert("$themes".to_owned(), Value::Array(themes));
+    }
+    root.insert(
+        "$metadata".to_owned(),
+        json!({ "tokenSetOrder": set_order }),
+    );
+    Value::Object(root)
+}
+
+fn tokens_studio_type_name(ty: kento_core::TokenType) -> &'static str {
+    use kento_core::TokenType;
+    match ty {
+        TokenType::Color => "color",
+        TokenType::Dimension => "dimension",
+        TokenType::FontFamily => "fontFamilies",
+        TokenType::FontWeight => "fontWeights",
+        TokenType::Duration => "duration",
+        TokenType::CubicBezier => "cubicBezier",
+        TokenType::Number => "number",
+        TokenType::StrokeStyle => "strokeStyle",
+        TokenType::Border => "border",
+        TokenType::Transition => "transition",
+        TokenType::Shadow => "boxShadow",
+        TokenType::Gradient => "gradient",
+        TokenType::Typography => "typography",
+    }
+}
+
+fn resolved_token_to_tokens_studio_value(tok: &ResolvedToken) -> Value {
+    let Some(typed) = &tok.typed else {
+        return tok.value.clone();
+    };
+    match typed {
+        TypedValue::Color(c) => {
+            let [r, g, b] = c.to_srgb_gamut_mapped().unwrap_or([0.0, 0.0, 0.0]);
+            let r8 = float_to_u8(r);
+            let g8 = float_to_u8(g);
+            let b8 = float_to_u8(b);
+            let a8 = float_to_u8(c.alpha);
+            if a8 == 255 {
+                Value::String(format!("#{r8:02x}{g8:02x}{b8:02x}"))
+            } else {
+                Value::String(format!("#{r8:02x}{g8:02x}{b8:02x}{a8:02x}"))
+            }
+        }
+        TypedValue::Dimension(d) => {
+            let unit = match d.unit {
+                kento_core::DimensionUnit::Px => "px",
+                kento_core::DimensionUnit::Rem => "rem",
+            };
+            Value::String(format!("{}{unit}", d.value))
+        }
+        TypedValue::Duration(d) => {
+            let unit = match d.unit {
+                kento_core::DurationUnit::Ms => "ms",
+                kento_core::DurationUnit::S => "s",
+            };
+            Value::String(format!("{}{unit}", d.value))
+        }
+        TypedValue::FontFamily(ff) => match ff {
+            FontFamilyValue::Single(s) => Value::String(s.clone()),
+            FontFamilyValue::Stack(v) => Value::String(v.join(", ")),
+        },
+        TypedValue::FontWeight(fw) => Value::String(fw.to_numeric().to_string()),
+        TypedValue::Number(n) => json!(n),
+        _ => Value::String(crate::format_css_value(tok)),
+    }
+}
+
+fn insert_tokens_studio_entry(root: &mut Map<String, Value>, dot_path: &str, value: Value) {
+    let trimmed = dot_path.strip_suffix(".$root").unwrap_or(dot_path);
+    let segments: Vec<&str> = trimmed.split('.').filter(|s| !s.is_empty()).collect();
+    if segments.is_empty() {
+        return;
+    }
+
+    let mut cursor = root;
+    for (idx, seg) in segments.iter().enumerate() {
+        if idx + 1 == segments.len() {
+            cursor.insert((*seg).to_owned(), value);
+            return;
+        }
+        cursor = cursor
+            .entry((*seg).to_owned())
+            .or_insert_with(|| Value::Object(Map::new()))
+            .as_object_mut()
+            .expect("inserted group object");
+    }
+}
+
+/// Built-in Tokens Studio JSON export generator (`plugin = "tokens-studio"`).
+pub struct TokensStudioGenerator;
+
+impl Generator for TokensStudioGenerator {
+    fn name(&self) -> &'static str {
+        "tokens-studio"
+    }
+
+    fn generate(&self, ctx: &GenerateContext<'_>) -> Result<Vec<GeneratedFile>, PluginError> {
+        let mut sets = BTreeMap::new();
+        sets.insert("global".to_owned(), ctx.resolved.clone());
+        let payload =
+            export_tokens_studio(ctx.graph, "global", &sets, ctx.target.preserve_references);
+        let contents =
+            serde_json::to_string_pretty(&payload).map_err(|err| PluginError::Generation {
+                plugin: self.name().to_owned(),
+                message: err.to_string(),
+            })?;
+        Ok(vec![GeneratedFile {
+            path: ctx.target.output.clone(),
+            contents: format!("{contents}\n"),
+        }])
+    }
+}

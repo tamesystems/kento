@@ -9,16 +9,23 @@ import { fileURLToPath } from "node:url";
 import {
   buildProject,
   checkColorContrast,
+  compileAndroidXml,
   compileCss,
   compileDocs,
+  compileFlutter,
   compileKotlin,
   compileReactNative,
+  compileScss,
+  compileStylex,
   compileSwift,
   compileTailwind,
+  compileTailwindV3,
   compileTypeScript,
+  compileVanillaExtract,
   compositeColor,
   diffDocuments,
   exportFigma,
+  exportTokensStudio,
   fixDocument,
   formatDocument,
   importFigma,
@@ -164,6 +171,16 @@ test("browser/Figma single-file WASM API compiles CSS, TypeScript, React Native,
   assert.equal(figma.ok, true);
   assert.match(figma.output, /VARIABLE_ALIAS/);
 
+  assert.match(compileFlutter(v1).output, /abstract final class KentoTokens/);
+  assert.match(compileScss(v1, { preserveReferences: true }).output, /\$kento-tokens:/);
+  assert.match(compileAndroidXml(v1).output, /<resources>/);
+  assert.match(compileTailwindV3(v1).output, /export const kentoPreset/);
+  assert.match(compileStylex(v1).output, /stylex\.defineVars/);
+  assert.match(compileVanillaExtract(v1).output, /createThemeContract/);
+  const tsExport = exportTokensStudio(v1, { preserveReferences: true });
+  assert.equal(tsExport.ok, true);
+  assert.match(tsExport.output, /"tokenSetOrder"/);
+
   const importedFigma = importFigma(figma.output);
   assert.equal(importedFigma.ok, true);
   assert.ok(importedFigma.token_count >= 3);
@@ -283,6 +300,13 @@ test("npx kento CLI runs check, inspect, diff, lint, format --check, and init + 
     { encoding: "utf8" },
   );
   assert.match(figmaExportOut, /variableCollections/);
+
+  const tsExportOut = execFileSync(
+    process.execPath,
+    [cliBin, "export", "tokens-studio", "--manifest", exampleManifest],
+    { encoding: "utf8" },
+  );
+  assert.match(tsExportOut, /tokenSetOrder/);
 
   // Test `kento init` + `kento build` inside an isolated temp directory.
   const tmpDir = mkdtempSync(join(tmpdir(), "kento-npm-cli-"));

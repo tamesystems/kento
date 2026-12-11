@@ -3,17 +3,24 @@ import wasmInit, {
   checkColorContrast as wasmCheckColorContrast,
   checkColorContrastOver as wasmCheckColorContrastOver,
   checkProject as wasmCheckProject,
+  compileAndroidXml as wasmCompileAndroidXml,
   compileCss as wasmCompileCss,
   compileDocs as wasmCompileDocs,
+  compileFlutter as wasmCompileFlutter,
   compileKotlin as wasmCompileKotlin,
   compileReactNative as wasmCompileReactNative,
+  compileScss as wasmCompileScss,
+  compileStylex as wasmCompileStylex,
   compileSwift as wasmCompileSwift,
   compileTailwind as wasmCompileTailwind,
+  compileTailwindV3 as wasmCompileTailwindV3,
   compileTypeScript as wasmCompileTypeScript,
+  compileVanillaExtract as wasmCompileVanillaExtract,
   compositeColor as wasmCompositeColor,
   diffDocuments as wasmDiffDocuments,
   diffProjects as wasmDiffProjects,
   exportFigma as wasmExportFigma,
+  exportTokensStudio as wasmExportTokensStudio,
   fixDocument as wasmFixDocument,
   formatDocument as wasmFormatDocument,
   importFigma as wasmImportFigma,
@@ -185,6 +192,84 @@ export function exportFigma(tokens, options = {}) {
   ensureInitialized();
   return JSON.parse(
     wasmExportFigma(
+      toJsonString(tokens),
+      Boolean(options.preserveReferences ?? true),
+    ),
+  );
+}
+
+/**
+ * Compile DTCG 2025.10 tokens to Flutter / Dart constants.
+ * @param {string | Record<string, unknown>} tokens
+ */
+export function compileFlutter(tokens) {
+  ensureInitialized();
+  return JSON.parse(wasmCompileFlutter(toJsonString(tokens)));
+}
+
+/**
+ * Compile DTCG 2025.10 tokens to SCSS / Sass `!default` variables and `$kento-tokens` map.
+ * @param {string | Record<string, unknown>} tokens
+ * @param {{ preserveReferences?: boolean }} [options]
+ */
+export function compileScss(tokens, options = {}) {
+  ensureInitialized();
+  return JSON.parse(
+    wasmCompileScss(toJsonString(tokens), Boolean(options.preserveReferences)),
+  );
+}
+
+/**
+ * Compile DTCG 2025.10 tokens to Android XML `<resources>`.
+ * @param {string | Record<string, unknown>} tokens
+ */
+export function compileAndroidXml(tokens) {
+  ensureInitialized();
+  return JSON.parse(wasmCompileAndroidXml(toJsonString(tokens)));
+}
+
+/**
+ * Compile DTCG 2025.10 tokens to a Tailwind CSS v3 TypeScript preset.
+ * @param {string | Record<string, unknown>} tokens
+ * @param {{ preserveReferences?: boolean }} [options]
+ */
+export function compileTailwindV3(tokens, options = {}) {
+  ensureInitialized();
+  return JSON.parse(
+    wasmCompileTailwindV3(
+      toJsonString(tokens),
+      Boolean(options.preserveReferences),
+    ),
+  );
+}
+
+/**
+ * Compile DTCG 2025.10 tokens to Meta StyleX `defineVars`.
+ * @param {string | Record<string, unknown>} tokens
+ */
+export function compileStylex(tokens) {
+  ensureInitialized();
+  return JSON.parse(wasmCompileStylex(toJsonString(tokens)));
+}
+
+/**
+ * Compile DTCG 2025.10 tokens to vanilla-extract `createThemeContract` + `createTheme`.
+ * @param {string | Record<string, unknown>} tokens
+ */
+export function compileVanillaExtract(tokens) {
+  ensureInitialized();
+  return JSON.parse(wasmCompileVanillaExtract(toJsonString(tokens)));
+}
+
+/**
+ * Export DTCG 2025.10 tokens to Tokens Studio JSON.
+ * @param {string | Record<string, unknown>} tokens
+ * @param {{ preserveReferences?: boolean }} [options]
+ */
+export function exportTokensStudio(tokens, options = {}) {
+  ensureInitialized();
+  return JSON.parse(
+    wasmExportTokensStudio(
       toJsonString(tokens),
       Boolean(options.preserveReferences ?? true),
     ),

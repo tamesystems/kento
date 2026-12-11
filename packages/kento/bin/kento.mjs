@@ -14,6 +14,7 @@ import {
   checkProject,
   diffProjects,
   exportFigma,
+  exportTokensStudio,
   formatDocument,
   importFigma,
   importTokensStudio,
@@ -38,7 +39,7 @@ Usage:
   kento lint [--manifest <kento.toml>] [-c key=value ...] [--deny-warnings] [--format text|json|markdown]
   kento test [--manifest <kento.toml>] [-c key=value ...] [--format text|json|markdown]
   kento import <figma|tokens-studio> <input.json> [--out <dir>]
-  kento export figma [--manifest <kento.toml>] [-c key=value ...] [-o <file>]
+  kento export <figma|tokens-studio> [--manifest <kento.toml>] [-c key=value ...] [-o <file>]
   kento format [--manifest <kento.toml>] [--check]
 `;
 
@@ -575,8 +576,10 @@ function main() {
 
   if (command === "export") {
     const [target] = rest;
-    if (target !== "figma") {
-      throw new Error("Usage: kento export figma [--manifest <kento.toml>] [-o <file>]");
+    if (target !== "figma" && target !== "tokens-studio") {
+      throw new Error(
+        "Usage: kento export <figma|tokens-studio> [--manifest <kento.toml>] [-o <file>]",
+      );
     }
     const { manifestToml, files } = loadVirtualProject(flags.manifest);
     const resolved = resolveProject(manifestToml, files, contexts);
@@ -584,14 +587,18 @@ function main() {
       for (const d of resolved.diagnostics) console.error(formatDiagnostic(d));
       process.exit(1);
     }
-    // Reconstruct minimal flat token map or invoke buildProject with a synthetic figma target.
-    const figmaManifest = `${manifestToml}\n[targets.__figma_export]\nplugin = "figma"\noutput = "figma-variables.json"\ncontexts = true\npreserve_references = true\n`;
-    const built = buildProject(figmaManifest, files, contexts);
-    const figmaFile = built.files.find((f) => f.path.endsWith("figma-variables.json"));
-    if (!built.ok || !figmaFile) {
-      const fallback = exportFigma(JSON.stringify(resolved.tokens), { preserveReferences: false });
+    const outFile = target === "figma" ? "figma-variables.json" : "tokens-studio.json";
+    const label = target === "figma" ? "Figma Variables" : "Tokens Studio";
+    const exportManifest = `${manifestToml}\n[targets.__kento_export]\nplugin = "${target}"\noutput = "${outFile}"\ncontexts = true\npreserve_references = true\n`;
+    const built = buildProject(exportManifest, files, contexts);
+    const exportedFile = built.files.find((f) => f.path.endsWith(outFile));
+    if (!built.ok || !exportedFile) {
+      const fallback =
+        target === "figma"
+          ? exportFigma(JSON.stringify(resolved.tokens), { preserveReferences: false })
+          : exportTokensStudio(JSON.stringify(resolved.tokens), { preserveReferences: false });
       if (!fallback.ok) {
-        console.error("error: failed to export Figma Variables");
+        console.error(`error: failed to export ${label}`);
         process.exit(1);
       }
       if (flags.output) {
@@ -604,10 +611,10 @@ function main() {
     }
     if (flags.output) {
       mkdirSync(dirname(resolve(flags.output)), { recursive: true });
-      writeFileSync(flags.output, figmaFile.contents);
-      console.log(`Exported Figma Variables -> ${flags.output}`);
+      writeFileSync(flags.output, exportedFile.contents);
+      console.log(`Exported ${label} -> ${flags.output}`);
     } else {
-      process.stdout.write(figmaFile.contents);
+      process.stdout.write(exportedFile.contents);
     }
     return;
   }

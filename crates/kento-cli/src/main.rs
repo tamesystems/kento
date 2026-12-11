@@ -1,9 +1,9 @@
 use clap::{Parser, Subcommand, ValueEnum};
 use kento_compiler::{
     CheckOutput, FixChange, TokenChangeKind, WatchEngine, check_project, collect_watch_paths,
-    diff_snapshots, discover_project_json_files, export_figma_variables, fix_dtcg_str,
-    format_dtcg_str, generate_targets, import_figma_variables, import_tokens_studio, load_snapshot,
-    render_diff_markdown, render_html_catalog, render_lint_markdown,
+    diff_snapshots, discover_project_json_files, export_figma_variables, export_tokens_studio,
+    fix_dtcg_str, format_dtcg_str, generate_targets, import_figma_variables, import_tokens_studio,
+    load_snapshot, render_diff_markdown, render_html_catalog, render_lint_markdown,
     render_multi_context_html_catalog, render_test_markdown, run_project_lints, run_project_tests,
     snapshot_files, write_outputs,
 };
@@ -45,6 +45,7 @@ enum ImportSource {
 #[derive(Debug, Clone, Copy, ValueEnum)]
 enum ExportTarget {
     Figma,
+    TokensStudio,
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -263,9 +264,9 @@ enum Command {
         #[arg(short, long, default_value = ".")]
         out: PathBuf,
     },
-    /// Export resolved Kento tokens to an external design tool format (e.g. Figma Variables JSON).
+    /// Export resolved Kento tokens to an external design tool format (`figma` or `tokens-studio`).
     Export {
-        /// Target format (`figma`).
+        /// Target format (`figma` or `tokens-studio`).
         #[arg(value_enum)]
         target: ExportTarget,
         /// Optional path to `kento.toml`, directory, `.resolver.json`, or `.tokens.json` (auto-discovers if omitted).
@@ -1445,8 +1446,10 @@ fn run_export(
         return ExitCode::FAILURE;
     }
 
-    let ExportTarget::Figma = target;
-    let mut default_mode = "default".to_owned();
+    let mut default_mode = match target {
+        ExportTarget::Figma => "default".to_owned(),
+        ExportTarget::TokensStudio => "global".to_owned(),
+    };
     let mut modes = BTreeMap::new();
 
     if all_contexts
@@ -1477,11 +1480,20 @@ fn run_export(
         modes.insert(default_mode.clone(), output.resolved.clone());
     }
 
-    let payload = export_figma_variables(&output.graph, &default_mode, &modes, preserve_references);
+    let (label, payload) = match target {
+        ExportTarget::Figma => (
+            "Figma Variables",
+            export_figma_variables(&output.graph, &default_mode, &modes, preserve_references),
+        ),
+        ExportTarget::TokensStudio => (
+            "Tokens Studio",
+            export_tokens_studio(&output.graph, &default_mode, &modes, preserve_references),
+        ),
+    };
     let rendered = match serde_json::to_string_pretty(&payload) {
         Ok(s) => format!("{s}\n"),
         Err(err) => {
-            eprintln!("error: failed to serialize Figma JSON: {err}");
+            eprintln!("error: failed to serialize {label} JSON: {err}");
             return ExitCode::FAILURE;
         }
     };
@@ -1499,7 +1511,7 @@ fn run_export(
             return ExitCode::FAILURE;
         }
         println!(
-            "Exported Figma Variables ({} mode(s)) -> {}",
+            "Exported {label} ({} mode(s)) -> {}",
             modes.len(),
             path.display()
         );

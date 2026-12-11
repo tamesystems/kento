@@ -6,7 +6,7 @@
   </picture>
 </p>
 
-A specification-first compiler and toolchain for [DTCG 2025.10](https://www.designtokens.org/) design tokens. Define tokens once, validate them against the full spec, test contrast and theme parity in CI, and compile them into CSS, Tailwind v4, TypeScript, React Native, SwiftUI, Jetpack Compose, Figma Variables, and interactive documentation.
+A specification-first compiler and toolchain for [DTCG 2025.10](https://www.designtokens.org/) design tokens. Define tokens once, validate them against the full spec, test contrast and theme parity in CI, and compile them into 17 built-in targets: CSS, Tailwind v4 (+ Uniwind `@variant`), Tailwind v3, SCSS, StyleX, vanilla-extract, TypeScript, JSON, React Native, Flutter/Dart, SwiftUI, iOS `.xcassets`, Jetpack Compose, Android XML, Figma Variables, Tokens Studio, and interactive HTML docs.
 
 Written in Rust. Ships as a native CLI and a zero-dependency WebAssembly package (`@tamesystems/kento`) that runs in Node, Bun, browsers, and Figma plugins.
 
@@ -17,13 +17,13 @@ Written in Rust. Ships as a native CLI and a zero-dependency WebAssembly package
 - **Full DTCG 2025.10 compliance.** Parses Format (`$value`, `$type` inheritance, `$root`, `$extends`, `$deprecated`), all 14 Color spaces with CSS Color 4 OKLCH gamut mapping, and `.resolver.json` multi-context resolution (`sets`, `modifiers`, `contexts`, `resolutionOrder`), with exact `file:line:col` source spans for CLI, LSP, and GitHub Actions annotations.
 - **Fast at enterprise scale.** On Apple Silicon (release build), Kento parses 2,520 tokens in **14.5 ms**, resolves the graph in **3.2 ms**, computes a full semantic diff in **1.8 ms**, and compiles 6 platforms (CSS with `@supports` wide-gamut fallbacks, Tailwind v4, TypeScript, React Native, SwiftUI, and Kotlin Compose) in **24.4 ms**.
 - **Typed dependency graph, not flat JSON.** Every alias (`{color.blue}` and `{ "$ref": "#/..." }`) is tracked in a graph, so you can inspect lineage, measure blast radius before removing a primitive, and compute exact SemVer bumps.
-- **9 built-in platform targets with full production control.** Filter with `include`/`exclude` globs, add `prefix`/`strip_prefix`, split outputs per group (`split_by_group`), customize CSS mode selectors (`@media (prefers-color-scheme: dark)`), wrap in `@layer`, and emit progressive `@supports` sRGB fallbacks for wide-gamut colors.
+- **17 built-in platform targets with full production control.** Compile to CSS, Tailwind v4 (+ Uniwind `@variant`), Tailwind v3, SCSS, StyleX, vanilla-extract, TypeScript, JSON, React Native, Flutter/Dart (`ThemeExtension`), SwiftUI, iOS `.xcassets` (`display-p3` + dark appearances), Jetpack Compose, Android XML (`values/` + `values-night/`), Figma Variables, Tokens Studio, and HTML docs — with `include`/`exclude` globs, `prefix`/`strip_prefix`, `split_by_group`, custom `mode_selectors`, `@layer`, and progressive `@supports` wide-gamut fallbacks.
 - **Declarative tests & configurable lints.** Assert WCAG 2.1 contrast ratios and theme parity with `kento test`, and enforce `require_description`, `naming_case`, `no_raw_values_in`, `allowed_color_spaces`, and `max_alias_depth` right from `kento.toml`.
 - **Semantic diffs & PR impact comments.** Catch breaking removals and type changes before merge, compute suggested SemVer bumps, and post deduplicated Markdown PR reports with the bundled GitHub Action.
 - **Bidirectional Figma & Tokens Studio interop.** Import Figma Variables or legacy Tokens Studio exports into canonical DTCG 2025.10 in one command, or export multi-mode tokens straight back to Figma.
 - **Sandboxed `.wasm` plugins.** Extend Kento with custom generators or lint validators written in Rust (`kento-plugin-sdk`, zero `unsafe`) or any language targeting `wasm32-unknown-unknown`—executed with zero filesystem/network access, fuel metering, and optional SHA-256 pinning.
 - **Built for editors and AI agents.** Ships an LSP server (`kento lsp` + VS Code / Cursor extension) and a stdio MCP server (`kento mcp`) so coding agents query your real token graph instead of guessing hex codes.
-- **Battle-tested & property-fuzzed.** Verified on every commit by 16 conformance suites (68 deterministic tests + 32 Tear property/fuzz tests running 6,250 randomized inputs per pass), 7 real-world open-source design systems (`3,981` tokens across `72` files), pedantic native + `wasm32` Clippy (`-D warnings`), and end-to-end Node/WASM package tests.
+- **Battle-tested & property-fuzzed.** Verified on every commit by 18 conformance suites (71 deterministic tests + 35 Tear property/fuzz tests running 6,800 randomized inputs per pass), 7 real-world open-source design systems (`3,981` tokens across `72` files), pedantic native + `wasm32` Clippy (`-D warnings`), and end-to-end Node/WASM package tests.
 
 ## Install
 
@@ -292,7 +292,7 @@ Building from source, running the Tear property-based conformance suite, and wor
 | [`kento-plugin`](crates/kento-plugin) | Generator/validator traits and `kento_plugin_v1` WASM ABI wire types |
 | [`kento-plugin-sdk`](crates/kento-plugin-sdk) | Zero-`unsafe` Rust SDK (`kento_generator!`, `kento_validator!`) |
 | [`kento-plugin-wasm`](crates/kento-plugin-wasm) | Sandboxed, fuel-metered (`wasmi`) WASM host with SHA-256 verification |
-| [`kento-compiler`](crates/kento-compiler) | Compilation pipeline, 9 built-in targets, diff, test runner, lint, interop, docs, watch |
+| [`kento-compiler`](crates/kento-compiler) | Compilation pipeline, 17 built-in targets, diff, test runner, lint, interop, docs, watch |
 | [`kento-wasm`](crates/kento-wasm) | Portable `wasm-bindgen` WebAssembly & in-memory runtime (`wasm32-unknown-unknown`) |
 | [`kento-mcp`](crates/kento-mcp) | Model Context Protocol (MCP) JSON-RPC 2.0 server |
 | [`kento-lsp`](crates/kento-lsp) | Language Server Protocol (LSP) server |

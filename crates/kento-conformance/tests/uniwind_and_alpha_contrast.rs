@@ -355,6 +355,7 @@ fn uniwind_target_emits_theme_invariants_and_all_context_variants_identically_in
 }
 
 #[test]
+#[allow(clippy::too_many_lines)]
 fn alpha_composited_wcag_contrast_works_across_cli_wasm_and_mcp() {
     let dir = temp_project_dir("alpha-wcag");
     let (manifest_toml, files) = fixture_project_files();

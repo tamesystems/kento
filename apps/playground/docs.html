@@ -251,7 +251,7 @@
 
   <article class="prose">
     <h1>Documentation</h1>
-    <p class="lead">Everything you need to validate, fix, test, and compile DTCG 2025.10 design tokens across 9 platforms with Kento.</p>
+    <p class="lead">Everything you need to validate, fix, test, and compile DTCG 2025.10 design tokens across 17 built-in targets with Kento.</p>
 
     <section id="quickstart">
       <h2>Quickstart &amp; Zero-Config</h2>
@@ -328,6 +328,42 @@ plugin = "react-native"
 output = "dist/rn/tokens.ts"
 contexts = true
 rem_base = 16.0
+
+[targets.flutter]
+plugin = "flutter"
+output = "dist/flutter/kento_tokens.dart"
+contexts = true
+rem_base = 16.0
+
+[targets.scss]
+plugin = "scss"
+output = "dist/scss/_tokens.scss"
+contexts = true
+preserve_references = true
+
+[targets.android_xml]
+plugin = "android-xml"
+output = "dist/android/res/values/tokens.xml"
+contexts = true
+
+[targets.xcassets]
+plugin = "xcassets"
+output = "dist/ios/Colors.xcassets"
+contexts = true
+
+[targets.stylex]
+plugin = "stylex"
+output = "dist/stylex/tokens.stylex.ts"
+contexts = true
+
+[targets.vanilla_extract]
+plugin = "vanilla-extract"
+output = "dist/ve/tokens.css.ts"
+contexts = true
+
+[targets.tailwind_v3]
+plugin = "tailwind-v3"
+output = "dist/tw3/tailwind.preset.ts"
 
 [targets.swift]
 plugin = "swift"
@@ -457,8 +493,8 @@ const contrast = checkColorContrast(
       <table class="ref-table">
         <thead><tr><th>Layer</th><th>Coverage</th></tr></thead>
         <tbody>
-          <tr><td>DTCG 2025.10 conformance</td><td><strong>17 integration suites</strong> (<strong>70 deterministic tests</strong>) covering Format, all 14 Color spaces, alpha-composited WCAG contrast, Resolver contexts, all 9 output targets (including Uniwind <code>@variant</code>), LSP, MCP, interop, and real compiled <code>.wasm</code> plugins</td></tr>
-          <tr><td>Property &amp; adversarial fuzzing</td><td><strong>34 Tear (<code>tear-pbt</code>) property suites</strong> executing <strong>6,650 randomized inputs</strong> per run across gamut-mapping bounds, Porter-Duff alpha compositing, WCAG contrast monotonicity/symmetry, graph invariants, SemVer diff laws, span indexing, <code>kento fix</code> idempotency, and malformed/deeply nested JSON</td></tr>
+          <tr><td>DTCG 2025.10 conformance</td><td><strong>18 integration suites</strong> (<strong>71 deterministic tests</strong>) covering Format, all 14 Color spaces, alpha-composited WCAG contrast, Resolver contexts, all 17 built-in output targets (including Uniwind <code>@variant</code>, Flutter, SCSS, Android XML, iOS XCAssets, StyleX, vanilla-extract, Tailwind v3, and Tokens Studio), LSP, MCP, interop, and real compiled <code>.wasm</code> plugins</td></tr>
+          <tr><td>Property &amp; adversarial fuzzing</td><td><strong>35 Tear (<code>tear-pbt</code>) property suites</strong> executing <strong>6,800 randomized inputs</strong> per run across gamut-mapping bounds, Porter-Duff alpha compositing, WCAG contrast monotonicity/symmetry, multi-target totality, graph invariants, SemVer diff laws, span indexing, <code>kento fix</code> idempotency, and malformed/deeply nested JSON</td></tr>
           <tr><td>Real-world brand corpus</td><td><strong>7 open-source design systems</strong> (<strong>3,981 tokens</strong> across <strong>72 files</strong>: Adobe Spectrum, Apple HIG, Figma SDS, GitHub Primer, IBM Carbon, Microsoft Fluent 2, Shopify Polaris) checked in both strict and <code>--lenient</code> modes</td></tr>
           <tr><td>Cross-target CI gates</td><td><code>cargo fmt --check</code>, native + <code>wasm32-unknown-unknown</code> pedantic <code>clippy -D warnings</code>, full Rust workspace tests, and <code>@tamesystems/kento</code> Node/WASM end-to-end tests</td></tr>
         </tbody>

@@ -10,10 +10,11 @@ pub use project::{
 
 use kento_color::ColorValue;
 use kento_compiler::{
-    CssGenerator, DocsGenerator, FigmaGenerator, FixChange, KotlinGenerator, ReactNativeGenerator,
-    SwiftGenerator, TailwindGenerator, TypeScriptGenerator, diff_snapshots, fix_dtcg_str,
-    format_dtcg_str, import_figma_variables, import_tokens_studio, render_diff_markdown,
-    render_lint_markdown, render_test_markdown,
+    AndroidXmlGenerator, CssGenerator, DocsGenerator, FigmaGenerator, FixChange, FlutterGenerator,
+    KotlinGenerator, ReactNativeGenerator, ScssGenerator, StylexGenerator, SwiftGenerator,
+    TailwindGenerator, TailwindV3Generator, TokensStudioGenerator, TypeScriptGenerator,
+    VanillaExtractGenerator, diff_snapshots, fix_dtcg_str, format_dtcg_str, import_figma_variables,
+    import_tokens_studio, render_diff_markdown, render_lint_markdown, render_test_markdown,
 };
 use kento_core::{Diagnostic, Severity, TargetConfig, TokenPath};
 use kento_parser::parse_str;
@@ -321,6 +322,97 @@ pub fn export_figma_json(tokens_json: &str, preserve_references: bool) -> String
         "figma-variables.json",
         preserve_references,
         &FigmaGenerator,
+    )
+}
+
+/// Compiles a DTCG JSON string directly to Flutter / Dart constants.
+#[must_use]
+#[wasm_bindgen(js_name = compileFlutter)]
+pub fn compile_flutter_json(tokens_json: &str) -> String {
+    compile_single_target(
+        tokens_json,
+        "flutter",
+        "kento_tokens.dart",
+        false,
+        &FlutterGenerator,
+    )
+}
+
+/// Compiles a DTCG JSON string directly to SCSS / Sass `!default` variables and `$kento-tokens` map.
+#[must_use]
+#[wasm_bindgen(js_name = compileScss)]
+pub fn compile_scss_json(tokens_json: &str, preserve_references: bool) -> String {
+    compile_single_target(
+        tokens_json,
+        "scss",
+        "tokens.scss",
+        preserve_references,
+        &ScssGenerator,
+    )
+}
+
+/// Compiles a DTCG JSON string directly to Android XML `<resources>`.
+#[must_use]
+#[wasm_bindgen(js_name = compileAndroidXml)]
+pub fn compile_android_xml_json(tokens_json: &str) -> String {
+    compile_single_target(
+        tokens_json,
+        "android-xml",
+        "tokens.xml",
+        false,
+        &AndroidXmlGenerator,
+    )
+}
+
+/// Compiles a DTCG JSON string directly to a Tailwind CSS v3 TypeScript preset.
+#[must_use]
+#[wasm_bindgen(js_name = compileTailwindV3)]
+pub fn compile_tailwind_v3_json(tokens_json: &str, preserve_references: bool) -> String {
+    compile_single_target(
+        tokens_json,
+        "tailwind-v3",
+        "tailwind.preset.ts",
+        preserve_references,
+        &TailwindV3Generator,
+    )
+}
+
+/// Compiles a DTCG JSON string directly to Meta `StyleX` `defineVars` tokens.
+#[must_use]
+#[wasm_bindgen(js_name = compileStylex)]
+pub fn compile_stylex_json(tokens_json: &str) -> String {
+    compile_single_target(
+        tokens_json,
+        "stylex",
+        "tokens.stylex.ts",
+        false,
+        &StylexGenerator,
+    )
+}
+
+/// Compiles a DTCG JSON string directly to vanilla-extract `createThemeContract` + `createTheme`.
+#[must_use]
+#[wasm_bindgen(js_name = compileVanillaExtract)]
+pub fn compile_vanilla_extract_json(tokens_json: &str) -> String {
+    compile_single_target(
+        tokens_json,
+        "vanilla-extract",
+        "tokens.css.ts",
+        false,
+        &VanillaExtractGenerator,
+    )
+}
+
+/// Exports a DTCG JSON string to Tokens Studio JSON (`global` + `$metadata.tokenSetOrder`).
+#[must_use]
+#[wasm_bindgen(js_name = exportTokensStudio)]
+pub fn export_tokens_studio_json(tokens_json: &str, preserve_references: bool) -> String {
+    compile_single_target(
+        tokens_json,
+        "tokens-studio",
+        "tokens-studio.json",
+        preserve_references,
+        &TokensStudioGenerator,
     )
 }
 

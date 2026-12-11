@@ -3,10 +3,15 @@
 
 use kento_compiler::interop::export_figma_variables_with_base;
 use kento_compiler::{
-    CssGenerator, DeprecatedReferenceValidator, DocsGenerator, FigmaGenerator, JsonGenerator,
-    KotlinGenerator, ReactNativeGenerator, SwiftGenerator, TailwindGenerator, TestCaseResult,
-    TestReport, TypeScriptGenerator, diff_snapshots, evaluate_contrast_assertion, filter_resolved,
-    generate_context_stylesheet, react_native, run_configured_lint_rules, run_default_lints,
+    AndroidXmlGenerator, CssGenerator, DeprecatedReferenceValidator, DocsGenerator, FigmaGenerator,
+    FlutterGenerator, JsonGenerator, KotlinGenerator, ReactNativeGenerator, ScssGenerator,
+    StylexGenerator, SwiftGenerator, TailwindGenerator, TailwindV3Generator, TestCaseResult,
+    TestReport, TokensStudioGenerator, TypeScriptGenerator, VanillaExtractGenerator,
+    XcassetsGenerator, diff_snapshots, evaluate_contrast_assertion, export_tokens_studio,
+    filter_resolved, generate_context_stylesheet, generate_multi_context_android_xml,
+    generate_multi_context_scss, generate_multi_context_stylex,
+    generate_multi_context_vanilla_extract, generate_multi_context_xcassets, react_native,
+    render_multi_context_flutter, run_configured_lint_rules, run_default_lints,
     split_by_top_level_group, split_output_path,
 };
 use kento_core::{
@@ -368,6 +373,7 @@ pub fn build_project_json(manifest_toml: &str, files_json: &str, contexts_json: 
     .unwrap_or_default()
 }
 
+#[allow(clippy::too_many_lines)]
 fn generate_virtual_target(
     ctx: &GenerateContext<'_>,
     config: &Config,
@@ -404,6 +410,124 @@ fn generate_virtual_target(
         }
         "json" => JsonGenerator.generate(ctx),
         "typescript" => TypeScriptGenerator.generate(ctx),
+        "tailwind-v3" | "tailwindcss-v3" => TailwindV3Generator.generate(ctx),
+        "scss" | "sass" => {
+            if ctx.target.contexts
+                && let Some((resolver_str, doc)) = load_vfs_resolver(config, vfs)
+            {
+                Ok(vec![generate_multi_context_scss(
+                    ctx,
+                    &doc,
+                    active_contexts,
+                    |inputs| {
+                        resolve_document_in_memory(
+                            resolver_str,
+                            vfs,
+                            inputs,
+                            config.validation.strict,
+                        )
+                    },
+                )])
+            } else {
+                ScssGenerator.generate(ctx)
+            }
+        }
+        "stylex" => {
+            if ctx.target.contexts
+                && let Some((resolver_str, doc)) = load_vfs_resolver(config, vfs)
+            {
+                generate_multi_context_stylex(ctx, &doc, active_contexts, |inputs| {
+                    resolve_document_in_memory(resolver_str, vfs, inputs, config.validation.strict)
+                })
+                .map(|f| vec![f])
+            } else {
+                StylexGenerator.generate(ctx)
+            }
+        }
+        "vanilla-extract" => {
+            if ctx.target.contexts
+                && let Some((resolver_str, doc)) = load_vfs_resolver(config, vfs)
+            {
+                generate_multi_context_vanilla_extract(ctx, &doc, active_contexts, |inputs| {
+                    resolve_document_in_memory(resolver_str, vfs, inputs, config.validation.strict)
+                })
+                .map(|f| vec![f])
+            } else {
+                VanillaExtractGenerator.generate(ctx)
+            }
+        }
+        "flutter" | "dart" => {
+            if ctx.target.contexts
+                && let Some((resolver_str, _)) = load_vfs_resolver(config, vfs)
+            {
+                Ok(build_multi_context_flutter_vfs(
+                    ctx,
+                    resolver_str,
+                    vfs,
+                    active_contexts,
+                    config.validation.strict,
+                ))
+            } else {
+                FlutterGenerator.generate(ctx)
+            }
+        }
+        "android-xml" | "xml" => {
+            if ctx.target.contexts
+                && let Some((resolver_str, doc)) = load_vfs_resolver(config, vfs)
+            {
+                Ok(generate_multi_context_android_xml(
+                    ctx,
+                    &doc,
+                    active_contexts,
+                    |inputs| {
+                        resolve_document_in_memory(
+                            resolver_str,
+                            vfs,
+                            inputs,
+                            config.validation.strict,
+                        )
+                    },
+                ))
+            } else {
+                AndroidXmlGenerator.generate(ctx)
+            }
+        }
+        "xcassets" | "ios-xcassets" => {
+            if ctx.target.contexts
+                && let Some((resolver_str, doc)) = load_vfs_resolver(config, vfs)
+            {
+                Ok(generate_multi_context_xcassets(
+                    ctx,
+                    &doc,
+                    active_contexts,
+                    |inputs| {
+                        resolve_document_in_memory(
+                            resolver_str,
+                            vfs,
+                            inputs,
+                            config.validation.strict,
+                        )
+                    },
+                ))
+            } else {
+                XcassetsGenerator.generate(ctx)
+            }
+        }
+        "tokens-studio" => {
+            if ctx.target.contexts
+                && let Some((resolver_str, _)) = load_vfs_resolver(config, vfs)
+            {
+                Ok(build_multi_context_tokens_studio_vfs(
+                    ctx,
+                    resolver_str,
+                    vfs,
+                    active_contexts,
+                    config.validation.strict,
+                ))
+            } else {
+                TokensStudioGenerator.generate(ctx)
+            }
+        }
         "swift" | "swiftui" => SwiftGenerator.generate(ctx),
         "kotlin" | "compose" => KotlinGenerator.generate(ctx),
         "docs" | "documentation" | "html" => DocsGenerator.generate(ctx),
@@ -462,6 +586,109 @@ fn generate_virtual_target(
             err.to_string(),
         )),
     }
+}
+
+fn load_vfs_resolver<'a>(
+    config: &Config,
+    vfs: &'a BTreeMap<String, String>,
+) -> Option<(&'a str, ResolverDocument)> {
+    let rel = config.project.resolver.as_ref()?;
+    let raw = lookup_vfs(vfs, &rel.to_string_lossy())?;
+    let doc = ResolverDocument::parse_str(raw).ok()?;
+    Some((raw, doc))
+}
+
+fn build_multi_context_flutter_vfs(
+    base_ctx: &GenerateContext<'_>,
+    resolver_str: &str,
+    vfs: &BTreeMap<String, String>,
+    base_contexts: &BTreeMap<String, String>,
+    strict: bool,
+) -> Vec<GeneratedFile> {
+    let Ok(doc) = ResolverDocument::parse_str(resolver_str) else {
+        return FlutterGenerator.generate(base_ctx).unwrap_or_default();
+    };
+    let modifiers = doc.modifiers_in_order();
+    let Some((primary_mod_name, primary_mod)) = modifiers.first() else {
+        return FlutterGenerator.generate(base_ctx).unwrap_or_default();
+    };
+
+    let mut themes = BTreeMap::new();
+    for ctx_name in primary_mod.contexts.keys() {
+        let mut inputs = base_contexts.clone();
+        inputs.insert(primary_mod_name.clone(), ctx_name.clone());
+        let run = resolve_document_in_memory(resolver_str, vfs, &inputs, strict);
+        if !run
+            .diagnostics
+            .iter()
+            .any(|d| d.severity == Severity::Error)
+        {
+            let filtered = filter_resolved(&run.resolution.tokens, base_ctx.target);
+            themes.insert(ctx_name.clone(), filtered);
+        }
+    }
+    if themes.is_empty() {
+        return FlutterGenerator.generate(base_ctx).unwrap_or_default();
+    }
+    vec![GeneratedFile {
+        path: base_ctx.target.output.clone(),
+        contents: render_multi_context_flutter(
+            base_ctx.resolved,
+            &themes,
+            base_ctx.target.rem_base,
+        ),
+    }]
+}
+
+fn build_multi_context_tokens_studio_vfs(
+    base_ctx: &GenerateContext<'_>,
+    resolver_str: &str,
+    vfs: &BTreeMap<String, String>,
+    base_contexts: &BTreeMap<String, String>,
+    strict: bool,
+) -> Vec<GeneratedFile> {
+    let Ok(doc) = ResolverDocument::parse_str(resolver_str) else {
+        return TokensStudioGenerator.generate(base_ctx).unwrap_or_default();
+    };
+    let modifiers = doc.modifiers_in_order();
+    let Some((primary_mod_name, primary_mod)) = modifiers.first() else {
+        return TokensStudioGenerator.generate(base_ctx).unwrap_or_default();
+    };
+    let default_name = base_contexts
+        .get(primary_mod_name)
+        .or(primary_mod.default.as_ref())
+        .or_else(|| primary_mod.contexts.keys().next())
+        .cloned()
+        .unwrap_or_else(|| "global".to_owned());
+
+    let mut sets = BTreeMap::new();
+    for ctx_name in primary_mod.contexts.keys() {
+        let mut inputs = base_contexts.clone();
+        inputs.insert(primary_mod_name.clone(), ctx_name.clone());
+        let run = resolve_document_in_memory(resolver_str, vfs, &inputs, strict);
+        if !run
+            .diagnostics
+            .iter()
+            .any(|d| d.severity == Severity::Error)
+        {
+            let filtered = filter_resolved(&run.resolution.tokens, base_ctx.target);
+            sets.insert(ctx_name.clone(), filtered);
+        }
+    }
+    if sets.is_empty() {
+        return TokensStudioGenerator.generate(base_ctx).unwrap_or_default();
+    }
+    let payload = export_tokens_studio(
+        base_ctx.graph,
+        &default_name,
+        &sets,
+        base_ctx.target.preserve_references,
+    );
+    let contents = serde_json::to_string_pretty(&payload).unwrap_or_default();
+    vec![GeneratedFile {
+        path: base_ctx.target.output.clone(),
+        contents: format!("{contents}\n"),
+    }]
 }
 
 fn build_multi_context_rn_vfs(

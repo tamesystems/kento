@@ -199,6 +199,37 @@ export function exportFigma(
   options?: { preserveReferences?: boolean },
 ): CompileTextResponse;
 
+export function compileFlutter(
+  tokens: string | Record<string, unknown>,
+): CompileTextResponse;
+
+export function compileScss(
+  tokens: string | Record<string, unknown>,
+  options?: { preserveReferences?: boolean },
+): CompileTextResponse;
+
+export function compileAndroidXml(
+  tokens: string | Record<string, unknown>,
+): CompileTextResponse;
+
+export function compileTailwindV3(
+  tokens: string | Record<string, unknown>,
+  options?: { preserveReferences?: boolean },
+): CompileTextResponse;
+
+export function compileStylex(
+  tokens: string | Record<string, unknown>,
+): CompileTextResponse;
+
+export function compileVanillaExtract(
+  tokens: string | Record<string, unknown>,
+): CompileTextResponse;
+
+export function exportTokensStudio(
+  tokens: string | Record<string, unknown>,
+  options?: { preserveReferences?: boolean },
+): CompileTextResponse;
+
 export function importFigma(
   figmaPayload: string | Record<string, unknown>,
 ): ImportResponse;
