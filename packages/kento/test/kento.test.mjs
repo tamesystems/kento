@@ -18,6 +18,7 @@ import {
   compileTypeScript,
   diffDocuments,
   exportFigma,
+  fixDocument,
   formatDocument,
   importFigma,
   importTokensStudio,
@@ -111,6 +112,19 @@ test("browser/Figma single-file WASM API compiles CSS, TypeScript, React Native,
   const formatted = formatDocument(JSON.stringify(v1));
   assert.equal(formatted.ok, true);
   assert.ok(formatted.formatted.endsWith("\n"));
+
+  const fixed = fixDocument({
+    color: {
+      black: {
+        $type: "color",
+        $value: { colorSpace: "srgb", components: [0, 0, 0], alpha: 1, hex: "#000" },
+      },
+    },
+  });
+  assert.equal(fixed.ok, true);
+  assert.equal(fixed.changed, true);
+  assert.equal(fixed.changes.length, 1);
+  assert.match(fixed.formatted, /"#000000"/);
 
   const contrast = checkColorContrast(
     { colorSpace: "srgb", components: [1, 1, 1] },

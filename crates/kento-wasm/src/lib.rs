@@ -10,10 +10,10 @@ pub use project::{
 
 use kento_color::ColorValue;
 use kento_compiler::{
-    CssGenerator, DocsGenerator, FigmaGenerator, KotlinGenerator, ReactNativeGenerator,
-    SwiftGenerator, TailwindGenerator, TypeScriptGenerator, diff_snapshots, format_dtcg_str,
-    import_figma_variables, import_tokens_studio, render_diff_markdown, render_lint_markdown,
-    render_test_markdown,
+    CssGenerator, DocsGenerator, FigmaGenerator, FixChange, KotlinGenerator, ReactNativeGenerator,
+    SwiftGenerator, TailwindGenerator, TypeScriptGenerator, diff_snapshots, fix_dtcg_str,
+    format_dtcg_str, import_figma_variables, import_tokens_studio, render_diff_markdown,
+    render_lint_markdown, render_test_markdown,
 };
 use kento_core::{Diagnostic, Severity, TargetConfig, TokenPath};
 use kento_parser::parse_str;
@@ -36,6 +36,17 @@ struct FormatResponse {
     ok: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     formatted: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error: Option<String>,
+}
+
+#[derive(Serialize)]
+struct FixResponse {
+    ok: bool,
+    changed: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    formatted: Option<String>,
+    changes: Vec<FixChange>,
     #[serde(skip_serializing_if = "Option::is_none")]
     error: Option<String>,
 }
@@ -121,6 +132,37 @@ pub fn format_document_json(tokens_json: &str) -> String {
     serde_json::to_string(&resp).unwrap_or_else(|_| "{\"ok\":false}".to_owned())
 }
 
+/// Mechanically autofixes common real-world DTCG spec deviations in a token JSON document.
+#[must_use]
+#[wasm_bindgen(js_name = fixDocument)]
+pub fn fix_document_json(tokens_json: &str) -> String {
+    let resp = match fix_dtcg_str(tokens_json) {
+        Ok(res) => FixResponse {
+            ok: true,
+            changed: res.changed,
+            formatted: Some(res.formatted),
+            changes: res.changes,
+            error: None,
+        },
+        Err(err) => FixResponse {
+            ok: false,
+            changed: false,
+            formatted: None,
+            changes: Vec::new(),
+            error: Some(err.to_string()),
+        },
+    };
+    serde_json::to_string(&resp).unwrap_or_else(|_| "{\"ok\":false}".to_owned())
+}
+
+fn downgrade_lenient_unknown_type(diagnostics: &mut [Diagnostic]) {
+    for diag in diagnostics {
+        if diag.code == kento_core::DiagnosticCode::UnknownType {
+            diag.severity = Severity::Warning;
+        }
+    }
+}
+
 /// Compiles a DTCG JSON string directly to CSS custom properties.
 #[must_use]
 #[wasm_bindgen(js_name = compileCss)]
@@ -128,6 +170,7 @@ pub fn compile_css_json(tokens_json: &str, preserve_references: bool) -> String 
     let parsed = parse_str(tokens_json, None);
     let resolved = resolve_graph(&parsed.graph, false);
     let mut diagnostics = parsed.diagnostics;
+    downgrade_lenient_unknown_type(&mut diagnostics);
     diagnostics.extend(resolved.diagnostics);
 
     let has_err = diagnostics.iter().any(|d| d.severity == Severity::Error);
@@ -172,6 +215,7 @@ pub fn compile_typescript_json(tokens_json: &str) -> String {
     let parsed = parse_str(tokens_json, None);
     let resolved = resolve_graph(&parsed.graph, false);
     let mut diagnostics = parsed.diagnostics;
+    downgrade_lenient_unknown_type(&mut diagnostics);
     diagnostics.extend(resolved.diagnostics);
 
     let has_err = diagnostics.iter().any(|d| d.severity == Severity::Error);
@@ -361,6 +405,7 @@ fn compile_single_target<G: Generator>(
     let parsed = parse_str(tokens_json, None);
     let resolved = resolve_graph(&parsed.graph, false);
     let mut diagnostics = parsed.diagnostics;
+    downgrade_lenient_unknown_type(&mut diagnostics);
     diagnostics.extend(resolved.diagnostics);
 
     let has_err = diagnostics.iter().any(|d| d.severity == Severity::Error);

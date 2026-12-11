@@ -13,6 +13,7 @@
     --muted: #94a3b8;
     --accent: #3b82f6;
     --ok: #22c55e;
+    --warn: #f59e0b;
     --err: #ef4444;
   }
   * { box-sizing: border-box; }
@@ -26,13 +27,13 @@
     flex-direction: column;
   }
   header {
-    padding: 14px 20px;
+    padding: 12px 18px;
     border-bottom: 1px solid var(--border);
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    gap: 12px;
+    gap: 10px;
   }
   .brand { display: flex; align-items: baseline; gap: 10px; }
   .brand h1 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -0.02em; }
@@ -48,8 +49,20 @@
     cursor: pointer;
   }
   button.active { background: var(--accent); border-color: var(--accent); font-weight: 600; }
+  button.primary { background: #1d4ed8; border-color: #2563eb; font-weight: 600; }
+  button:hover { border-color: #475569; }
+  label.toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 12px;
+    color: var(--muted);
+    user-select: none;
+    cursor: pointer;
+  }
   .status { font-size: 12px; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--border); }
   .status.ok { color: var(--ok); border-color: rgba(34, 197, 94, 0.4); }
+  .status.warn { color: var(--warn); border-color: rgba(245, 158, 11, 0.45); }
   .status.err { color: var(--err); border-color: rgba(239, 68, 68, 0.4); }
   .workspace {
     flex: 1;
@@ -103,8 +116,9 @@
     padding: 8px 14px;
     font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
     font-size: 12px;
-    max-height: 120px;
+    max-height: 135px;
     overflow: auto;
+    white-space: pre-wrap;
   }
   @media (max-width: 900px) {
     .workspace { grid-template-columns: 1fr; grid-template-rows: 1fr 1fr; }
@@ -118,13 +132,28 @@
     <span>DTCG 2025.10 · Rust + WebAssembly (100% client-side)</span>
   </div>
   <div class="toolbar">
-    <label style="font-size:12px;color:var(--muted)">Input:</label>
+    <label style="font-size:12px;color:var(--muted)" for="preset">Preset:</label>
     <select id="preset">
-      <option value="dtcg">DTCG 2025.10 Tokens</option>
-      <option value="figma">Figma Variables JSON</option>
-      <option value="tokens-studio">Tokens Studio Legacy JSON</option>
+      <optgroup label="Starter & Imports">
+        <option value="dtcg">DTCG 2025.10 Starter</option>
+        <option value="figma">Figma Variables JSON</option>
+        <option value="tokens-studio">Tokens Studio Legacy JSON</option>
+      </optgroup>
+      <optgroup label="Real-World Open-Source Brands">
+        <option value="brand:shopify-polaris">Shopify Polaris (67 tokens)</option>
+        <option value="brand:figma-sds">Figma SDS (298 tokens)</option>
+        <option value="brand:microsoft-fluent">Microsoft Fluent 2 (179 tokens)</option>
+        <option value="brand:ibm-carbon">IBM Carbon (356 tokens)</option>
+        <option value="brand:github-primer">GitHub Primer (1,473 tokens)</option>
+        <option value="brand:adobe-spectrum">Adobe Spectrum (1,579 tokens)</option>
+      </optgroup>
     </select>
-    <button id="format-btn" type="button">Format DTCG</button>
+    <label class="toggle" title="Uncheck to enable lenient real-world migration mode">
+      <input id="strict-toggle" type="checkbox" checked />
+      Strict DTCG
+    </label>
+    <button id="fix-btn" class="primary" type="button" title="Run kento fix to auto-upgrade real-world quirks to strict DTCG 2025.10">Fix DTCG</button>
+    <button id="format-btn" type="button">Format</button>
     <span id="status" class="status">Loading WASM…</span>
   </div>
 </header>
@@ -238,6 +267,7 @@
     }, null, 2)
   };
 
+  const brandCache = new Map();
   const editor = document.getElementById("editor");
   const output = document.getElementById("output");
   const docsFrame = document.getElementById("docs-frame");
@@ -245,16 +275,22 @@
   const statusEl = document.getElementById("status");
   const countEl = document.getElementById("token-count");
   const presetEl = document.getElementById("preset");
+  const strictToggle = document.getElementById("strict-toggle");
   const inputLabel = document.getElementById("input-label");
   const tabs = Array.from(document.querySelectorAll("#target-tabs button"));
 
   let activeTarget = "css";
   let lastOutput = "";
+  let flashNote = "";
+
+  function isDtcgMode() {
+    return presetEl.value === "dtcg" || presetEl.value.startsWith("brand:");
+  }
 
   function toDtcgSource() {
     const mode = presetEl.value;
     const raw = editor.value;
-    if (mode === "dtcg") return { ok: true, dtcg: raw };
+    if (isDtcgMode()) return { ok: true, dtcg: raw };
     const res = mode === "figma" ? kento.importFigma(raw) : kento.importTokensStudio(raw);
     if (!res.ok) return { ok: false, error: res.error };
     const firstTokenFile = Object.entries(res.files).find(([k]) => k.endsWith(".tokens.json"));
@@ -263,6 +299,7 @@
   }
 
   function compileNow() {
+    const t0 = performance.now();
     const converted = toDtcgSource();
     if (!converted.ok) {
       statusEl.textContent = "Import error";
@@ -271,8 +308,9 @@
       return;
     }
 
-    const parsed = kento.parseAndResolve(converted.dtcg, { strict: true });
-    countEl.textContent = `${Object.keys(parsed.tokens ?? {}).length} tokens`;
+    const strict = strictToggle.checked;
+    const parsed = kento.parseAndResolve(converted.dtcg, { strict });
+    const tokenCount = Object.keys(parsed.tokens ?? {}).length;
 
     let res;
     switch (activeTarget) {
@@ -286,13 +324,35 @@
       case "docs": res = kento.compileDocs(converted.dtcg); break;
     }
 
-    const diags = res.diagnostics ?? [];
-    if (res.ok) {
-      statusEl.textContent = "Valid DTCG 2025.10";
+    const elapsedMs = (performance.now() - t0).toFixed(1);
+    countEl.textContent = `${tokenCount.toLocaleString()} tokens · ${elapsedMs}ms`;
+
+    const diags = parsed.diagnostics ?? [];
+    const errors = diags.filter((d) => d.severity === "error");
+    const warnings = diags.filter((d) => d.severity === "warning");
+
+    if (errors.length === 0 && warnings.length === 0) {
+      statusEl.textContent = `Valid DTCG 2025.10 · ${elapsedMs}ms`;
       statusEl.className = "status ok";
-      diagsEl.textContent = diags.length
-        ? diags.map((d) => `${d.severity}[${d.code}]: ${d.message}`).join("\n")
-        : "0 errors · 0 warnings";
+    } else if (errors.length === 0) {
+      statusEl.textContent = `Lenient OK · ${warnings.length} warn · ${elapsedMs}ms`;
+      statusEl.className = "status warn";
+    } else {
+      statusEl.textContent = `${errors.length} strict error(s) · ${elapsedMs}ms`;
+      statusEl.className = "status err";
+    }
+
+    const prefix = flashNote ? `${flashNote}\n` : "";
+    flashNote = "";
+    if (diags.length === 0) {
+      diagsEl.textContent = `${prefix}0 errors · 0 warnings`;
+    } else {
+      const preview = diags.slice(0, 40).map((d) => `${d.severity}[${d.code}]: ${d.message}`);
+      if (diags.length > 40) preview.push(`… and ${diags.length - 40} more diagnostics`);
+      diagsEl.textContent = prefix + preview.join("\n");
+    }
+
+    if (res && res.ok) {
       lastOutput = res.output ?? "";
       if (activeTarget === "docs") {
         output.style.display = "none";
@@ -303,11 +363,32 @@
         output.style.display = "block";
         output.textContent = lastOutput;
       }
-    } else {
-      statusEl.textContent = `${diags.length} error(s)`;
-      statusEl.className = "status err";
-      diagsEl.textContent = diags.map((d) => `${d.severity}[${d.code}]: ${d.message}`).join("\n");
     }
+  }
+
+  async function loadPreset(value) {
+    if (value.startsWith("brand:")) {
+      const brand = value.slice("brand:".length);
+      inputLabel.textContent = `${brand} (loading real-world tokens…)`;
+      if (!brandCache.has(brand)) {
+        const resp = await fetch(`./dist/presets/${brand}.json`);
+        if (!resp.ok) {
+          throw new Error(`Preset ${brand} not found. Run \`node apps/playground/scripts/build.mjs\`.`);
+        }
+        brandCache.set(brand, await resp.text());
+      }
+      editor.value = brandCache.get(brand);
+      inputLabel.textContent = `${brand} (real-world DTCG 2025.10 corpus — try "Fix DTCG" or toggle Strict)`;
+    } else {
+      editor.value = PRESETS[value];
+      inputLabel.textContent =
+        value === "dtcg"
+          ? "tokens.json (DTCG 2025.10)"
+          : value === "figma"
+            ? "figma-variables.json (auto-converted to DTCG 2025.10)"
+            : "tokens-studio.json (auto-upgraded to DTCG 2025.10)";
+    }
+    compileNow();
   }
 
   for (const btn of tabs) {
@@ -318,19 +399,33 @@
     });
   }
 
-  presetEl.addEventListener("change", () => {
-    editor.value = PRESETS[presetEl.value];
-    inputLabel.textContent =
-      presetEl.value === "dtcg"
-        ? "tokens.json (DTCG 2025.10)"
-        : presetEl.value === "figma"
-          ? "figma-variables.json (auto-converted to DTCG 2025.10)"
-          : "tokens-studio.json (auto-upgraded to DTCG 2025.10)";
-    compileNow();
+  presetEl.addEventListener("change", async () => {
+    try {
+      await loadPreset(presetEl.value);
+    } catch (err) {
+      statusEl.textContent = "Preset load failed";
+      statusEl.className = "status err";
+      diagsEl.textContent = String(err);
+    }
+  });
+
+  strictToggle.addEventListener("change", compileNow);
+
+  document.getElementById("fix-btn").addEventListener("click", () => {
+    if (!isDtcgMode()) return;
+    const fixed = kento.fixDocument(editor.value);
+    if (fixed.ok && fixed.changed && fixed.formatted) {
+      editor.value = fixed.formatted;
+      flashNote = `✓ kento fix applied ${fixed.changes.length} DTCG 2025.10 upgrade(s)`;
+      compileNow();
+    } else if (fixed.ok) {
+      flashNote = "✓ No mechanical fixes needed";
+      compileNow();
+    }
   });
 
   document.getElementById("format-btn").addEventListener("click", () => {
-    if (presetEl.value !== "dtcg") return;
+    if (!isDtcgMode()) return;
     const fmt = kento.formatDocument(editor.value);
     if (fmt.ok && fmt.formatted) {
       editor.value = fmt.formatted;
@@ -346,8 +441,7 @@
 
   try {
     await kento.init();
-    editor.value = PRESETS.dtcg;
-    compileNow();
+    await loadPreset("dtcg");
   } catch (err) {
     statusEl.textContent = "WASM load failed";
     statusEl.className = "status err";

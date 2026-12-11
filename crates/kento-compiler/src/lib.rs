@@ -4,6 +4,7 @@
 pub mod diff;
 pub mod docs;
 pub mod filter;
+pub mod fix;
 pub mod format;
 pub mod interop;
 pub mod kotlin;
@@ -27,6 +28,7 @@ pub use filter::{
     filter_resolved, glob_match, matches_target_filters, split_by_top_level_group,
     split_output_path, transform_token_path_str,
 };
+pub use fix::{FixChange, FixDocumentResult, fix_dtcg_str};
 pub use format::{canonicalize_json, format_dtcg_str};
 pub use interop::{
     FigmaGenerator, ImportedProject, InteropError, export_figma_variables, import_figma_variables,

@@ -2,10 +2,11 @@
 //! vendored under `examples/real-world/` (Adobe Spectrum, Apple HIG, Figma SDS, GitHub Primer,
 //! IBM Carbon, Microsoft Fluent 2, and Shopify Polaris).
 
-use kento_compiler::{check_project, generate_targets};
+use kento_compiler::{check_project, discover_project_json_files, fix_dtcg_str, generate_targets};
 use kento_core::{Config, DiagnosticCode, Severity};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use tear_pbt::prelude::*;
 
 fn real_world_dir(brand: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -193,4 +194,133 @@ fn apple_hig_catches_upstream_broken_aliases_even_in_lenient_mode() {
         .count();
     assert_eq!(unresolved, 11);
     assert_eq!(lenient.error_count(), 11);
+}
+
+#[test]
+fn kento_fix_upgrades_figma_sds_and_microsoft_fluent_to_zero_strict_errors() {
+    struct FixCase {
+        brand: &'static str,
+        contexts: &'static [(&'static str, &'static str)],
+        expected_errors_after_fix: usize,
+    }
+
+    let cases = [
+        FixCase {
+            brand: "figma-sds",
+            contexts: &[],
+            expected_errors_after_fix: 0,
+        },
+        FixCase {
+            brand: "microsoft-fluent",
+            contexts: &[("theme", "default")],
+            expected_errors_after_fix: 0,
+        },
+        FixCase {
+            brand: "ibm-carbon",
+            contexts: &[("breakpoint", "md")],
+            expected_errors_after_fix: 3, // only 3 fluidSpacing `vw` tokens remain non-spec
+        },
+    ];
+
+    let tmp_root = std::env::temp_dir().join(format!("kento-fix-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp_root);
+
+    for case in cases {
+        let brand = case.brand;
+        let src_dir = real_world_dir(brand);
+        let dst_dir = tmp_root.join(brand);
+        std::fs::create_dir_all(&dst_dir).expect("mkdir");
+        for entry in std::fs::read_dir(&src_dir).expect("readdir") {
+            let entry = entry.expect("entry");
+            if entry.file_type().expect("ft").is_file() {
+                std::fs::copy(entry.path(), dst_dir.join(entry.file_name())).expect("copy");
+            }
+        }
+
+        let (config, base_dir) = Config::load_or_discover(Some(&dst_dir)).expect(brand);
+        let files = discover_project_json_files(&config, &base_dir);
+        let mut total_fixes = 0usize;
+        for file in &files {
+            let raw = std::fs::read_to_string(file).expect("read");
+            let res = fix_dtcg_str(&raw).expect("fix");
+            if res.changed {
+                total_fixes += res.changes.len();
+                // Idempotency check on every real-world fixed file.
+                let second = fix_dtcg_str(&res.formatted).expect("re-fix");
+                assert!(
+                    !second.changed,
+                    "{brand} {} was not idempotent",
+                    file.display()
+                );
+                std::fs::write(file, &res.formatted).expect("write");
+            }
+        }
+        assert!(total_fixes > 0, "{brand} should apply fixes");
+
+        // Re-check in STRICT DTCG 2025.10 mode!
+        let strict_after = check_project(&config, &base_dir, &ctx_map(case.contexts)).expect(brand);
+        assert_eq!(
+            strict_after.error_count(),
+            case.expected_errors_after_fix,
+            "{brand} strict errors after fix: {:?}",
+            strict_after.diagnostics
+        );
+    }
+
+    let _ = std::fs::remove_dir_all(&tmp_root);
+}
+
+#[tear_pbt::test(runs = 150)]
+fn tear_fix_dtcg_str_is_idempotent_on_messy_tokens() {
+    property(
+        (
+            r#gen::u8_range(0..=15),
+            r#gen::u8_range(0..=15),
+            r#gen::u8_range(0..=15),
+            r#gen::i32_range(-10..=100),
+            r#gen::bool(),
+        ),
+        |_cx, (r, g, b, spacing, use_legacy_hex)| {
+            let short_hex = format!("#{r:x}{g:x}{b:x}");
+            let color_val = if use_legacy_hex {
+                serde_json::json!(short_hex)
+            } else {
+                serde_json::json!({
+                    "colorSpace": "srgb",
+                    "components": [f64::from(r) / 15.0, f64::from(g) / 15.0, f64::from(b) / 15.0],
+                    "alpha": 1.0,
+                    "hex": short_hex,
+                })
+            };
+            let doc = serde_json::json!({
+                "brand": {
+                    "primary": {
+                        "$type": "color",
+                        "$value": color_val,
+                    },
+                    "zero": {
+                        "$type": "dimension",
+                        "$value": { "value": 0, "unit": "" },
+                    },
+                    "body": {
+                        "$type": "typography",
+                        "$value": {
+                            "fontFamily": "Inter",
+                            "fontSize": { "value": 16, "unit": "px" },
+                            "fontWeight": 400,
+                            "letterSpacing": spacing,
+                            "lineHeight": { "value": 24, "unit": "px" },
+                            "WebkitFontSmoothing": "antialiased",
+                        },
+                    },
+                }
+            });
+            let first = fix_dtcg_str(&doc.to_string()).expect("first fix");
+            prop_assert!(first.changed);
+            let second = fix_dtcg_str(&first.formatted).expect("second fix");
+            prop_assert!(!second.changed);
+            prop_assert_eq!(first.formatted, second.formatted);
+        },
+    )
+    .check();
 }

@@ -212,9 +212,27 @@ export function diffDocuments(
   head: string | Record<string, unknown>,
 ): SemanticDiff;
 
+export interface FixChange {
+  token_path: string;
+  rule: string;
+  description: string;
+}
+
+export interface FixResponse {
+  ok: boolean;
+  changed: boolean;
+  formatted?: string;
+  changes: FixChange[];
+  error?: string;
+}
+
 export function formatDocument(
   tokens: string | Record<string, unknown>,
 ): FormatResponse;
+
+export function fixDocument(
+  tokens: string | Record<string, unknown>,
+): FixResponse;
 
 export function checkColorContrast(
   foreground: string | DtcgColor,

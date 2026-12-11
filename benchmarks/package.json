@@ -1,0 +1,13 @@
+{
+  "name": "kento-benchmarks",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "bench": "node ./run.mjs"
+  },
+  "devDependencies": {
+    "@terrazzo/cli": "^2.0.0-alpha.14",
+    "@terrazzo/plugin-css": "^2.0.0-alpha.14",
+    "style-dictionary": "^4.3.3"
+  }
+}

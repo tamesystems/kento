@@ -9,6 +9,10 @@ examples/*/dist
 examples/real-world/*/dist
 packages/kento/dist
 packages/kento/node_modules
+apps/playground/dist
+benchmarks/node_modules
+benchmarks/package-lock.json
+benchmarks/.tmp
 editors/vscode/dist
 editors/vscode/node_modules
 *.vsix

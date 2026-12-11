@@ -12,6 +12,7 @@ import wasmInit, {
   diffDocuments as wasmDiffDocuments,
   diffProjects as wasmDiffProjects,
   exportFigma as wasmExportFigma,
+  fixDocument as wasmFixDocument,
   formatDocument as wasmFormatDocument,
   importFigma as wasmImportFigma,
   importTokensStudio as wasmImportTokensStudio,
@@ -223,6 +224,15 @@ export function diffDocuments(base, head) {
 export function formatDocument(tokens) {
   ensureInitialized();
   return JSON.parse(wasmFormatDocument(toJsonString(tokens)));
+}
+
+/**
+ * Mechanically autofix real-world DTCG spec deviations in a token JSON document.
+ * @param {string | Record<string, unknown>} tokens
+ */
+export function fixDocument(tokens) {
+  ensureInitialized();
+  return JSON.parse(wasmFixDocument(toJsonString(tokens)));
 }
 
 /**

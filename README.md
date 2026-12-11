@@ -133,6 +133,7 @@ not_deprecated = true
 
 ```sh
 kento check                                  # validate DTCG 2025.10 schema, colors, and aliases
+kento fix                                    # auto-upgrade legacy/messy tokens to strict DTCG 2025.10
 kento test                                   # run contrast, contract, and multi-context parity assertions
 kento build                                  # compile all configured targets
 kento watch                                  # rebuild automatically when token files change
@@ -215,6 +216,19 @@ plugins = ["./plugins/naming_policy.wasm"]
 
 See [`examples/plugins/scss-generator`](examples/plugins/scss-generator), [`examples/plugins/naming-policy`](examples/plugins/naming-policy), and the 7-brand real-world corpus in [`examples/real-world`](examples/real-world) (Adobe Spectrum, Apple HIG, Figma SDS, GitHub Primer, IBM Carbon, Microsoft Fluent 2, and Shopify Polaris).
 
+## Performance
+
+Measured on Apple M3 (`darwin/arm64`, median of 7 cold CLI runs, single CSS target — reproduce with [`benchmarks/run.mjs`](benchmarks/run.mjs)):
+
+| Corpus | Tokens | Kento CLI (Rust) | Kento WASM (Node) | Terrazzo `2.11.0` | Style Dictionary `4.4.0` |
+| :--- | ---: | ---: | ---: | ---: | ---: |
+| Shopify Polaris | 67 | **2.3ms** | 1.4ms | 152.8ms | 111.4ms |
+| Figma SDS | 298 | **3.2ms** | 4.2ms | 193.2ms | 125.6ms |
+| GitHub Primer | 1,473 | **17.2ms** | 35.5ms | — | 299.3ms |
+| Stress Corpus | 2,500 | **12.9ms** | 23.4ms | 536.8ms | 210.1ms |
+
+See [`benchmarks/README.md`](benchmarks/README.md) for methodology and multi-context timings.
+
 ## CLI Reference
 
 ```text
@@ -226,6 +240,7 @@ kento test       Run declarative contrast, parity, and contract assertions (--fo
 kento diff       Semantic diff, blast radius, and SemVer bump (--fail-on-breaking, --format text|json|markdown)
 kento lint       Enforce built-in and .wasm policy rules (--deny-warnings, --format text|json|markdown)
 kento format     Canonically format DTCG 2025.10 JSON files (--check)
+kento fix        Autofix real-world DTCG spec deviations (--dry-run, --check, --format json)
 kento inspect    Inspect resolved value, alias chain, and transitive dependents
 kento import     Import Figma Variables or Tokens Studio JSON into DTCG 2025.10
 kento export     Export resolved single- or multi-mode tokens to Figma Variables JSON

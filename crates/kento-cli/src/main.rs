@@ -1,10 +1,11 @@
 use clap::{Parser, Subcommand, ValueEnum};
 use kento_compiler::{
-    CheckOutput, TokenChangeKind, WatchEngine, check_project, collect_watch_paths, diff_snapshots,
-    discover_project_json_files, export_figma_variables, format_dtcg_str, generate_targets,
-    import_figma_variables, import_tokens_studio, load_snapshot, render_diff_markdown,
-    render_html_catalog, render_lint_markdown, render_multi_context_html_catalog,
-    render_test_markdown, run_project_lints, run_project_tests, snapshot_files, write_outputs,
+    CheckOutput, FixChange, TokenChangeKind, WatchEngine, check_project, collect_watch_paths,
+    diff_snapshots, discover_project_json_files, export_figma_variables, fix_dtcg_str,
+    format_dtcg_str, generate_targets, import_figma_variables, import_tokens_studio, load_snapshot,
+    render_diff_markdown, render_html_catalog, render_lint_markdown,
+    render_multi_context_html_catalog, render_test_markdown, run_project_lints, run_project_tests,
+    snapshot_files, write_outputs,
 };
 use kento_core::{Config, Severity, TokenPath};
 use kento_lsp::LspServer;
@@ -188,6 +189,21 @@ enum Command {
         #[arg(long)]
         check: bool,
     },
+    /// Mechanically autofix real-world DTCG spec deviations (short hex, legacy hex, typography quirks, missing $type).
+    Fix {
+        /// Optional path to `kento.toml`, directory, `.resolver.json`, or `.tokens.json` (auto-discovers if omitted).
+        #[arg(short, long)]
+        manifest: Option<PathBuf>,
+        /// Report proposed fixes without modifying files (exits 1 if any file needs fixing).
+        #[arg(long)]
+        check: bool,
+        /// Preview proposed fixes without writing files (exits 0).
+        #[arg(long)]
+        dry_run: bool,
+        /// Output format (`text` or `json`).
+        #[arg(short, long, value_enum, default_value = "text")]
+        format: OutputFormat,
+    },
     /// Watch token and resolver files and rebuild automatically on content change.
     Watch {
         /// Optional path to `kento.toml`, directory, `.resolver.json`, or `.tokens.json` (auto-discovers if omitted).
@@ -327,6 +343,12 @@ fn main() -> ExitCode {
             format,
         } => run_lint(manifest.as_deref(), &contexts, deny_warnings, format),
         Command::Format { manifest, check } => run_format(manifest.as_deref(), check),
+        Command::Fix {
+            manifest,
+            check,
+            dry_run,
+            format,
+        } => run_fix(manifest.as_deref(), check, dry_run, format),
         Command::Watch {
             manifest,
             contexts,
@@ -1046,6 +1068,128 @@ fn run_format(manifest: Option<&Path>, check_only: bool) -> ExitCode {
         }
     } else {
         println!("Checked {} file(s) · {} formatted", files.len(), changed);
+        ExitCode::SUCCESS
+    }
+}
+
+#[derive(Serialize)]
+struct FixFileReport {
+    path: String,
+    changed: bool,
+    changes: Vec<FixChange>,
+}
+
+#[derive(Serialize)]
+struct FixReportPayload {
+    ok: bool,
+    checked_files: usize,
+    changed_files: usize,
+    total_changes: usize,
+    files: Vec<FixFileReport>,
+}
+
+fn run_fix(
+    manifest: Option<&Path>,
+    check_only: bool,
+    dry_run: bool,
+    format: OutputFormat,
+) -> ExitCode {
+    let (config, base_dir) = match Config::load_or_discover(manifest) {
+        Ok(pair) => pair,
+        Err(err) => {
+            eprintln!("error: {err}");
+            return ExitCode::FAILURE;
+        }
+    };
+
+    let files = discover_project_json_files(&config, &base_dir);
+    let mut reports = Vec::new();
+    let mut changed_files = 0usize;
+    let mut total_changes = 0usize;
+    let write_changes = !check_only && !dry_run;
+
+    for file in &files {
+        let raw = match std::fs::read_to_string(file) {
+            Ok(s) => s,
+            Err(err) => {
+                eprintln!("error: failed to read '{}': {err}", file.display());
+                return ExitCode::FAILURE;
+            }
+        };
+        let res = match fix_dtcg_str(&raw) {
+            Ok(r) => r,
+            Err(err) => {
+                eprintln!("error: failed to parse '{}': {err}", file.display());
+                return ExitCode::FAILURE;
+            }
+        };
+
+        if res.changed {
+            changed_files += 1;
+            total_changes += res.changes.len();
+            if write_changes && let Err(err) = std::fs::write(file, &res.formatted) {
+                eprintln!("error: failed to write '{}': {err}", file.display());
+                return ExitCode::FAILURE;
+            }
+        }
+
+        if res.changed || matches!(format, OutputFormat::Json) {
+            reports.push(FixFileReport {
+                path: file.display().to_string(),
+                changed: res.changed,
+                changes: res.changes,
+            });
+        }
+    }
+
+    match format {
+        OutputFormat::Json => {
+            let payload = FixReportPayload {
+                ok: !(check_only && changed_files > 0),
+                checked_files: files.len(),
+                changed_files,
+                total_changes,
+                files: reports,
+            };
+            if let Ok(json) = serde_json::to_string_pretty(&payload) {
+                println!("{json}");
+            }
+        }
+        OutputFormat::Text | OutputFormat::Markdown => {
+            for file_rep in &reports {
+                let verb = if write_changes { "Fixed" } else { "Would fix" };
+                println!(
+                    "{verb} {} ({} change(s))",
+                    file_rep.path,
+                    file_rep.changes.len()
+                );
+                for ch in &file_rep.changes {
+                    println!("  [{}] {}: {}", ch.rule, ch.token_path, ch.description);
+                }
+            }
+            if check_only && changed_files > 0 {
+                eprintln!(
+                    "{changed_files} file(s) need fixing ({total_changes} change(s)) — run `kento fix`"
+                );
+            } else if dry_run {
+                println!(
+                    "Dry run · {} file(s) checked · {} file(s) would change ({total_changes} fix(es))",
+                    files.len(),
+                    changed_files
+                );
+            } else {
+                println!(
+                    "Checked {} file(s) · {} fixed ({total_changes} change(s))",
+                    files.len(),
+                    changed_files
+                );
+            }
+        }
+    }
+
+    if check_only && changed_files > 0 {
+        ExitCode::FAILURE
+    } else {
         ExitCode::SUCCESS
     }
 }
