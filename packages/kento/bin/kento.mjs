@@ -44,7 +44,7 @@ Usage:
 function parseArgs(argv) {
   const positionals = [];
   const flags = {
-    manifest: "kento.toml",
+    manifest: null,
     format: "text",
     name: "design-system",
     output: null,
@@ -126,11 +126,99 @@ function collectJsonFiles(baseDir) {
   return files;
 }
 
+function buildDefaultManifestToml(projectName, resolverRel, sourcesRel) {
+  const sourceLine = resolverRel
+    ? `resolver = ${JSON.stringify(resolverRel)}`
+    : `sources = [${sourcesRel.map((s) => JSON.stringify(s)).join(", ")}]`;
+  return `[project]
+name = ${JSON.stringify(projectName)}
+spec = "2025.10"
+${sourceLine}
+
+[targets.css]
+plugin = "css"
+output = "dist/css/tokens.css"
+preserve_references = true
+contexts = true
+
+[targets.typescript]
+plugin = "typescript"
+output = "dist/typescript/tokens.ts"
+
+[targets.json]
+plugin = "json"
+output = "dist/json/tokens.resolved.json"
+
+[validation]
+strict = true
+`;
+}
+
+function discoverVirtualProject(baseDir) {
+  const defaultManifest = resolve(baseDir, "kento.toml");
+  if (existsSync(defaultManifest)) {
+    const manifestToml = readFileSync(defaultManifest, "utf8");
+    const files = collectJsonFiles(baseDir);
+    return { manifestToml, files, baseDir };
+  }
+
+  const files = collectJsonFiles(baseDir);
+  const allKeys = Object.keys(files).sort();
+  const preferredResolvers = [
+    "system.resolver.json",
+    "tokens.resolver.json",
+    "design-system.resolver.json",
+    "tokens/system.resolver.json",
+    "tokens/tokens.resolver.json",
+  ];
+  const resolverRel =
+    preferredResolvers.find((p) => Object.hasOwn(files, p)) ??
+    allKeys.find(
+      (k) =>
+        k.endsWith(".resolver.json") &&
+        (!k.includes("/") || k.startsWith("tokens/")),
+    );
+
+  const projectName = baseDir.split(sep).filter(Boolean).pop() ?? "design-system";
+
+  if (resolverRel) {
+    return {
+      manifestToml: buildDefaultManifestToml(projectName, resolverRel, []),
+      files,
+      baseDir,
+    };
+  }
+
+  const tokenSources = allKeys.filter(
+    (k) => k.endsWith(".tokens.json") || k === "tokens.json" || k.endsWith("/tokens.json"),
+  );
+  if (tokenSources.length > 0) {
+    return {
+      manifestToml: buildDefaultManifestToml(projectName, null, tokenSources),
+      files,
+      baseDir,
+    };
+  }
+
+  throw new Error(
+    `no kento.toml, *.resolver.json, or *.tokens.json found in '${baseDir}'; run 'kento init' or pass '--manifest <path>'`,
+  );
+}
+
 function loadVirtualProject(manifestPath) {
+  if (!manifestPath) {
+    return discoverVirtualProject(process.cwd());
+  }
+
   const absManifest = resolve(manifestPath);
   if (!existsSync(absManifest)) {
     throw new Error(`Manifest file not found: '${manifestPath}'`);
   }
+
+  if (statSync(absManifest).isDirectory()) {
+    return discoverVirtualProject(absManifest);
+  }
+
   const baseDir = dirname(absManifest);
 
   if (absManifest.endsWith(".toml")) {
@@ -141,13 +229,15 @@ function loadVirtualProject(manifestPath) {
 
   if (absManifest.endsWith(".resolver.json")) {
     const rel = relative(baseDir, absManifest).split(sep).join(posix.sep);
-    const manifestToml = `[project]\nname = "snapshot"\nspec = "2025.10"\nresolver = ${JSON.stringify(rel)}\n`;
+    const projectName = baseDir.split(sep).filter(Boolean).pop() ?? "design-system";
+    const manifestToml = buildDefaultManifestToml(projectName, rel, []);
     const files = collectJsonFiles(baseDir);
     return { manifestToml, files, baseDir };
   }
 
   const rel = relative(baseDir, absManifest).split(sep).join(posix.sep);
-  const manifestToml = `[project]\nname = "snapshot"\nspec = "2025.10"\nsources = [${JSON.stringify(rel)}]\n`;
+  const projectName = baseDir.split(sep).filter(Boolean).pop() ?? "design-system";
+  const manifestToml = buildDefaultManifestToml(projectName, null, [rel]);
   const files = { [rel]: readFileSync(absManifest, "utf8") };
   return { manifestToml, files, baseDir };
 }

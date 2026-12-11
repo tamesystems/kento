@@ -114,6 +114,12 @@ pub fn load_snapshot(
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
     let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
 
+    if path.is_dir() {
+        let (config, base_dir) =
+            Config::discover(path).map_err(|e| CompileError::LoadManifest(e.to_string()))?;
+        return check_project(&config, &base_dir, contexts);
+    }
+
     if ext == "toml" {
         let config = Config::load(path).map_err(|e| CompileError::LoadManifest(e.to_string()))?;
         let base_dir = path

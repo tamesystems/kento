@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use thiserror::Error;
 
-/// Error loading or parsing `kento.toml`.
+/// Error loading, parsing, or discovering a Kento project configuration.
 #[derive(Debug, Error)]
 pub enum ConfigError {
     #[error("failed to read config file '{path}': {source}")]
@@ -16,6 +16,10 @@ pub enum ConfigError {
         path: PathBuf,
         source: toml::de::Error,
     },
+    #[error(
+        "no kento.toml, *.resolver.json, or *.tokens.json found in '{dir}'; run 'kento init' or pass '--manifest <path>'"
+    )]
+    NotFound { dir: PathBuf },
 }
 
 /// Top-level `kento.toml` project manifest.
@@ -41,6 +45,256 @@ impl Config {
             path: path.to_path_buf(),
             source,
         })
+    }
+
+    /// Loads an explicit manifest (`kento.toml`, directory, `.resolver.json`, or `.tokens.json`),
+    /// or when `manifest` is `None`, loads `./kento.toml` if present and otherwise auto-discovers
+    /// a zero-config project from `.` (`*.resolver.json` or `*.tokens.json`).
+    pub fn load_or_discover(manifest: Option<&Path>) -> Result<(Self, PathBuf), ConfigError> {
+        if let Some(path) = manifest {
+            Self::load_from_target(path)
+        } else {
+            let default_manifest = Path::new("kento.toml");
+            if default_manifest.is_file() {
+                Ok((Self::load(default_manifest)?, PathBuf::from(".")))
+            } else {
+                Self::discover(Path::new("."))
+            }
+        }
+    }
+
+    /// Loads a project from a `kento.toml`, a directory (with or without `kento.toml`),
+    /// a `.resolver.json` file, or a standalone `.tokens.json` file.
+    pub fn load_from_target(path: &Path) -> Result<(Self, PathBuf), ConfigError> {
+        if path.is_dir() {
+            let candidate = path.join("kento.toml");
+            if candidate.is_file() {
+                return Ok((Self::load(&candidate)?, path.to_path_buf()));
+            }
+            return Self::discover(path);
+        }
+
+        let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+        let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        let base_dir = path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."))
+            .to_path_buf();
+
+        if ext.eq_ignore_ascii_case("toml") {
+            return Ok((Self::load(path)?, base_dir));
+        }
+
+        if path.is_file() && file_name.ends_with(".resolver.json") {
+            let name = infer_project_name(&base_dir);
+            return Ok((
+                Self::zero_config(name, Some(PathBuf::from(file_name)), Vec::new()),
+                base_dir,
+            ));
+        }
+
+        if path.is_file() && ext.eq_ignore_ascii_case("json") {
+            let name = infer_project_name(&base_dir);
+            return Ok((
+                Self::zero_config(name, None, vec![PathBuf::from(file_name)]),
+                base_dir,
+            ));
+        }
+
+        Ok((Self::load(path)?, base_dir))
+    }
+
+    /// Auto-discovers a zero-config Kento project in `dir` without requiring `kento.toml`.
+    ///
+    /// Discovery order:
+    /// 1. `kento.toml` in `dir`
+    /// 2. `system.resolver.json`, `tokens.resolver.json`, `design-system.resolver.json`, or any
+    ///    `*.resolver.json` in `dir` or `dir/tokens`
+    /// 3. All `*.tokens.json` and `tokens.json` files recursively under `dir` (sorted)
+    pub fn discover(dir: &Path) -> Result<(Self, PathBuf), ConfigError> {
+        let manifest = dir.join("kento.toml");
+        if manifest.is_file() {
+            return Ok((Self::load(&manifest)?, dir.to_path_buf()));
+        }
+
+        let name = infer_project_name(dir);
+
+        if let Some(resolver_rel) = find_default_resolver(dir) {
+            return Ok((
+                Self::zero_config(name, Some(resolver_rel), Vec::new()),
+                dir.to_path_buf(),
+            ));
+        }
+
+        let sources = find_default_token_sources(dir);
+        if !sources.is_empty() {
+            return Ok((Self::zero_config(name, None, sources), dir.to_path_buf()));
+        }
+
+        Err(ConfigError::NotFound {
+            dir: dir.to_path_buf(),
+        })
+    }
+
+    /// Returns the default zero-config target set (`css`, `typescript`, `json`).
+    #[must_use]
+    pub fn default_targets() -> BTreeMap<String, TargetConfig> {
+        BTreeMap::from([
+            (
+                "css".to_owned(),
+                TargetConfig {
+                    plugin: "css".to_owned(),
+                    output: PathBuf::from("dist/css/tokens.css"),
+                    preserve_references: true,
+                    contexts: true,
+                    sha256: None,
+                    layer: None,
+                    rem_base: default_rem_base(),
+                },
+            ),
+            (
+                "typescript".to_owned(),
+                TargetConfig {
+                    plugin: "typescript".to_owned(),
+                    output: PathBuf::from("dist/typescript/tokens.ts"),
+                    preserve_references: false,
+                    contexts: false,
+                    sha256: None,
+                    layer: None,
+                    rem_base: default_rem_base(),
+                },
+            ),
+            (
+                "json".to_owned(),
+                TargetConfig {
+                    plugin: "json".to_owned(),
+                    output: PathBuf::from("dist/json/tokens.resolved.json"),
+                    preserve_references: false,
+                    contexts: false,
+                    sha256: None,
+                    layer: None,
+                    rem_base: default_rem_base(),
+                },
+            ),
+        ])
+    }
+
+    fn zero_config(name: String, resolver: Option<PathBuf>, sources: Vec<PathBuf>) -> Self {
+        Self {
+            project: ProjectConfig {
+                name,
+                spec: default_spec(),
+                resolver,
+                sources,
+            },
+            targets: Self::default_targets(),
+            validation: ValidationConfig {
+                strict: true,
+                plugins: Vec::new(),
+                checksums: BTreeMap::new(),
+            },
+            tests: TestsConfig::default(),
+        }
+    }
+}
+
+fn infer_project_name(dir: &Path) -> String {
+    let resolved = if dir == Path::new(".") {
+        std::env::current_dir().unwrap_or_else(|_| dir.to_path_buf())
+    } else {
+        dir.to_path_buf()
+    };
+    resolved
+        .file_name()
+        .and_then(|n| n.to_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or("design-system")
+        .to_owned()
+}
+
+fn find_default_resolver(dir: &Path) -> Option<PathBuf> {
+    const PREFERRED: &[&str] = &[
+        "system.resolver.json",
+        "tokens.resolver.json",
+        "design-system.resolver.json",
+        "tokens/system.resolver.json",
+        "tokens/tokens.resolver.json",
+    ];
+    for rel in PREFERRED {
+        if dir.join(rel).is_file() {
+            return Some(PathBuf::from(rel));
+        }
+    }
+
+    let mut found = Vec::new();
+    for subdir in [PathBuf::new(), PathBuf::from("tokens")] {
+        let search_dir = if subdir.as_os_str().is_empty() {
+            dir.to_path_buf()
+        } else {
+            dir.join(&subdir)
+        };
+        let Ok(entries) = std::fs::read_dir(&search_dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_file()
+                && let Some(name) = path.file_name().and_then(|n| n.to_str())
+                && name.ends_with(".resolver.json")
+            {
+                let rel = if subdir.as_os_str().is_empty() {
+                    PathBuf::from(name)
+                } else {
+                    subdir.join(name)
+                };
+                found.push(rel);
+            }
+        }
+    }
+    found.sort();
+    found.into_iter().next()
+}
+
+fn find_default_token_sources(root: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    collect_token_sources_recursive(root, root, &mut out, 0);
+    out.sort();
+    out
+}
+
+fn collect_token_sources_recursive(root: &Path, dir: &Path, out: &mut Vec<PathBuf>, depth: usize) {
+    const SKIP_DIRS: &[&str] = &[
+        "dist",
+        "node_modules",
+        ".git",
+        "target",
+        ".tear-failures",
+        "build",
+    ];
+    if depth > 16 {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut paths: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+    paths.sort();
+
+    for path in paths {
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if path.is_dir() {
+            if !SKIP_DIRS.contains(&name) && !name.starts_with('.') {
+                collect_token_sources_recursive(root, &path, out, depth + 1);
+            }
+        } else if path.is_file()
+            && (name.ends_with(".tokens.json") || name == "tokens.json")
+            && let Ok(rel) = path.strip_prefix(root)
+        {
+            out.push(rel.to_path_buf());
+        }
     }
 }
 

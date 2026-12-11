@@ -72,9 +72,9 @@ enum PluginCommand {
     },
     /// Verify all external `.wasm` plugins referenced by `kento.toml` (ABI exports + SHA-256).
     Verify {
-        /// Path to `kento.toml` manifest.
-        #[arg(short, long, default_value = "kento.toml")]
-        manifest: PathBuf,
+        /// Optional path to `kento.toml`, directory, `.resolver.json`, or `.tokens.json`.
+        #[arg(short, long)]
+        manifest: Option<PathBuf>,
     },
 }
 
@@ -88,21 +88,21 @@ enum Command {
     },
     /// Parse, validate, and resolve design tokens against DTCG 2025.10.
     Check {
-        /// Path to kento.toml manifest.
-        #[arg(short, long, default_value = "kento.toml")]
-        manifest: PathBuf,
+        /// Optional path to `kento.toml`, directory, `.resolver.json`, or `.tokens.json` (auto-discovers if omitted).
+        #[arg(short, long)]
+        manifest: Option<PathBuf>,
         /// Modifier context override in `key=value` format (repeatable, e.g. `-c theme=dark`).
         #[arg(short = 'c', long = "context")]
         contexts: Vec<String>,
-        /// Output format (`text` or `json`).
+        /// Output format (`text`, `json`, or `markdown`).
         #[arg(short, long, value_enum, default_value = "text")]
         format: OutputFormat,
     },
     /// Resolve design tokens for a given modifier context and emit canonical JSON.
     Resolve {
-        /// Path to kento.toml manifest.
-        #[arg(short, long, default_value = "kento.toml")]
-        manifest: PathBuf,
+        /// Optional path to `kento.toml`, directory, `.resolver.json`, or `.tokens.json` (auto-discovers if omitted).
+        #[arg(short, long)]
+        manifest: Option<PathBuf>,
         /// Modifier context override in `key=value` format (repeatable, e.g. `-c theme=dark`).
         #[arg(short = 'c', long = "context")]
         contexts: Vec<String>,
@@ -112,9 +112,9 @@ enum Command {
     },
     /// Compile design tokens into all configured target outputs.
     Build {
-        /// Path to kento.toml manifest.
-        #[arg(short, long, default_value = "kento.toml")]
-        manifest: PathBuf,
+        /// Optional path to `kento.toml`, directory, `.resolver.json`, or `.tokens.json` (auto-discovers if omitted).
+        #[arg(short, long)]
+        manifest: Option<PathBuf>,
         /// Modifier context override in `key=value` format (repeatable, e.g. `-c theme=dark`).
         #[arg(short = 'c', long = "context")]
         contexts: Vec<String>,
@@ -123,9 +123,9 @@ enum Command {
     Inspect {
         /// Dot-separated token path (e.g. color.button.primary.background).
         token: String,
-        /// Path to kento.toml manifest.
-        #[arg(short, long, default_value = "kento.toml")]
-        manifest: PathBuf,
+        /// Optional path to `kento.toml`, directory, `.resolver.json`, or `.tokens.json` (auto-discovers if omitted).
+        #[arg(short, long)]
+        manifest: Option<PathBuf>,
         /// Modifier context override in `key=value` format (repeatable, e.g. `-c theme=dark`).
         #[arg(short = 'c', long = "context")]
         contexts: Vec<String>,
@@ -135,9 +135,9 @@ enum Command {
     },
     /// Compute semantic diffs, blast radius, and suggested `SemVer` bump between two token sources.
     Diff {
-        /// Base (older) kento.toml, .resolver.json, or .tokens.json file.
+        /// Base (older) kento.toml, directory, .resolver.json, or .tokens.json.
         base: PathBuf,
-        /// Head (newer) kento.toml, .resolver.json, or .tokens.json file.
+        /// Head (newer) kento.toml, directory, .resolver.json, or .tokens.json.
         head: PathBuf,
         /// Shared modifier context override applied to both base and head (`key=value`).
         #[arg(short = 'c', long = "context")]
@@ -151,39 +151,39 @@ enum Command {
         /// Exit with status code 1 if any breaking change is detected (for CI gates).
         #[arg(long)]
         fail_on_breaking: bool,
-        /// Output format (`text` or `json`).
+        /// Output format (`text`, `json`, or `markdown`).
         #[arg(short, long, value_enum, default_value = "text")]
         format: OutputFormat,
     },
     /// Run built-in design system policy lints (deprecated references, unused primitives).
     Lint {
-        /// Path to kento.toml manifest.
-        #[arg(short, long, default_value = "kento.toml")]
-        manifest: PathBuf,
+        /// Optional path to `kento.toml`, directory, `.resolver.json`, or `.tokens.json` (auto-discovers if omitted).
+        #[arg(short, long)]
+        manifest: Option<PathBuf>,
         /// Modifier context override in `key=value` format (repeatable).
         #[arg(short = 'c', long = "context")]
         contexts: Vec<String>,
         /// Treat warnings as errors (exit non-zero).
         #[arg(long)]
         deny_warnings: bool,
-        /// Output format (`text` or `json`).
+        /// Output format (`text`, `json`, or `markdown`).
         #[arg(short, long, value_enum, default_value = "text")]
         format: OutputFormat,
     },
     /// Canonically format DTCG 2025.10 JSON documents in the project.
     Format {
-        /// Path to kento.toml manifest.
-        #[arg(short, long, default_value = "kento.toml")]
-        manifest: PathBuf,
+        /// Optional path to `kento.toml`, directory, `.resolver.json`, or `.tokens.json` (auto-discovers if omitted).
+        #[arg(short, long)]
+        manifest: Option<PathBuf>,
         /// Check whether files are formatted without writing changes (exits 1 if unformatted).
         #[arg(long)]
         check: bool,
     },
     /// Watch token and resolver files and rebuild automatically on content change.
     Watch {
-        /// Path to kento.toml manifest.
-        #[arg(short, long, default_value = "kento.toml")]
-        manifest: PathBuf,
+        /// Optional path to `kento.toml`, directory, `.resolver.json`, or `.tokens.json` (auto-discovers if omitted).
+        #[arg(short, long)]
+        manifest: Option<PathBuf>,
         /// Modifier context override in `key=value` format (repeatable).
         #[arg(short = 'c', long = "context")]
         contexts: Vec<String>,
@@ -193,9 +193,9 @@ enum Command {
     },
     /// Start an MCP (Model Context Protocol) JSON-RPC 2.0 server over stdio for AI agents.
     Mcp {
-        /// Path to kento.toml, .resolver.json, or .tokens.json file.
-        #[arg(short, long, default_value = "kento.toml")]
-        manifest: PathBuf,
+        /// Optional path to `kento.toml`, directory, `.resolver.json`, or `.tokens.json` (auto-discovers if omitted).
+        #[arg(short, long)]
+        manifest: Option<PathBuf>,
     },
     /// Start the Kento Language Server (LSP) over stdio for VS Code, Cursor, Zed, and Neovim.
     Lsp {
@@ -205,9 +205,9 @@ enum Command {
     },
     /// Generate a self-contained static HTML design token catalog.
     Docs {
-        /// Path to kento.toml manifest.
-        #[arg(short, long, default_value = "kento.toml")]
-        manifest: PathBuf,
+        /// Optional path to `kento.toml`, directory, `.resolver.json`, or `.tokens.json` (auto-discovers if omitted).
+        #[arg(short, long)]
+        manifest: Option<PathBuf>,
         /// Modifier context override in `key=value` format (repeatable).
         #[arg(short = 'c', long = "context")]
         contexts: Vec<String>,
@@ -217,13 +217,13 @@ enum Command {
     },
     /// Run declarative token assertions (context parity, WCAG contrast, required contracts).
     Test {
-        /// Path to `kento.toml` manifest.
-        #[arg(short, long, default_value = "kento.toml")]
-        manifest: PathBuf,
+        /// Optional path to `kento.toml`, directory, `.resolver.json`, or `.tokens.json` (auto-discovers if omitted).
+        #[arg(short, long)]
+        manifest: Option<PathBuf>,
         /// Restrict tests to a specific modifier context (`key=value`, repeatable).
         #[arg(short = 'c', long = "context")]
         contexts: Vec<String>,
-        /// Output format (`text` or `json`).
+        /// Output format (`text`, `json`, or `markdown`).
         #[arg(short, long, value_enum, default_value = "text")]
         format: OutputFormat,
     },
@@ -243,9 +243,9 @@ enum Command {
         /// Target format (`figma`).
         #[arg(value_enum)]
         target: ExportTarget,
-        /// Path to `kento.toml` manifest.
-        #[arg(short, long, default_value = "kento.toml")]
-        manifest: PathBuf,
+        /// Optional path to `kento.toml`, directory, `.resolver.json`, or `.tokens.json` (auto-discovers if omitted).
+        #[arg(short, long)]
+        manifest: Option<PathBuf>,
         /// Modifier context override (`key=value`, repeatable).
         #[arg(short = 'c', long = "context")]
         contexts: Vec<String>,
@@ -275,19 +275,19 @@ fn main() -> ExitCode {
             manifest,
             contexts,
             format,
-        } => run_check(&manifest, &contexts, format),
+        } => run_check(manifest.as_deref(), &contexts, format),
         Command::Resolve {
             manifest,
             contexts,
             output,
-        } => run_resolve(&manifest, &contexts, output.as_deref()),
-        Command::Build { manifest, contexts } => run_build(&manifest, &contexts),
+        } => run_resolve(manifest.as_deref(), &contexts, output.as_deref()),
+        Command::Build { manifest, contexts } => run_build(manifest.as_deref(), &contexts),
         Command::Inspect {
             token,
             manifest,
             contexts,
             format,
-        } => run_inspect(&token, &manifest, &contexts, format),
+        } => run_inspect(&token, manifest.as_deref(), &contexts, format),
         Command::Diff {
             base,
             head,
@@ -310,25 +310,25 @@ fn main() -> ExitCode {
             contexts,
             deny_warnings,
             format,
-        } => run_lint(&manifest, &contexts, deny_warnings, format),
-        Command::Format { manifest, check } => run_format(&manifest, check),
+        } => run_lint(manifest.as_deref(), &contexts, deny_warnings, format),
+        Command::Format { manifest, check } => run_format(manifest.as_deref(), check),
         Command::Watch {
             manifest,
             contexts,
             interval_ms,
-        } => run_watch(&manifest, &contexts, interval_ms),
-        Command::Mcp { manifest } => run_mcp(&manifest),
+        } => run_watch(manifest.as_deref(), &contexts, interval_ms),
+        Command::Mcp { manifest } => run_mcp(manifest.as_deref()),
         Command::Lsp { manifest } => run_lsp(manifest),
         Command::Docs {
             manifest,
             contexts,
             output,
-        } => run_docs(&manifest, &contexts, &output),
+        } => run_docs(manifest.as_deref(), &contexts, &output),
         Command::Test {
             manifest,
             contexts,
             format,
-        } => run_test(&manifest, &contexts, format),
+        } => run_test(manifest.as_deref(), &contexts, format),
         Command::Import { source, input, out } => run_import(source, &input, &out),
         Command::Export {
             target,
@@ -339,7 +339,7 @@ fn main() -> ExitCode {
             output,
         } => run_export(
             target,
-            &manifest,
+            manifest.as_deref(),
             &contexts,
             all_contexts,
             preserve_references,
@@ -454,22 +454,17 @@ strict = true
 }
 
 fn load_and_check(
-    manifest: &Path,
+    manifest: Option<&Path>,
     raw_contexts: &[String],
 ) -> Result<(Config, PathBuf, CheckOutput), ExitCode> {
     let contexts = parse_contexts(raw_contexts)?;
-    let config = match Config::load(manifest) {
-        Ok(c) => c,
+    let (config, base_dir) = match Config::load_or_discover(manifest) {
+        Ok(pair) => pair,
         Err(err) => {
             eprintln!("error: {err}");
             return Err(ExitCode::FAILURE);
         }
     };
-    let base_dir = manifest
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."))
-        .to_path_buf();
 
     let output = match check_project(&config, &base_dir, &contexts) {
         Ok(o) => o,
@@ -494,7 +489,7 @@ struct CheckReport<'a> {
     diagnostics: &'a [kento_core::Diagnostic],
 }
 
-fn run_check(manifest: &Path, contexts: &[String], format: OutputFormat) -> ExitCode {
+fn run_check(manifest: Option<&Path>, contexts: &[String], format: OutputFormat) -> ExitCode {
     let Ok((_config, _base_dir, output)) = load_and_check(manifest, contexts) else {
         return ExitCode::FAILURE;
     };
@@ -559,7 +554,11 @@ struct ResolvePayload<'a> {
     tokens: &'a BTreeMap<TokenPath, kento_resolver::ResolvedToken>,
 }
 
-fn run_resolve(manifest: &Path, contexts: &[String], output_path: Option<&Path>) -> ExitCode {
+fn run_resolve(
+    manifest: Option<&Path>,
+    contexts: &[String],
+    output_path: Option<&Path>,
+) -> ExitCode {
     let Ok((config, _base_dir, output)) = load_and_check(manifest, contexts) else {
         return ExitCode::FAILURE;
     };
@@ -604,7 +603,7 @@ fn run_resolve(manifest: &Path, contexts: &[String], output_path: Option<&Path>)
     ExitCode::SUCCESS
 }
 
-fn run_build(manifest: &Path, contexts: &[String]) -> ExitCode {
+fn run_build(manifest: Option<&Path>, contexts: &[String]) -> ExitCode {
     let Ok((config, base_dir, output)) = load_and_check(manifest, contexts) else {
         return ExitCode::FAILURE;
     };
@@ -661,7 +660,7 @@ struct InspectReport<'a> {
 
 fn run_inspect(
     token: &str,
-    manifest: &Path,
+    manifest: Option<&Path>,
     contexts: &[String],
     format: OutputFormat,
 ) -> ExitCode {
@@ -886,7 +885,7 @@ fn print_diff_text(base_path: &Path, head_path: &Path, report: &kento_compiler::
 }
 
 fn run_lint(
-    manifest: &Path,
+    manifest: Option<&Path>,
     contexts: &[String],
     deny_warnings: bool,
     format: OutputFormat,
@@ -936,20 +935,16 @@ fn run_lint(
     }
 }
 
-fn run_format(manifest: &Path, check_only: bool) -> ExitCode {
-    let config = match Config::load(manifest) {
-        Ok(c) => c,
+fn run_format(manifest: Option<&Path>, check_only: bool) -> ExitCode {
+    let (config, base_dir) = match Config::load_or_discover(manifest) {
+        Ok(pair) => pair,
         Err(err) => {
             eprintln!("error: {err}");
             return ExitCode::FAILURE;
         }
     };
-    let base_dir = manifest
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
 
-    let files = discover_project_json_files(&config, base_dir);
+    let files = discover_project_json_files(&config, &base_dir);
     let mut changed = 0usize;
 
     for file in &files {
@@ -995,18 +990,19 @@ fn run_format(manifest: &Path, check_only: bool) -> ExitCode {
     }
 }
 
-fn run_watch(manifest: &Path, contexts: &[String], interval_ms: u64) -> ExitCode {
+fn run_watch(manifest: Option<&Path>, contexts: &[String], interval_ms: u64) -> ExitCode {
     let interval = Duration::from_millis(interval_ms.max(50));
     let mut engine = WatchEngine::new();
+    let watch_target = manifest.unwrap_or_else(|| Path::new("."));
 
     println!(
         "Watching '{}' (poll interval: {}ms) — press Ctrl+C to stop",
-        manifest.display(),
+        watch_target.display(),
         interval.as_millis()
     );
 
     loop {
-        let watched = collect_watch_paths(manifest);
+        let watched = collect_watch_paths(watch_target);
         let snap = snapshot_files(&watched);
         let diff = engine.step(snap);
 
@@ -1025,8 +1021,9 @@ fn run_watch(manifest: &Path, contexts: &[String], interval_ms: u64) -> ExitCode
     }
 }
 
-fn run_mcp(manifest: &Path) -> ExitCode {
-    let server = McpServer::new(manifest);
+fn run_mcp(manifest: Option<&Path>) -> ExitCode {
+    let target = manifest.unwrap_or_else(|| Path::new("."));
+    let server = McpServer::new(target);
     if let Err(err) = server.serve_stdio() {
         eprintln!("error: MCP stdio loop failed: {err}");
         ExitCode::FAILURE
@@ -1045,7 +1042,7 @@ fn run_lsp(manifest: Option<PathBuf>) -> ExitCode {
     }
 }
 
-fn run_docs(manifest: &Path, contexts: &[String], output_path: &Path) -> ExitCode {
+fn run_docs(manifest: Option<&Path>, contexts: &[String], output_path: &Path) -> ExitCode {
     let Ok((config, base_dir, output)) = load_and_check(manifest, contexts) else {
         return ExitCode::FAILURE;
     };
@@ -1117,22 +1114,17 @@ fn run_docs(manifest: &Path, contexts: &[String], output_path: &Path) -> ExitCod
     ExitCode::SUCCESS
 }
 
-fn run_test(manifest: &Path, contexts: &[String], format: OutputFormat) -> ExitCode {
+fn run_test(manifest: Option<&Path>, contexts: &[String], format: OutputFormat) -> ExitCode {
     let Ok(ctx_map) = parse_contexts(contexts) else {
         return ExitCode::FAILURE;
     };
-    let config = match Config::load(manifest) {
-        Ok(cfg) => cfg,
+    let (config, base_dir) = match Config::load_or_discover(manifest) {
+        Ok(pair) => pair,
         Err(err) => {
             eprintln!("error: {err}");
             return ExitCode::FAILURE;
         }
     };
-    let base_dir = manifest
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."))
-        .to_path_buf();
 
     let report = match run_project_tests(&config, &base_dir, &ctx_map) {
         Ok(r) => r,
@@ -1219,7 +1211,7 @@ fn run_import(source: ImportSource, input: &Path, out_dir: &Path) -> ExitCode {
 
 fn run_export(
     target: ExportTarget,
-    manifest: &Path,
+    manifest: Option<&Path>,
     contexts: &[String],
     all_contexts: bool,
     preserve_references: bool,
@@ -1310,7 +1302,7 @@ fn run_plugin(action: PluginCommand) -> ExitCode {
             sdk_path,
         } => run_plugin_new(&dir, kind, sdk_path.as_deref()),
         PluginCommand::Hash { file } => run_plugin_hash(&file),
-        PluginCommand::Verify { manifest } => run_plugin_verify(&manifest),
+        PluginCommand::Verify { manifest } => run_plugin_verify(manifest.as_deref()),
     }
 }
 
@@ -1438,18 +1430,14 @@ fn run_plugin_hash(file: &Path) -> ExitCode {
 }
 
 #[allow(clippy::too_many_lines)]
-fn run_plugin_verify(manifest: &Path) -> ExitCode {
-    let config = match Config::load(manifest) {
-        Ok(cfg) => cfg,
+fn run_plugin_verify(manifest: Option<&Path>) -> ExitCode {
+    let (config, base_dir) = match Config::load_or_discover(manifest) {
+        Ok(pair) => pair,
         Err(err) => {
             eprintln!("error: {err}");
             return ExitCode::FAILURE;
         }
     };
-    let base_dir = manifest
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
 
     let mut checked = 0usize;
     let mut failed = 0usize;
@@ -1543,10 +1531,11 @@ fn run_plugin_verify(manifest: &Path) -> ExitCode {
     }
 
     if checked == 0 {
-        println!(
-            "No external .wasm plugins configured in {}",
-            manifest.display()
+        let label = manifest.map_or_else(
+            || base_dir.display().to_string(),
+            |p| p.display().to_string(),
         );
+        println!("No external .wasm plugins configured in {label}");
         return ExitCode::SUCCESS;
     }
 

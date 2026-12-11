@@ -106,16 +106,19 @@ pub fn snapshot_files(paths: &[PathBuf]) -> BTreeMap<PathBuf, u64> {
     map
 }
 
-/// Collects the manifest path plus all resolver/token JSON paths belonging to a project.
+/// Collects the manifest path (if present) plus all resolver/token JSON paths belonging to a project.
 #[must_use]
 pub fn collect_watch_paths(manifest: &Path) -> Vec<PathBuf> {
-    let mut paths = vec![manifest.to_path_buf()];
-    if let Ok(config) = kento_core::Config::load(manifest) {
-        let base_dir = manifest
-            .parent()
-            .filter(|p| !p.as_os_str().is_empty())
-            .unwrap_or_else(|| Path::new("."));
-        for file in crate::discover_project_json_files(&config, base_dir) {
+    let mut paths = Vec::new();
+    if manifest.is_file() {
+        paths.push(manifest.to_path_buf());
+    }
+    if let Ok((config, base_dir)) = kento_core::Config::load_from_target(manifest) {
+        let maybe_toml = base_dir.join("kento.toml");
+        if maybe_toml.is_file() && !paths.contains(&maybe_toml) {
+            paths.push(maybe_toml);
+        }
+        for file in crate::discover_project_json_files(&config, &base_dir) {
             if !paths.contains(&file) {
                 paths.push(file);
             }

@@ -435,3 +435,84 @@ fn markdown_reporters_and_multi_context_html_catalog_render_cleanly() {
     assert!(html.contains("data-ctx=\"dark\""));
     assert!(html.contains("data-type=\"color\""));
 }
+
+#[test]
+fn zero_config_discovers_tokens_and_resolvers_without_kento_toml() {
+    // 1. Standalone `.tokens.json` with NO `kento.toml` and NO resolver.
+    let solo_dir = temp_test_dir("zero_config_tokens");
+    std::fs::create_dir_all(solo_dir.join("tokens")).unwrap();
+    std::fs::write(
+        solo_dir.join("tokens/brand.tokens.json"),
+        r##"{
+          "color": {
+            "$type": "color",
+            "primary": {
+              "$value": { "colorSpace": "srgb", "components": [0.145, 0.388, 0.922], "hex": "#2563EB" }
+            }
+          }
+        }"##,
+    )
+    .unwrap();
+
+    let (cfg, base_dir) = Config::discover(&solo_dir).unwrap();
+    assert_eq!(base_dir, solo_dir);
+    assert!(cfg.project.resolver.is_none());
+    assert_eq!(
+        cfg.project.sources,
+        vec![PathBuf::from("tokens/brand.tokens.json")]
+    );
+    assert!(cfg.targets.contains_key("css"));
+    assert!(cfg.targets.contains_key("typescript"));
+    assert!(cfg.targets.contains_key("json"));
+
+    let check = check_project(&cfg, &base_dir, &BTreeMap::new()).unwrap();
+    assert_eq!(check.error_count(), 0);
+    let generated = generate_targets(&cfg, &check, &base_dir).unwrap();
+    assert_eq!(generated.len(), 3);
+    assert!(
+        generated
+            .iter()
+            .any(|f| f.contents.contains("--color-primary: #2563EB;"))
+    );
+
+    // 2. Resolver-backed project with NO `kento.toml`.
+    let res_dir = temp_test_dir("zero_config_resolver");
+    std::fs::create_dir_all(res_dir.join("tokens")).unwrap();
+    std::fs::write(
+        res_dir.join("tokens/base.tokens.json"),
+        r#"{
+          "spacing": {
+            "$type": "dimension",
+            "md": { "$value": { "value": 16, "unit": "px" } }
+          }
+        }"#,
+    )
+    .unwrap();
+    std::fs::write(
+        res_dir.join("system.resolver.json"),
+        r##"{
+          "version": "2025.10",
+          "sets": { "base": { "sources": [{ "$ref": "tokens/base.tokens.json" }] } },
+          "resolutionOrder": [{ "$ref": "#/sets/base" }]
+        }"##,
+    )
+    .unwrap();
+
+    let (res_cfg, res_base) = Config::load_from_target(&res_dir).unwrap();
+    assert_eq!(
+        res_cfg.project.resolver,
+        Some(PathBuf::from("system.resolver.json"))
+    );
+    let res_check = check_project(&res_cfg, &res_base, &BTreeMap::new()).unwrap();
+    assert_eq!(res_check.error_count(), 0);
+    assert_eq!(res_check.resolved.len(), 1);
+
+    // 3. Empty directory returns helpful ConfigError::NotFound.
+    let empty_dir = temp_test_dir("zero_config_empty");
+    let err = Config::discover(&empty_dir).unwrap_err();
+    assert!(err.to_string().contains("no kento.toml"));
+
+    let _ = std::fs::remove_dir_all(&solo_dir);
+    let _ = std::fs::remove_dir_all(&res_dir);
+    let _ = std::fs::remove_dir_all(&empty_dir);
+}

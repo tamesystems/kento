@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import test from "node:test";
@@ -261,5 +261,38 @@ test("npx kento CLI runs check, inspect, diff, lint, format --check, and init + 
     assert.ok(existsSync(join(tmpDir, "dist/react-native/tokens.ts")));
   } finally {
     rmSync(tmpDir, { recursive: true, force: true });
+  }
+
+  // Zero-config: `kento check` and `kento build` work with NO `kento.toml` at all.
+  const zeroDir = mkdtempSync(join(tmpdir(), "kento-zero-config-"));
+  try {
+    mkdirSync(join(zeroDir, "tokens"), { recursive: true });
+    writeFileSync(
+      join(zeroDir, "tokens/brand.tokens.json"),
+      JSON.stringify({
+        color: {
+          $type: "color",
+          brand: {
+            $value: { colorSpace: "srgb", components: [0.145, 0.388, 0.922], hex: "#2563EB" },
+          },
+        },
+      }),
+    );
+    const zCheck = execFileSync(process.execPath, [cliBin, "check", "--format", "json"], {
+      cwd: zeroDir,
+      encoding: "utf8",
+    });
+    assert.equal(JSON.parse(zCheck).ok, true);
+
+    const zBuild = execFileSync(process.execPath, [cliBin, "build"], {
+      cwd: zeroDir,
+      encoding: "utf8",
+    });
+    assert.match(zBuild, /Build successful/);
+    assert.ok(existsSync(join(zeroDir, "dist/css/tokens.css")));
+    assert.ok(existsSync(join(zeroDir, "dist/typescript/tokens.ts")));
+    assert.ok(existsSync(join(zeroDir, "dist/json/tokens.resolved.json")));
+  } finally {
+    rmSync(zeroDir, { recursive: true, force: true });
   }
 });

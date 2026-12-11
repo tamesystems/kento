@@ -39,22 +39,26 @@ cargo install --locked kento-cli
 
 ## Quick start
 
-### 1. Create a project (or import an existing one)
+### Zero config (no `kento.toml` required)
 
-Start a new DTCG 2025.10 project:
+If your repo already contains `*.tokens.json` or a `*.resolver.json`, Kento discovers them automatically and compiles CSS (`dist/css/tokens.css`), TypeScript (`dist/typescript/tokens.ts`), and resolved JSON (`dist/json/tokens.resolved.json`) with no config file:
+
+```sh
+npx kento check
+npx kento build
+```
+
+You can also scaffold a starter project or import directly from Figma Variables or Tokens Studio:
 
 ```sh
 npx kento init --name acme-design-system
-```
-
-Or migrate an existing Figma Variables or Tokens Studio export directly into canonical DTCG 2025.10 + `system.resolver.json`:
-
-```sh
 npx kento import figma figma-variables.json --out ./design-system
 npx kento import tokens-studio tokens.json --out ./design-system
 ```
 
-### 2. Configure targets and assertions in `kento.toml`
+### Customize targets and assertions with `kento.toml` (optional)
+
+Add a `kento.toml` whenever you want additional targets (Tailwind v4, React Native, SwiftUI, Kotlin, Figma), custom output paths, `@layer` / `rem_base` options, WCAG contrast tests, or WASM plugins:
 
 ```toml
 [project]
