@@ -5,9 +5,17 @@
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>Kento — DTCG 2025.10 Design Token Compiler in Rust &amp; WebAssembly</title>
 <meta name="description" content="Design tokens, locked in registration. Specification-first DTCG 2025.10 compiler in Rust &amp; WebAssembly — 9 targets, 14 color spaces, kento fix autofixer, 41–66× faster." />
+<meta property="og:type" content="website" />
+<meta property="og:url" content="https://tamesystems.github.io/kento/" />
 <meta property="og:title" content="Kento — Design tokens, locked in registration." />
-<meta property="og:description" content="DTCG 2025.10 compiler in Rust &amp; WebAssembly. 9 native targets, 14 color spaces, sandboxed WASM plugins, MCP &amp; LSP." />
-<meta property="og:image" content="./assets/kento-og.svg" />
+<meta property="og:description" content="DTCG 2025.10 compiler in Rust &amp; WebAssembly. 9 native targets, 14 color spaces, kento fix autofixer, sandboxed WASM plugins, MCP &amp; LSP." />
+<meta property="og:image" content="https://tamesystems.github.io/kento/assets/kento-og.png" />
+<meta property="og:image:width" content="1200" />
+<meta property="og:image:height" content="630" />
+<meta name="twitter:card" content="summary_large_image" />
+<meta name="twitter:title" content="Kento — Design tokens, locked in registration." />
+<meta name="twitter:description" content="DTCG 2025.10 compiler in Rust &amp; WebAssembly · 9 targets · 41–66× faster." />
+<meta name="twitter:image" content="https://tamesystems.github.io/kento/assets/kento-og.png" />
 <link rel="icon" type="image/svg+xml" href="./assets/kento-icon.svg" />
 <style>
   :root {
@@ -744,13 +752,13 @@
 
       <div class="install-bar">
         <div class="install-tabs" id="install-tabs">
-          <button class="active" data-cmd="npx @tamesystems/kento build">npx (WASM)</button>
-          <button data-cmd="cargo install kento-cli">cargo (Native)</button>
+          <button class="active" data-cmd="curl -fsSL https://tamesystems.github.io/kento/install.sh | sh">curl (Native)</button>
+          <button data-cmd="npx @tamesystems/kento build">npx (WASM)</button>
+          <button data-cmd="cargo install kento-cli">cargo</button>
           <button data-cmd="kento fix --dry-run">kento fix</button>
-          <button data-cmd="kento diff main/kento.toml kento.toml --fail-on-breaking">CI Gate</button>
         </div>
         <div class="install-cmd-row">
-          <code><span class="prompt">$</span><span id="install-cmd">npx @tamesystems/kento build</span></code>
+          <code><span class="prompt">$</span><span id="install-cmd">curl -fsSL https://tamesystems.github.io/kento/install.sh | sh</span></code>
           <button class="btn btn-sm" id="install-copy" type="button">Copy</button>
         </div>
       </div>

@@ -12,6 +12,7 @@ packages/kento/node_modules
 apps/playground/dist
 apps/playground/node_modules
 apps/playground/package-lock.json
+apps/figma-plugin/dist
 benchmarks/node_modules
 benchmarks/package-lock.json
 benchmarks/.tmp

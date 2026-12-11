@@ -106,6 +106,10 @@ cpSync(
   path.join(playgroundDir, "playground-core.mjs"),
   path.join(distDir, "playground-core.mjs"),
 );
+cpSync(
+  path.join(playgroundDir, "install.sh"),
+  path.join(distDir, "install.sh"),
+);
 
 // 5. Build-time @pierre/highlights engine (with extra doc languages: toml, yaml, rust, shellscript)
 const { codeToHtml, init, registerLanguages, wasmBytes } = await import(

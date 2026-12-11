@@ -1,0 +1,12 @@
+{
+  "name": "Kento — DTCG 2025.10 Design Tokens",
+  "id": "tamesystems-kento",
+  "api": "1.0.0",
+  "main": "dist/code.js",
+  "ui": "dist/ui.html",
+  "editorType": ["figma", "dev"],
+  "documentAccess": "dynamic-page",
+  "networkAccess": {
+    "allowedDomains": ["none"]
+  }
+}

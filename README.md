@@ -27,6 +27,20 @@ Written in Rust. Ships as a native CLI and a zero-dependency WebAssembly package
 
 ## Install
 
+### macOS / Linux native binary (no Rust required)
+
+Downloads the prebuilt native binary from GitHub Releases and verifies `SHA256SUMS.txt`:
+
+```sh
+curl -fsSL https://tamesystems.github.io/kento/install.sh | sh
+```
+
+Or install via Homebrew formula ([`Formula/kento.rb`](Formula/kento.rb)):
+
+```sh
+brew install https://raw.githubusercontent.com/tamesystems/kento/main/Formula/kento.rb
+```
+
 ### npm / Bun / pnpm (no Rust required)
 
 `@tamesystems/kento` bundles the WebAssembly compiler core and the `kento` CLI for Node 18+, Bun, browsers, and Figma plugins:
@@ -188,7 +202,8 @@ const contrast = checkColorContrast(
 
 - **AI coding agents:** Run `kento mcp --manifest kento.toml` as a stdio MCP server so agents can search tokens, inspect resolved values per theme, check WCAG contrast, and avoid hardcoding raw hex values.
 - **VS Code & Cursor:** Use the extension in [`editors/vscode`](editors/vscode) (backed by `kento lsp`) for live diagnostics, `{alias}` autocomplete, hover previews, and go-to-definition on `*.tokens.json` and `*.resolver.json`.
-- **Browser Playground:** Try Kento client-side in [`apps/playground`](apps/playground).
+- **Browser Playground & Docs:** Try Kento client-side with 6 real-world design systems and live `kento fix` diffs at [tamesystems.github.io/kento](https://tamesystems.github.io/kento/) ([`apps/playground`](apps/playground)).
+- **Offline Figma Plugin:** Sync Figma Variables ↔ DTCG 2025.10 100% offline inside Figma with [`apps/figma-plugin`](apps/figma-plugin).
 
 ## Portable WASM Plugins
 

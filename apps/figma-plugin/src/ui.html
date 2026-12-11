@@ -1,0 +1,281 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Kento — DTCG 2025.10</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #0B0D12;
+    --surface: #11141C;
+    --border: #1E2433;
+    --border-strong: #2C3448;
+    --fg: #F8FAFC;
+    --muted: #94A3B8;
+    --vermilion: #F05249;
+    --blue: #3B82F6;
+    --ok: #22C55E;
+    --err: #EF4444;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    --sans: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--fg);
+    font-family: var(--sans);
+    height: 100vh;
+    display: flex;
+    flex-direction: column;
+  }
+  header {
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .brand { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 14px; letter-spacing: -0.03em; }
+  .pill { font-family: var(--mono); font-size: 10.5px; padding: 3px 8px; border-radius: 999px; border: 1px solid var(--border-strong); color: var(--muted); }
+  .pill.ok { color: var(--ok); border-color: rgba(34,197,94,0.4); }
+  .pill.err { color: var(--err); border-color: rgba(239,68,68,0.45); }
+  .nav {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    border-bottom: 1px solid var(--border);
+    background: var(--surface);
+  }
+  .nav button {
+    background: transparent;
+    border: none;
+    border-bottom: 2px solid transparent;
+    color: var(--muted);
+    padding: 9px;
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+  }
+  .nav button.active { color: var(--fg); border-bottom-color: var(--vermilion); }
+  .panel {
+    flex: 1;
+    display: none;
+    flex-direction: column;
+    min-height: 0;
+    padding: 12px;
+    gap: 10px;
+  }
+  .panel.active { display: flex; }
+  .row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  button.btn, select {
+    background: var(--surface);
+    color: var(--fg);
+    border: 1px solid var(--border-strong);
+    border-radius: 7px;
+    padding: 6px 10px;
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+  }
+  button.primary { background: var(--vermilion); border-color: var(--vermilion); color: #fff; }
+  textarea, pre {
+    flex: 1;
+    margin: 0;
+    padding: 10px 12px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--fg);
+    font-family: var(--mono);
+    font-size: 11.5px;
+    line-height: 1.5;
+    overflow: auto;
+    resize: none;
+    white-space: pre;
+  }
+  .log {
+    padding: 8px 10px;
+    border-radius: 7px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--muted);
+    white-space: pre-wrap;
+    max-height: 88px;
+    overflow: auto;
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <svg width="20" height="20" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+      <rect x="11" y="10" width="10" height="15" rx="1.5" fill="#F8FAFC"/>
+      <rect x="11" y="28" width="10" height="8" rx="1.5" fill="#F05249"/>
+      <rect x="11" y="39" width="10" height="15" rx="1.5" fill="#F8FAFC"/>
+      <path d="M25 30L42 10H53L36 30H25Z" fill="#F8FAFC"/>
+      <path d="M25 34H36L53 54H42L25 34Z" fill="#F8FAFC"/>
+    </svg>
+    <span>kento</span>
+  </div>
+  <span id="status" class="pill">Offline WASM Ready</span>
+</header>
+
+<div class="nav">
+  <button class="active" data-tab="pull">Figma → DTCG</button>
+  <button data-tab="push">DTCG → Figma</button>
+</div>
+
+<section id="tab-pull" class="panel active">
+  <div class="row">
+    <button id="pull-btn" class="btn primary" type="button">Pull Local Variables</button>
+    <select id="pull-format" aria-label="Output format">
+      <option value="dtcg">DTCG 2025.10 JSON</option>
+      <option value="css">CSS Variables</option>
+      <option value="tailwind">Tailwind v4</option>
+      <option value="typescript">TypeScript</option>
+      <option value="react-native">React Native</option>
+      <option value="swift">SwiftUI</option>
+      <option value="kotlin">Kotlin Compose</option>
+    </select>
+    <button id="copy-pull-btn" class="btn" type="button">Copy</button>
+  </div>
+  <pre id="pull-output">// Click "Pull Local Variables" to convert Figma Variables into strict DTCG 2025.10 tokens (100% offline WASM).</pre>
+  <div id="pull-log" class="log">Ready · 0 external network requests</div>
+</section>
+
+<section id="tab-push" class="panel">
+  <div class="row">
+    <button id="fix-push-btn" class="btn" type="button">Fix DTCG</button>
+    <button id="push-btn" class="btn primary" type="button">Sync to Figma Variables</button>
+  </div>
+  <textarea id="push-input" spellcheck="false">{
+  "color": {
+    "$type": "color",
+    "brand": {
+      "primary": {
+        "$value": { "colorSpace": "srgb", "components": [0.91, 0.27, 0.235], "hex": "#e8453c" }
+      }
+    },
+    "button": {
+      "bg": { "$value": "{color.brand.primary}" }
+    }
+  },
+  "spacing": {
+    "$type": "dimension",
+    "md": { "$value": { "value": 16, "unit": "px" } }
+  }
+}</textarea>
+  <div id="push-log" class="log">Paste DTCG 2025.10 JSON and click "Sync to Figma Variables".</div>
+</section>
+
+<!--INLINED_KENTO_WASM-->
+<script type="module">
+  const kento = window.__KENTO__;
+  const statusEl = document.getElementById("status");
+  const pullOutput = document.getElementById("pull-output");
+  const pullLog = document.getElementById("pull-log");
+  const pullFormat = document.getElementById("pull-format");
+  const pushInput = document.getElementById("push-input");
+  const pushLog = document.getElementById("push-log");
+
+  let lastDtcg = "";
+  let lastRendered = "";
+
+  for (const btn of document.querySelectorAll(".nav button")) {
+    btn.addEventListener("click", () => {
+      for (const b of document.querySelectorAll(".nav button")) b.classList.toggle("active", b === btn);
+      for (const p of document.querySelectorAll(".panel")) p.classList.toggle("active", p.id === `tab-${btn.dataset.tab}`);
+    });
+  }
+
+  function renderPullOutput() {
+    if (!lastDtcg) return;
+    const fmt = pullFormat.value;
+    if (fmt === "dtcg") {
+      lastRendered = lastDtcg;
+      pullOutput.textContent = lastRendered;
+      return;
+    }
+    let res;
+    switch (fmt) {
+      case "css": res = kento.compileCss(lastDtcg, { preserveReferences: true }); break;
+      case "tailwind": res = kento.compileTailwind(lastDtcg, { preserveReferences: true }); break;
+      case "typescript": res = kento.compileTypeScript(lastDtcg); break;
+      case "react-native": res = kento.compileReactNative(lastDtcg); break;
+      case "swift": res = kento.compileSwift(lastDtcg); break;
+      case "kotlin": res = kento.compileKotlin(lastDtcg); break;
+    }
+    lastRendered = res?.ok ? (res.output ?? "") : JSON.stringify(res?.diagnostics ?? [], null, 2);
+    pullOutput.textContent = lastRendered;
+  }
+
+  pullFormat.addEventListener("change", renderPullOutput);
+
+  document.getElementById("pull-btn").addEventListener("click", () => {
+    parent.postMessage({ pluginMessage: { type: "pull-variables" } }, "*");
+  });
+
+  document.getElementById("copy-pull-btn").addEventListener("click", () => {
+    if (lastRendered && navigator.clipboard) navigator.clipboard.writeText(lastRendered);
+  });
+
+  document.getElementById("fix-push-btn").addEventListener("click", () => {
+    const fixed = kento.fixDocument(pushInput.value);
+    if (fixed.ok && fixed.changed && fixed.formatted) {
+      pushInput.value = fixed.formatted;
+      pushLog.textContent = `Applied ${fixed.changes.length} DTCG 2025.10 fix(es).`;
+    } else if (fixed.ok) {
+      pushLog.textContent = "Document is already strict DTCG 2025.10.";
+    } else {
+      pushLog.textContent = `Fix failed: ${fixed.error}`;
+    }
+  });
+
+  document.getElementById("push-btn").addEventListener("click", () => {
+    const exported = kento.exportFigma(pushInput.value, { preserveReferences: true });
+    if (!exported.ok || !exported.output) {
+      statusEl.textContent = "Validation error";
+      statusEl.className = "pill err";
+      pushLog.textContent = (exported.diagnostics ?? []).map((d) => `${d.severity}[${d.code}]: ${d.message}`).join("\n");
+      return;
+    }
+    const payload = JSON.parse(exported.output);
+    parent.postMessage({ pluginMessage: { type: "push-variables", payload } }, "*");
+  });
+
+  window.onmessage = (event) => {
+    const msg = event.data?.pluginMessage;
+    if (!msg) return;
+    if (msg.type === "variables-pulled") {
+      const imported = kento.importFigma(msg.payload);
+      if (!imported.ok) {
+        statusEl.textContent = "Import error";
+        statusEl.className = "pill err";
+        pullLog.textContent = imported.error;
+        return;
+      }
+      const tokenFile = Object.entries(imported.files).find(([k]) => k.endsWith(".tokens.json"));
+      lastDtcg = tokenFile ? tokenFile[1] : JSON.stringify(imported.files, null, 2);
+      const parsed = kento.parseAndResolve(lastDtcg, { strict: true });
+      const errs = (parsed.diagnostics ?? []).filter((d) => d.severity === "error");
+      statusEl.textContent = errs.length === 0 ? `${imported.token_count} tokens · Valid` : `${errs.length} error(s)`;
+      statusEl.className = errs.length === 0 ? "pill ok" : "pill err";
+      pullLog.textContent = `Imported ${imported.token_count} token(s) across ${imported.sets_imported} collection(s), ${imported.modes_imported} mode(s).`;
+      renderPullOutput();
+    } else if (msg.type === "variables-pushed") {
+      statusEl.textContent = "Synced to Figma";
+      statusEl.className = "pill ok";
+      pushLog.textContent = `Synced ${msg.summary.variablesSynced} variable(s) across ${msg.summary.collectionsSynced} collection(s).`;
+    } else if (msg.type === "plugin-error") {
+      statusEl.textContent = "Plugin error";
+      statusEl.className = "pill err";
+      pullLog.textContent = msg.error;
+      pushLog.textContent = msg.error;
+    }
+  };
+</script>
+</body>
+</html>
