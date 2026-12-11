@@ -5,36 +5,15 @@
   <!-- Corner kentō registration marks -->
   <path d="M72 120V72H120M1080 72H1128V120M72 510V558H120M1128 510V558H1080" stroke="#2D3444" stroke-width="2" stroke-linecap="square"/>
   <!-- Mark + Wordmark -->
-  <g transform="translate(120 156) scale(1.65)">
+  <g transform="translate(120 186) scale(1.75)">
     <rect x="0" y="0" width="10" height="15" rx="1.5" fill="#F8FAFC"/>
     <rect x="0" y="18" width="10" height="8" rx="1.5" fill="#F05249"/>
     <rect x="0" y="29" width="10" height="15" rx="1.5" fill="#F8FAFC"/>
     <path d="M14 20L31 0H42L25 20H14Z" fill="#F8FAFC"/>
     <path d="M14 24H25L42 44H31L14 24Z" fill="#F8FAFC"/>
   </g>
-  <text x="216" y="218" fill="#F8FAFC" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="76" font-weight="700" letter-spacing="-0.045em">kento</text>
+  <text x="222" y="252" fill="#F8FAFC" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="80" font-weight="700" letter-spacing="-0.045em">kento</text>
   <!-- Headline & subhead -->
-  <text x="120" y="334" fill="#F8FAFC" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="44" font-weight="600" letter-spacing="-0.03em">Design tokens, locked in registration.</text>
-  <text x="120" y="388" fill="#94A3B8" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="24" font-weight="400">DTCG 2025.10 compiler in Rust &amp; WebAssembly · 9 targets · 41–66× faster</text>
-  <!-- Metrics strip -->
-  <g transform="translate(120 442)">
-    <rect width="210" height="54" rx="8" fill="#121620" stroke="#222733"/>
-    <text x="20" y="34" fill="#F8FAFC" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="18" font-weight="600">2.3ms</text>
-    <text x="92" y="34" fill="#94A3B8" font-family="Inter, sans-serif" font-size="15">Polaris CSS</text>
-  </g>
-  <g transform="translate(348 442)">
-    <rect width="236" height="54" rx="8" fill="#121620" stroke="#222733"/>
-    <text x="20" y="34" fill="#F8FAFC" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="18" font-weight="600">12.9ms</text>
-    <text x="102" y="34" fill="#94A3B8" font-family="Inter, sans-serif" font-size="15">2,500 tokens</text>
-  </g>
-  <g transform="translate(602 442)">
-    <rect width="224" height="54" rx="8" fill="#121620" stroke="#222733"/>
-    <text x="20" y="34" fill="#F05249" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="18" font-weight="600">14 spaces</text>
-    <text x="132" y="34" fill="#94A3B8" font-family="Inter, sans-serif" font-size="15">OKLCH</text>
-  </g>
-  <g transform="translate(844 442)">
-    <rect width="236" height="54" rx="8" fill="#121620" stroke="#222733"/>
-    <text x="20" y="34" fill="#F8FAFC" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="18" font-weight="600">kento fix</text>
-    <text x="130" y="34" fill="#94A3B8" font-family="Inter, sans-serif" font-size="15">autofixer</text>
-  </g>
+  <text x="120" y="378" fill="#F8FAFC" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="48" font-weight="600" letter-spacing="-0.03em">Design tokens, locked in registration.</text>
+  <text x="120" y="438" fill="#94A3B8" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="26" font-weight="400">DTCG 2025.10 design token compiler in Rust &amp; WebAssembly</text>
 </svg>
