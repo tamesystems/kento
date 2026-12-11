@@ -1,0 +1,493 @@
+{
+  "$description": "SAP Design System (SAP Horizon, @sap-theming/theming-base-content 11.36.5, Apache-2.0) shared typography, breakpoints, spacing, radii, border widths, content density metrics, and opacity tokens.",
+  "font": {
+    "family": {
+      "$type": "fontFamily",
+      "regular": {
+        "$value": [
+          "72",
+          "72full",
+          "Arial",
+          "Helvetica",
+          "sans-serif"
+        ]
+      },
+      "light": {
+        "$value": [
+          "72-Light",
+          "72-Lightfull",
+          "72",
+          "72full",
+          "Arial",
+          "Helvetica",
+          "sans-serif"
+        ]
+      },
+      "semibold": {
+        "$value": [
+          "72-Semibold",
+          "72-Semiboldfull",
+          "72",
+          "72full",
+          "Arial",
+          "Helvetica",
+          "sans-serif"
+        ]
+      },
+      "semiboldDuplex": {
+        "$value": [
+          "72-SemiboldDuplex",
+          "72-SemiboldDuplexfull",
+          "72",
+          "72full",
+          "Arial",
+          "Helvetica",
+          "sans-serif"
+        ]
+      },
+      "bold": {
+        "$value": [
+          "72-Bold",
+          "72-Boldfull",
+          "72",
+          "72full",
+          "Arial",
+          "Helvetica",
+          "sans-serif"
+        ]
+      },
+      "black": {
+        "$value": [
+          "72Black",
+          "72Blackfull",
+          "72",
+          "72full",
+          "Arial",
+          "Helvetica",
+          "sans-serif"
+        ]
+      },
+      "header": {
+        "$value": [
+          "72-Bold",
+          "72-Boldfull",
+          "72",
+          "72full",
+          "Arial",
+          "Helvetica",
+          "sans-serif"
+        ]
+      }
+    },
+    "weight": {
+      "$type": "fontWeight",
+      "light": {
+        "$value": 300
+      },
+      "regular": {
+        "$value": 400
+      },
+      "semibold": {
+        "$value": 600
+      },
+      "bold": {
+        "$value": 700
+      },
+      "black": {
+        "$value": 900
+      }
+    },
+    "size": {
+      "$type": "dimension",
+      "small": {
+        "$value": {
+          "value": 0.75,
+          "unit": "rem"
+        }
+      },
+      "base": {
+        "$value": {
+          "value": 0.875,
+          "unit": "rem"
+        }
+      },
+      "large": {
+        "$value": {
+          "value": 1,
+          "unit": "rem"
+        }
+      },
+      "header6": {
+        "$value": {
+          "value": 0.875,
+          "unit": "rem"
+        }
+      },
+      "header5": {
+        "$value": {
+          "value": 1,
+          "unit": "rem"
+        }
+      },
+      "header4": {
+        "$value": {
+          "value": 1.25,
+          "unit": "rem"
+        }
+      },
+      "header3": {
+        "$value": {
+          "value": 1.5,
+          "unit": "rem"
+        }
+      },
+      "header2": {
+        "$value": {
+          "value": 2,
+          "unit": "rem"
+        }
+      },
+      "header1": {
+        "$value": {
+          "value": 3,
+          "unit": "rem"
+        }
+      },
+      "groupTitle": {
+        "$value": {
+          "value": 1,
+          "unit": "rem"
+        }
+      },
+      "objectHeaderTitle": {
+        "$value": {
+          "value": 1.5,
+          "unit": "rem"
+        }
+      },
+      "objectHeaderTitleSnapped": {
+        "$value": {
+          "value": 1.25,
+          "unit": "rem"
+        }
+      }
+    },
+    "lineHeight": {
+      "$type": "number",
+      "content": {
+        "$value": 1.5
+      }
+    }
+  },
+  "typography": {
+    "$type": "typography",
+    "heading": {
+      "h1": {
+        "$value": {
+          "fontFamily": "{font.family.header}",
+          "fontSize": "{font.size.header1}",
+          "fontWeight": "{font.weight.bold}",
+          "lineHeight": 1.25
+        }
+      },
+      "h2": {
+        "$value": {
+          "fontFamily": "{font.family.header}",
+          "fontSize": "{font.size.header2}",
+          "fontWeight": "{font.weight.bold}",
+          "lineHeight": 1.25
+        }
+      },
+      "h3": {
+        "$value": {
+          "fontFamily": "{font.family.header}",
+          "fontSize": "{font.size.header3}",
+          "fontWeight": "{font.weight.bold}",
+          "lineHeight": 1.25
+        }
+      },
+      "h4": {
+        "$value": {
+          "fontFamily": "{font.family.header}",
+          "fontSize": "{font.size.header4}",
+          "fontWeight": "{font.weight.bold}",
+          "lineHeight": 1.35
+        }
+      },
+      "h5": {
+        "$value": {
+          "fontFamily": "{font.family.header}",
+          "fontSize": "{font.size.header5}",
+          "fontWeight": "{font.weight.bold}",
+          "lineHeight": 1.35
+        }
+      },
+      "h6": {
+        "$value": {
+          "fontFamily": "{font.family.header}",
+          "fontSize": "{font.size.header6}",
+          "fontWeight": "{font.weight.bold}",
+          "lineHeight": 1.35
+        }
+      }
+    },
+    "body": {
+      "large": {
+        "$value": {
+          "fontFamily": "{font.family.regular}",
+          "fontSize": "{font.size.large}",
+          "fontWeight": "{font.weight.regular}",
+          "lineHeight": 1.5
+        }
+      },
+      "base": {
+        "$value": {
+          "fontFamily": "{font.family.regular}",
+          "fontSize": "{font.size.base}",
+          "fontWeight": "{font.weight.regular}",
+          "lineHeight": 1.5
+        }
+      },
+      "small": {
+        "$value": {
+          "fontFamily": "{font.family.regular}",
+          "fontSize": "{font.size.small}",
+          "fontWeight": "{font.weight.regular}",
+          "lineHeight": 1.5
+        }
+      }
+    }
+  },
+  "breakpoint": {
+    "$type": "dimension",
+    "s": {
+      "$value": {
+        "value": 0,
+        "unit": "px"
+      }
+    },
+    "m": {
+      "$value": {
+        "value": 600,
+        "unit": "px"
+      }
+    },
+    "l": {
+      "$value": {
+        "value": 1024,
+        "unit": "px"
+      }
+    },
+    "xl": {
+      "$value": {
+        "value": 1440,
+        "unit": "px"
+      }
+    }
+  },
+  "spacing": {
+    "$type": "dimension",
+    "contentGap": {
+      "$value": {
+        "value": 1,
+        "unit": "rem"
+      }
+    },
+    "shellGap": {
+      "s": {
+        "$value": {
+          "value": 0.5,
+          "unit": "rem"
+        }
+      },
+      "m": {
+        "$value": {
+          "value": 1,
+          "unit": "rem"
+        }
+      },
+      "l": {
+        "$value": {
+          "value": 1,
+          "unit": "rem"
+        }
+      },
+      "xl": {
+        "$value": {
+          "value": 1,
+          "unit": "rem"
+        }
+      }
+    },
+    "shellGroupGap": {
+      "s": {
+        "$value": {
+          "value": 2,
+          "unit": "rem"
+        }
+      },
+      "m": {
+        "$value": {
+          "value": 3,
+          "unit": "rem"
+        }
+      },
+      "l": {
+        "$value": {
+          "value": 3,
+          "unit": "rem"
+        }
+      },
+      "xl": {
+        "$value": {
+          "value": 3,
+          "unit": "rem"
+        }
+      }
+    }
+  },
+  "radius": {
+    "$type": "dimension",
+    "field": {
+      "$value": {
+        "value": 0.25,
+        "unit": "rem"
+      }
+    },
+    "token": {
+      "$value": {
+        "value": 0.375,
+        "unit": "rem"
+      }
+    },
+    "button": {
+      "$value": {
+        "value": 0.5,
+        "unit": "rem"
+      }
+    },
+    "popover": {
+      "$value": {
+        "value": 0.5,
+        "unit": "rem"
+      }
+    },
+    "element": {
+      "$value": {
+        "value": 0.75,
+        "unit": "rem"
+      }
+    },
+    "group": {
+      "$value": {
+        "value": 0.75,
+        "unit": "rem"
+      }
+    },
+    "tile": {
+      "$value": {
+        "value": 1,
+        "unit": "rem"
+      }
+    }
+  },
+  "borderWidth": {
+    "$type": "dimension",
+    "element": {
+      "$value": {
+        "value": 0.0625,
+        "unit": "rem"
+      }
+    },
+    "button": {
+      "$value": {
+        "value": 0.0625,
+        "unit": "rem"
+      }
+    },
+    "field": {
+      "$value": {
+        "value": 0.0625,
+        "unit": "rem"
+      }
+    },
+    "fieldStatus": {
+      "$value": {
+        "value": 0.125,
+        "unit": "rem"
+      }
+    },
+    "focus": {
+      "$value": {
+        "value": 0.125,
+        "unit": "rem"
+      }
+    },
+    "tableFixedRow": {
+      "$value": {
+        "value": 0.125,
+        "unit": "rem"
+      }
+    }
+  },
+  "density": {
+    "$type": "dimension",
+    "cozy": {
+      "height": {
+        "$value": {
+          "value": 2.25,
+          "unit": "rem"
+        }
+      },
+      "lineHeight": {
+        "$value": {
+          "value": 2.75,
+          "unit": "rem"
+        }
+      }
+    },
+    "compact": {
+      "height": {
+        "$value": {
+          "value": 1.625,
+          "unit": "rem"
+        }
+      },
+      "lineHeight": {
+        "$value": {
+          "value": 2,
+          "unit": "rem"
+        }
+      }
+    },
+    "condensed": {
+      "height": {
+        "$value": {
+          "value": 1.375,
+          "unit": "rem"
+        }
+      },
+      "lineHeight": {
+        "$value": {
+          "value": 1.5,
+          "unit": "rem"
+        }
+      }
+    },
+    "iconHeight": {
+      "$value": {
+        "value": 1,
+        "unit": "rem"
+      }
+    }
+  },
+  "opacity": {
+    "$type": "number",
+    "disabled": {
+      "$value": 0.4
+    },
+    "blockLayer": {
+      "$value": 0.2
+    }
+  }
+}

@@ -1,0 +1,51 @@
+{
+  "name": "SAP Design System (Horizon)",
+  "description": "SAP Design System Horizon (@sap-theming/theming-base-content 11.36.5, Apache-2.0) \u2014 72 typography, Cozy/Compact/Condensed density metrics, breakpoints, radii, elevation shadows, Joule AI tokens, accent/legend/avatar palettes, and all 4 Horizon themes (Morning, Evening, High Contrast Black, High Contrast White).",
+  "version": "2025.10",
+  "sets": {
+    "primitives": {
+      "description": "Shared SAP Horizon typography, breakpoints, spacing, radii, border widths, density metrics, and opacities.",
+      "sources": [
+        {
+          "$ref": "primitives.tokens.json"
+        }
+      ]
+    }
+  },
+  "modifiers": {
+    "theme": {
+      "description": "SAP Horizon theme (Morning light, Evening dark, High Contrast Black, High Contrast White).",
+      "default": "light",
+      "contexts": {
+        "light": [
+          {
+            "$ref": "light.tokens.json"
+          }
+        ],
+        "dark": [
+          {
+            "$ref": "dark.tokens.json"
+          }
+        ],
+        "hcb": [
+          {
+            "$ref": "hcb.tokens.json"
+          }
+        ],
+        "hcw": [
+          {
+            "$ref": "hcw.tokens.json"
+          }
+        ]
+      }
+    }
+  },
+  "resolutionOrder": [
+    {
+      "$ref": "#/sets/primitives"
+    },
+    {
+      "$ref": "#/modifiers/theme"
+    }
+  ]
+}

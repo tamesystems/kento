@@ -1,9 +1,9 @@
-//! Integration tests verifying Kento against all 25 real-world open-source design systems
+//! Integration tests verifying Kento against all 26 real-world open-source design systems
 //! under `examples/real-world/`:
-//! - 18 strict DTCG 2025.10 ports (Vercel Geist, Porsche v3, Red Hat RHDS, Visa Nova,
+//! - 19 strict DTCG 2025.10 ports (Vercel Geist, Porsche v3, Red Hat RHDS, Visa Nova,
 //!   Palantir Blueprint, Cisco Momentum, eBay Evo, Clarity Design System, `HashiCorp` Helios,
 //!   Workday Canvas, Adobe Spectrum 2, Dell Design System, JSTOR Pharos, Instructure UI,
-//!   USWDS, Salesforce Lightning, GOV.UK, Oracle JET Redwood)
+//!   USWDS, Salesforce Lightning, GOV.UK, Oracle JET Redwood, SAP Horizon)
 //! - 7 verbatim `terrazzoapp/dtcg-examples` corpora (Adobe Spectrum, Apple HIG, Figma SDS,
 //!   GitHub Primer, IBM Carbon, Microsoft Fluent 2, Shopify Polaris).
 
@@ -380,6 +380,11 @@ const PORTED_BRANDS: &[PortedBrand] = &[
     PortedBrand {
         brand: "oracle-redwood",
         contexts: &[("light", 307), ("dark", 307)],
+        has_dark_theme: true,
+    },
+    PortedBrand {
+        brand: "sap-horizon",
+        contexts: &[("light", 329), ("dark", 329), ("hcb", 329), ("hcw", 329)],
         has_dark_theme: true,
     },
 ];
