@@ -752,10 +752,10 @@
 
       <div class="install-bar">
         <div class="install-tabs" id="install-tabs">
-          <button class="active" data-cmd="curl -fsSL https://tamesystems.github.io/kento/install.sh | sh">curl (Native)</button>
-          <button data-cmd="npx @tamesystems/kento build">npx (WASM)</button>
-          <button data-cmd="cargo install kento-cli">cargo</button>
-          <button data-cmd="kento fix --dry-run">kento fix</button>
+          <button class="active" data-cmd="curl -fsSL https://tamesystems.github.io/kento/install.sh | sh">curl</button>
+          <button data-cmd="npx @tamesystems/kento build">npx</button>
+          <button data-cmd="bunx @tamesystems/kento build">bunx</button>
+          <button data-cmd="pnpm dlx @tamesystems/kento build">pnpm dlx</button>
         </div>
         <div class="install-cmd-row">
           <code><span class="prompt">$</span><span id="install-cmd">curl -fsSL https://tamesystems.github.io/kento/install.sh | sh</span></code>

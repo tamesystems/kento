@@ -43,20 +43,23 @@ brew install https://raw.githubusercontent.com/tamesystems/kento/main/Formula/ke
 
 ### npm / Bun / pnpm (no Rust required)
 
-`@tamesystems/kento` bundles the WebAssembly compiler core and the `kento` CLI for Node 18+, Bun, browsers, and Figma plugins:
+`@tamesystems/kento` bundles the WebAssembly compiler core and the `kento` CLI for Node 18+, Bun, browsers, and Figma plugins — run with zero install or add as a devDependency:
 
 ```sh
+npx @tamesystems/kento build
+bunx @tamesystems/kento build
+pnpm dlx @tamesystems/kento build
+
+# Or add to your project:
 npm install --save-dev @tamesystems/kento   # or: bun add -d / pnpm add -D @tamesystems/kento
 ```
 
-Run it with `npx kento` (or install globally with `npm install --global @tamesystems/kento`).
-
 ### Native CLI (Rust / Prebuilt Binaries)
 
-Download prebuilt binaries for macOS, Linux, and Windows from [GitHub Releases](https://github.com/tamesystems/kento/releases) (with `SHA256SUMS.txt`), or install with Cargo (Rust 1.98+):
+Download prebuilt binaries for macOS, Linux, and Windows from [GitHub Releases](https://github.com/tamesystems/kento/releases) (with `SHA256SUMS.txt`), or install from source with Cargo (Rust 1.98+):
 
 ```sh
-cargo install --locked kento-cli
+cargo install --git https://github.com/tamesystems/kento --locked kento-cli
 ```
 
 ## Quick start

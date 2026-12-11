@@ -259,12 +259,16 @@
       <div class="code-block"><pre data-lang="sh"># macOS / Linux native binary (SHA-256 verified)
 curl -fsSL https://tamesystems.github.io/kento/install.sh | sh
 
-# Node / Bun / pnpm (WebAssembly CLI)
-npm install -D @tamesystems/kento
-npx kento check
+# Zero-install WebAssembly CLI (Node / Bun / pnpm)
+npx @tamesystems/kento check
+bunx @tamesystems/kento check
+pnpm dlx @tamesystems/kento check
 
-# Build from source with Cargo
-cargo install kento-cli</pre></div>
+# Or add as a project devDependency
+npm install -D @tamesystems/kento
+
+# Build native binary from source with Cargo
+cargo install --git https://github.com/tamesystems/kento kento-cli</pre></div>
       <p><strong>No <code>kento.toml</code> required:</strong> point Kento directly at any directory, <code>*.resolver.json</code>, or <code>*.tokens.json</code> file. Kento auto-discovers token documents and emits CSS, TypeScript, and resolved JSON by default.</p>
       <div class="code-block"><pre data-lang="sh">kento check --manifest ./tokens
 kento build --manifest ./system.resolver.json -c theme=dark</pre></div>

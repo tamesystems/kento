@@ -7,6 +7,7 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { dirname, posix, relative, resolve, sep } from "node:path";
 import {
   buildProject,
@@ -55,12 +56,15 @@ function parseArgs(argv) {
     baseContexts: [],
     headContexts: [],
     help: false,
+    version: false,
   };
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === "-h" || arg === "--help") {
       flags.help = true;
+    } else if (arg === "-V" || arg === "--version") {
+      flags.version = true;
     } else if (arg === "-m" || arg === "--manifest") {
       flags.manifest = argv[++i];
     } else if (arg === "-f" || arg === "--format") {
@@ -324,6 +328,13 @@ strict = true
 function main() {
   const { positionals, flags } = parseArgs(process.argv.slice(2));
   const [command, ...rest] = positionals;
+
+  if (flags.version) {
+    const pkgPath = resolve(dirname(fileURLToPath(import.meta.url)), "../package.json");
+    const pkg = JSON.parse(readFileSync(pkgPath, "utf8"));
+    console.log(`kento ${pkg.version} (wasm)`);
+    process.exit(0);
+  }
 
   if (!command || flags.help) {
     console.log(USAGE);
