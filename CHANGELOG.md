@@ -4,6 +4,33 @@ All notable changes to Kento are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0] - 2026-12-10
+
+### Added
+
+- **2 New Importers (4 Total)**:
+  - **CSS Custom Properties (`kento import css` / `importCss`)**: parses `--custom-property` declarations across `:root`, `[data-theme]`, class selectors, and `@media (prefers-color-scheme: dark)` blocks into strict DTCG 2025.10 tokens, preserving `var(--...)` aliases, CSS Color 4 (`#hex`, `rgb()`, `hsl()`, `oklch()`, `color(display-p3 ...)`), dimensions, durations, font weights, and multi-mode resolvers.
+  - **Style Dictionary v3/v4 (`kento import style-dictionary` / `importStyleDictionary`)**: migrates legacy `value`/`type`/`comment` and CTI-inferred trees (`color`, `size`/`spacing`, `font`, `time`, `shadow`, `border`) with `{alias}` preservation into strict DTCG 2025.10.
+- **4 New Built-In Targets (21 Total)**:
+  - **Lit / Web Components Constructable Stylesheets (`lit` / `css-sheet`)**: emits `export const tokens = new CSSStyleSheet();` with `:host` / `:host([data-theme=...])` scopes for Shadow DOM design systems.
+  - **Canonical DTCG Bundle (`dtcg-bundle`)**: merges multi-file, `$extends`, and resolver-ordered sources into a single distributable DTCG 2025.10 JSON artifact with alias and metadata preservation.
+  - **Panda CSS Preset (`panda`)**: emits `definePreset(...)` with `theme.tokens` and multi-context `theme.semanticTokens` (`_dark`, `_highContrast`, etc.).
+  - **UnoCSS Preset (`unocss`)**: emits a typed UnoCSS preset (`theme.colors`, `spacing`, `borderRadius`, `fontSize`, `fontFamily`, `boxShadow`) wired to CSS variables or resolved values.
+- **Modern CSS & SCSS Upgrades**:
+  - CSS Color 5 `light_dark = true` (`color-scheme: light dark;` + `light-dark(<light>, <dark>)`) for two-context light/dark themes.
+  - `base_selector` customization (`:root`, `:host`, `[data-theme]`, etc.) across CSS & Tailwind.
+  - CSS Houdini `register_properties = true` (`@property --token { syntax; inherits; initial-value; }`) for animatable color, dimension, and number tokens.
+  - SCSS `mixins = true` (`@mixin kento-theme-<context>`) for scoped Sass theming.
+- **Fluid Dimensions & Forced-Colors Extensions**:
+  - `$extensions["org.kento.fluid"]` compiles explicit or viewport-interpolated fluid typography & spacing into CSS `clamp(min, preferred, max)`.
+  - `$extensions["org.kento.forcedColors"]` emits `@media (forced-colors: active)` overrides validated against CSS Color 4 System Colors (`Canvas`, `CanvasText`, `LinkText`, `Highlight`, `ButtonText`, etc.).
+- **Multi-Context Native Targets**:
+  - **SwiftUI (`swift`)**: emits a multi-context `KentoTheme` struct with `static let light` / `dark` presets and dynamic `adaptiveColor(light:dark:)` helpers.
+  - **Kotlin / Jetpack Compose (`kotlin`)**: emits `@Immutable data class KentoTheme` + `CompositionLocalProvider` (`LocalKentoTheme`) with per-context instances.
+  - **iOS Asset Catalog (`xcassets`)**: supports combined `luminosity: dark` + `contrast: high` appearance sets alongside `dark` and `high-contrast`.
+- **Expanded Real-World DTCG 2025.10 Corpus (24 Design Systems, 9,645 Tokens)**:
+  - Added 17 production design system ports to `examples/real-world/` and the live Playground: Vercel Geist, Porsche v3, Red Hat UX, Visa Nova, Palantir Blueprint, Cisco Momentum, eBay Evo, VMware Clarity, HashiCorp Helios, Workday Canvas, Adobe Spectrum 2, Dell DDS, JSTOR Pharos, Instructure UI, USWDS, Salesforce Lightning (SLDS), and GOV.UK.
+
 ## [0.2.1] - 2026-12-10
 
 ### Changed
