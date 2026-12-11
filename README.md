@@ -23,6 +23,7 @@ Written in Rust. Ships as a native CLI and a zero-dependency WebAssembly package
 - **Bidirectional Figma & Tokens Studio interop.** Import Figma Variables or legacy Tokens Studio exports into canonical DTCG 2025.10 in one command, or export multi-mode tokens straight back to Figma.
 - **Sandboxed `.wasm` plugins.** Extend Kento with custom generators or lint validators written in Rust (`kento-plugin-sdk`, zero `unsafe`) or any language targeting `wasm32-unknown-unknown`—executed with zero filesystem/network access, fuel metering, and optional SHA-256 pinning.
 - **Built for editors and AI agents.** Ships an LSP server (`kento lsp` + VS Code / Cursor extension) and a stdio MCP server (`kento mcp`) so coding agents query your real token graph instead of guessing hex codes.
+- **Battle-tested & property-fuzzed.** Verified on every commit by 16 conformance suites (68 deterministic tests + 32 Tear property/fuzz tests running 6,250 randomized inputs per pass), 7 real-world open-source design systems (`3,981` tokens across `72` files), pedantic native + `wasm32` Clippy (`-D warnings`), and end-to-end Node/WASM package tests.
 
 ## Install
 

@@ -239,6 +239,7 @@
       <li><a href="#plugins">Sandboxed WASM Plugins</a></li>
       <li><a href="#sdk">Browser &amp; Node SDK</a></li>
       <li><a href="#mcp-lsp">MCP &amp; LSP Integration</a></li>
+      <li><a href="#testing">Testing &amp; Reliability</a></li>
     </ul>
   </aside>
 
@@ -428,6 +429,25 @@ const contrast = checkColorContrast(
   }
 }</pre></div>
       <p>For VS Code and Cursor, install the bundled extension from <code>editors/vscode</code> (backed by <code>kento lsp</code>) for live JSON <code>line:col</code> diagnostics, <code>{alias}</code> autocomplete, hover previews, and go-to-definition.</p>
+    </section>
+
+    <section id="testing">
+      <h2>Testing &amp; Reliability</h2>
+      <p>Kento is engineered to behave like a production compiler rather than a best-effort JSON script. Every commit is verified across four layers:</p>
+      <table class="ref-table">
+        <thead><tr><th>Layer</th><th>Coverage</th></tr></thead>
+        <tbody>
+          <tr><td>DTCG 2025.10 conformance</td><td><strong>16 integration suites</strong> (<strong>68 deterministic tests</strong>) covering Format, all 14 Color spaces, Resolver contexts, all 9 output targets, LSP, MCP, interop, and real compiled <code>.wasm</code> plugins</td></tr>
+          <tr><td>Property &amp; adversarial fuzzing</td><td><strong>32 Tear (<code>tear-pbt</code>) property suites</strong> executing <strong>6,250 randomized inputs</strong> per run across gamut-mapping bounds, WCAG contrast symmetry, graph invariants, SemVer diff laws, span indexing, <code>kento fix</code> idempotency, and malformed/deeply nested JSON</td></tr>
+          <tr><td>Real-world brand corpus</td><td><strong>7 open-source design systems</strong> (<strong>3,981 tokens</strong> across <strong>72 files</strong>: Adobe Spectrum, Apple HIG, Figma SDS, GitHub Primer, IBM Carbon, Microsoft Fluent 2, Shopify Polaris) checked in both strict and <code>--lenient</code> modes</td></tr>
+          <tr><td>Cross-target CI gates</td><td><code>cargo fmt --check</code>, native + <code>wasm32-unknown-unknown</code> pedantic <code>clippy -D warnings</code>, full Rust workspace tests, and <code>@tamesystems/kento</code> Node/WASM end-to-end tests</td></tr>
+        </tbody>
+      </table>
+      <div class="code-block"><pre data-lang="sh"># Run the entire verification suite locally
+cargo clippy --workspace --all-targets -- -D warnings
+cargo clippy -p kento-wasm --target wasm32-unknown-unknown -- -D warnings
+cargo test --workspace
+npm --prefix packages/kento run build:wasm &amp;&amp; npm --prefix packages/kento test</pre></div>
     </section>
   </article>
 </div>
