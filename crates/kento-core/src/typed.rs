@@ -196,11 +196,26 @@ pub struct BorderValue {
     pub style: StrokeStyleValue,
 }
 
+const fn default_zero_duration() -> DurationValue {
+    DurationValue {
+        value: 0.0,
+        unit: DurationUnit::Ms,
+    }
+}
+
+const fn default_zero_dimension() -> DimensionValue {
+    DimensionValue {
+        value: 0.0,
+        unit: DimensionUnit::Px,
+    }
+}
+
 /// DTCG 2025.10 `transition` composite value.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TransitionValue {
     pub duration: DurationValue,
+    #[serde(default = "default_zero_duration")]
     pub delay: DurationValue,
     pub timing_function: [f64; 4],
 }
@@ -213,6 +228,7 @@ pub struct ShadowLayer {
     pub offset_x: DimensionValue,
     pub offset_y: DimensionValue,
     pub blur: DimensionValue,
+    #[serde(default = "default_zero_dimension")]
     pub spread: DimensionValue,
     #[serde(default)]
     pub inset: bool,
@@ -233,6 +249,7 @@ pub struct TypographyValue {
     pub font_family: FontFamilyValue,
     pub font_size: DimensionValue,
     pub font_weight: FontWeightValue,
+    #[serde(default = "default_zero_dimension")]
     pub letter_spacing: DimensionValue,
     pub line_height: f64,
 }

@@ -12,7 +12,7 @@ use kento_core::{
     Diagnostic, DiagnosticCode, TokenDeprecation, TokenGraph, TokenNode, TokenPath, TokenType,
     TokenValue, TypedValue,
 };
-use kento_parser::{is_valid_json_pointer, validate_typed_value};
+use kento_parser::{is_valid_json_pointer, validate_typed_value, validate_typed_value_lenient};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, HashSet};
@@ -66,7 +66,12 @@ pub fn resolve_graph(graph: &TokenGraph, strict_types: bool) -> ResolutionResult
         };
         let alias_chain = resolver.alias_chain;
 
-        if strict_types && effective_type.is_none() {
+        let has_custom_type = node.custom_type.is_some()
+            || alias_chain
+                .iter()
+                .any(|p| graph.get(p).is_some_and(|n| n.custom_type.is_some()));
+
+        if strict_types && effective_type.is_none() && !has_custom_type {
             let mut diag = Diagnostic::error(
                 DiagnosticCode::MissingType,
                 format!("token '{path}' has no resolved $type"),
@@ -90,7 +95,12 @@ pub fn resolve_graph(graph: &TokenGraph, strict_types: bool) -> ResolutionResult
                     } else {
                         DiagnosticCode::InvalidValue
                     };
-                    let mut diag = Diagnostic::error(code, err_msg).with_token_path(path.as_str());
+                    let mut diag = if strict_types {
+                        Diagnostic::error(code, err_msg)
+                    } else {
+                        Diagnostic::warning(code, err_msg)
+                    }
+                    .with_token_path(path.as_str());
                     if let Some(src) = &node.source {
                         diag = diag.with_source(src);
                     }
@@ -98,7 +108,11 @@ pub fn resolve_graph(graph: &TokenGraph, strict_types: bool) -> ResolutionResult
                         diag = diag.with_span(span);
                     }
                     result.diagnostics.push(diag);
-                    None
+                    if strict_types {
+                        None
+                    } else {
+                        validate_typed_value_lenient(ty, &resolved_val)
+                    }
                 }
             }
         } else {

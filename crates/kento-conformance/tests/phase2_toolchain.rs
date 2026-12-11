@@ -110,6 +110,7 @@ fn build_graph_from_specs(specs: &[TokenSpec]) -> TokenGraph {
         graph.insert(TokenNode {
             path: TokenPath::parse(names[i]).unwrap(),
             token_type: Some(ty),
+            custom_type: None,
             value: val,
             description: None,
             deprecated: None,

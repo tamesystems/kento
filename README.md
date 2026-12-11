@@ -213,15 +213,15 @@ plugins = ["./plugins/naming_policy.wasm"]
 "./plugins/naming_policy.wasm" = "e3b0c442..."
 ```
 
-See [`examples/plugins/scss-generator`](examples/plugins/scss-generator) and [`examples/plugins/naming-policy`](examples/plugins/naming-policy).
+See [`examples/plugins/scss-generator`](examples/plugins/scss-generator), [`examples/plugins/naming-policy`](examples/plugins/naming-policy), and the 7-brand real-world corpus in [`examples/real-world`](examples/real-world) (Adobe Spectrum, Apple HIG, Figma SDS, GitHub Primer, IBM Carbon, Microsoft Fluent 2, and Shopify Polaris).
 
 ## CLI Reference
 
 ```text
 kento init       Scaffold a new Kento design token project
-kento check      Validate tokens and resolver against DTCG 2025.10 (--format text|json|markdown)
-kento resolve    Resolve tokens for any modifier context (-c key=value) to JSON
-kento build      Compile tokens into all configured platform targets
+kento check      Validate tokens and resolver against DTCG 2025.10 (--lenient, --format text|json|markdown)
+kento resolve    Resolve tokens for any modifier context (-c key=value, --lenient) to JSON
+kento build      Compile tokens into all configured platform targets (--lenient)
 kento test       Run declarative contrast, parity, and contract assertions (--format text|json|markdown)
 kento diff       Semantic diff, blast radius, and SemVer bump (--fail-on-breaking, --format text|json|markdown)
 kento lint       Enforce built-in and .wasm policy rules (--deny-warnings, --format text|json|markdown)

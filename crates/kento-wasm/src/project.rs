@@ -174,6 +174,13 @@ fn evaluate_virtual_project(
     }
 
     parse_value_into(&mut merged, None, &mut graph, &mut diagnostics);
+    if !config.validation.strict {
+        for diag in &mut diagnostics {
+            if diag.code == DiagnosticCode::UnknownType {
+                diag.severity = Severity::Warning;
+            }
+        }
+    }
     let ResolutionResult {
         tokens: resolved,
         diagnostics: res_diags,

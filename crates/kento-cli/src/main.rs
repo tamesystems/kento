@@ -94,6 +94,9 @@ enum Command {
         /// Modifier context override in `key=value` format (repeatable, e.g. `-c theme=dark`).
         #[arg(short = 'c', long = "context")]
         contexts: Vec<String>,
+        /// Downgrade non-structural DTCG strictness violations (custom `$type`, shorthand `#rgb` hex, non-`px`/`rem` units) to warnings.
+        #[arg(long)]
+        lenient: bool,
         /// Output format (`text`, `json`, or `markdown`).
         #[arg(short, long, value_enum, default_value = "text")]
         format: OutputFormat,
@@ -106,6 +109,9 @@ enum Command {
         /// Modifier context override in `key=value` format (repeatable, e.g. `-c theme=dark`).
         #[arg(short = 'c', long = "context")]
         contexts: Vec<String>,
+        /// Downgrade non-structural DTCG strictness violations to warnings.
+        #[arg(long)]
+        lenient: bool,
         /// Optional file path to write resolved JSON instead of stdout.
         #[arg(short, long)]
         output: Option<PathBuf>,
@@ -118,6 +124,9 @@ enum Command {
         /// Modifier context override in `key=value` format (repeatable, e.g. `-c theme=dark`).
         #[arg(short = 'c', long = "context")]
         contexts: Vec<String>,
+        /// Downgrade non-structural DTCG strictness violations to warnings.
+        #[arg(long)]
+        lenient: bool,
     },
     /// Inspect a token's resolved value, alias chain, provenance, and dependents.
     Inspect {
@@ -274,14 +283,20 @@ fn main() -> ExitCode {
         Command::Check {
             manifest,
             contexts,
+            lenient,
             format,
-        } => run_check(manifest.as_deref(), &contexts, format),
+        } => run_check(manifest.as_deref(), &contexts, lenient, format),
         Command::Resolve {
             manifest,
             contexts,
+            lenient,
             output,
-        } => run_resolve(manifest.as_deref(), &contexts, output.as_deref()),
-        Command::Build { manifest, contexts } => run_build(manifest.as_deref(), &contexts),
+        } => run_resolve(manifest.as_deref(), &contexts, lenient, output.as_deref()),
+        Command::Build {
+            manifest,
+            contexts,
+            lenient,
+        } => run_build(manifest.as_deref(), &contexts, lenient),
         Command::Inspect {
             token,
             manifest,
@@ -457,14 +472,25 @@ fn load_and_check(
     manifest: Option<&Path>,
     raw_contexts: &[String],
 ) -> Result<(Config, PathBuf, CheckOutput), ExitCode> {
+    load_and_check_with_options(manifest, raw_contexts, false)
+}
+
+fn load_and_check_with_options(
+    manifest: Option<&Path>,
+    raw_contexts: &[String],
+    lenient: bool,
+) -> Result<(Config, PathBuf, CheckOutput), ExitCode> {
     let contexts = parse_contexts(raw_contexts)?;
-    let (config, base_dir) = match Config::load_or_discover(manifest) {
+    let (mut config, base_dir) = match Config::load_or_discover(manifest) {
         Ok(pair) => pair,
         Err(err) => {
             eprintln!("error: {err}");
             return Err(ExitCode::FAILURE);
         }
     };
+    if lenient {
+        config.validation.strict = false;
+    }
 
     let output = match check_project(&config, &base_dir, &contexts) {
         Ok(o) => o,
@@ -489,8 +515,14 @@ struct CheckReport<'a> {
     diagnostics: &'a [kento_core::Diagnostic],
 }
 
-fn run_check(manifest: Option<&Path>, contexts: &[String], format: OutputFormat) -> ExitCode {
-    let Ok((_config, _base_dir, output)) = load_and_check(manifest, contexts) else {
+fn run_check(
+    manifest: Option<&Path>,
+    contexts: &[String],
+    lenient: bool,
+    format: OutputFormat,
+) -> ExitCode {
+    let Ok((_config, _base_dir, output)) = load_and_check_with_options(manifest, contexts, lenient)
+    else {
         return ExitCode::FAILURE;
     };
 
@@ -582,9 +614,11 @@ struct ResolvePayload<'a> {
 fn run_resolve(
     manifest: Option<&Path>,
     contexts: &[String],
+    lenient: bool,
     output_path: Option<&Path>,
 ) -> ExitCode {
-    let Ok((config, _base_dir, output)) = load_and_check(manifest, contexts) else {
+    let Ok((config, _base_dir, output)) = load_and_check_with_options(manifest, contexts, lenient)
+    else {
         return ExitCode::FAILURE;
     };
 
@@ -628,8 +662,9 @@ fn run_resolve(
     ExitCode::SUCCESS
 }
 
-fn run_build(manifest: Option<&Path>, contexts: &[String]) -> ExitCode {
-    let Ok((config, base_dir, output)) = load_and_check(manifest, contexts) else {
+fn run_build(manifest: Option<&Path>, contexts: &[String], lenient: bool) -> ExitCode {
+    let Ok((config, base_dir, output)) = load_and_check_with_options(manifest, contexts, lenient)
+    else {
         return ExitCode::FAILURE;
     };
 
@@ -1039,7 +1074,7 @@ fn run_watch(manifest: Option<&Path>, contexts: &[String], interval_ms: u64) -> 
                     engine.rebuild_count()
                 );
             }
-            let _ = run_build(manifest, contexts);
+            let _ = run_build(manifest, contexts, false);
         }
 
         std::thread::sleep(interval);

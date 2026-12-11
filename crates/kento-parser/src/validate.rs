@@ -249,3 +249,150 @@ fn validate_typography(value: &Value) -> Result<TypographyValue, String> {
     }
     Ok(typo)
 }
+
+/// Best-effort lenient normalization for real-world token documents compiled with
+/// `strict = false` (`--lenient`).
+///
+/// Only invoked after strict [`validate_typed_value`] has already reported a diagnostic,
+/// allowing clean CSS/TS/native compilation for common non-strict quirks such as:
+/// - 3-digit shorthand `#rgb` hex fallbacks inside color objects (`#000` -> `#000000`)
+/// - `typography` objects with string/numeric/`em` `letterSpacing`, dimension `lineHeight`,
+///   or extra vendor CSS keys (`WebkitFontSmoothing`, `MozOsxFontSmoothing`).
+#[must_use]
+pub fn validate_typed_value_lenient(token_type: TokenType, value: &Value) -> Option<TypedValue> {
+    let mut normalized = value.clone();
+    match token_type {
+        TokenType::Color => normalize_color_hex(&mut normalized),
+        TokenType::Border => {
+            if let Some(color) = normalized.get_mut("color") {
+                normalize_color_hex(color);
+            }
+        }
+        TokenType::Shadow => {
+            if let Some(arr) = normalized.as_array_mut() {
+                for item in arr {
+                    if let Some(color) = item.get_mut("color") {
+                        normalize_color_hex(color);
+                    }
+                }
+            } else if let Some(color) = normalized.get_mut("color") {
+                normalize_color_hex(color);
+            }
+        }
+        TokenType::Gradient => {
+            if let Some(arr) = normalized.as_array_mut() {
+                for stop in arr {
+                    if let Some(color) = stop.get_mut("color") {
+                        normalize_color_hex(color);
+                    }
+                }
+            }
+        }
+        TokenType::Typography => normalize_typography_lenient(&mut normalized),
+        _ => return None,
+    }
+    validate_typed_value(token_type, &normalized).ok()
+}
+
+fn expand_short_hex(hex: &str) -> Option<String> {
+    let bytes = hex.as_bytes();
+    if bytes.len() == 4 && bytes[0] == b'#' && bytes[1..].iter().all(u8::is_ascii_hexdigit) {
+        let r = bytes[1] as char;
+        let g = bytes[2] as char;
+        let b = bytes[3] as char;
+        return Some(format!("#{r}{r}{g}{g}{b}{b}"));
+    }
+    None
+}
+
+fn normalize_color_hex(value: &mut Value) {
+    if let Some(obj) = value.as_object_mut()
+        && let Some(hex) = obj.get("hex").and_then(Value::as_str)
+        && let Some(expanded) = expand_short_hex(hex)
+    {
+        obj.insert("hex".to_owned(), Value::String(expanded));
+    }
+}
+
+fn normalize_typography_lenient(value: &mut Value) {
+    let Some(obj) = value.as_object_mut() else {
+        return;
+    };
+
+    // Strip non-DTCG vendor CSS keys (e.g. WebkitFontSmoothing / MozOsxFontSmoothing).
+    obj.retain(|k, _| {
+        matches!(
+            k.as_str(),
+            "fontFamily" | "fontSize" | "fontWeight" | "letterSpacing" | "lineHeight"
+        )
+    });
+
+    let font_size_dim: Option<(f64, String)> = obj.get("fontSize").and_then(|fs| {
+        let v = fs.get("value")?.as_f64()?;
+        let u = fs.get("unit")?.as_str()?.to_owned();
+        Some((v, u))
+    });
+
+    if let Some(ls) = obj.get("letterSpacing").cloned() {
+        let coerced = coerce_letter_spacing(&ls, font_size_dim.as_ref());
+        if let Some(dim) = coerced {
+            obj.insert("letterSpacing".to_owned(), dim);
+        }
+    }
+
+    // Convert dimension lineHeight (e.g. Apple HIG `{value: 41, unit: "px"}`) to a unitless ratio.
+    if let Some(lh) = obj.get("lineHeight").and_then(Value::as_object)
+        && let (Some(lh_val), Some(lh_unit), Some((fs_val, fs_unit))) = (
+            lh.get("value").and_then(Value::as_f64),
+            lh.get("unit").and_then(Value::as_str),
+            font_size_dim.as_ref(),
+        )
+        && lh_unit == fs_unit
+        && *fs_val > 0.0
+    {
+        let ratio = lh_val / *fs_val;
+        if let Some(num) = serde_json::Number::from_f64(ratio) {
+            obj.insert("lineHeight".to_owned(), Value::Number(num));
+        }
+    }
+}
+
+fn coerce_letter_spacing(val: &Value, font_size: Option<&(f64, String)>) -> Option<Value> {
+    if let Some(n) = val.as_f64() {
+        return Some(serde_json::json!({ "value": n, "unit": "px" }));
+    }
+    if let Some(s) = val.as_str() {
+        let trimmed = s.trim();
+        if let Some(num_str) = trimmed.strip_suffix("rem")
+            && let Ok(n) = num_str.trim().parse::<f64>()
+        {
+            return Some(serde_json::json!({ "value": n, "unit": "rem" }));
+        }
+        if let Some(num_str) = trimmed.strip_suffix("px")
+            && let Ok(n) = num_str.trim().parse::<f64>()
+        {
+            return Some(serde_json::json!({ "value": n, "unit": "px" }));
+        }
+        if let Ok(n) = trimmed.parse::<f64>() {
+            return Some(serde_json::json!({ "value": n, "unit": "px" }));
+        }
+        return None;
+    }
+    if let Some(obj) = val.as_object()
+        && let (Some(n), Some(unit)) = (
+            obj.get("value").and_then(Value::as_f64),
+            obj.get("unit").and_then(Value::as_str),
+        )
+        && unit == "em"
+    {
+        if n == 0.0 {
+            return Some(serde_json::json!({ "value": 0.0, "unit": "px" }));
+        }
+        if let Some((fs_val, fs_unit)) = font_size
+            && (fs_unit == "px" || fs_unit == "rem")
+        {
+            return Some(serde_json::json!({ "value": n * fs_val, "unit": fs_unit }));
+        }
+    }
+    None
+}

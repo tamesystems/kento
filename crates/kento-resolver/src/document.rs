@@ -365,6 +365,13 @@ fn execute_resolver(
         &mut out.graph,
         &mut out.diagnostics,
     );
+    if !strict_types {
+        for diag in &mut out.diagnostics {
+            if diag.code == DiagnosticCode::UnknownType {
+                diag.severity = kento_core::Severity::Warning;
+            }
+        }
+    }
     out.resolution = resolve_graph(&out.graph, strict_types);
     out.diagnostics.extend(out.resolution.diagnostics.clone());
 }

@@ -72,6 +72,13 @@ pub fn parse_and_resolve_json(tokens_json: &str, strict: bool) -> String {
     let parsed = parse_str(tokens_json, None);
     let resolved = resolve_graph(&parsed.graph, strict);
     let mut diagnostics = parsed.diagnostics;
+    if !strict {
+        for diag in &mut diagnostics {
+            if diag.code == kento_core::DiagnosticCode::UnknownType {
+                diag.severity = Severity::Warning;
+            }
+        }
+    }
     diagnostics.extend(resolved.diagnostics);
 
     let ok = !diagnostics.iter().any(|d| d.severity == Severity::Error);

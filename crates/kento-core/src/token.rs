@@ -282,6 +282,11 @@ pub struct GroupMetadata {
 pub struct TokenNode {
     pub path: TokenPath,
     pub token_type: Option<TokenType>,
+    /// Non-standard `$type` string declared on the token or inherited from a parent group
+    /// (e.g. `"string"` or `"custom-string"`), preserved so the resolver does not emit
+    /// a duplicate `MissingType` diagnostic alongside `UnknownType`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub custom_type: Option<String>,
     pub value: TokenValue,
     pub description: Option<String>,
     pub deprecated: Option<TokenDeprecation>,

@@ -241,6 +241,7 @@ fn bounds_preparsed_json_merge_and_resolution_depth() {
     graph.insert(TokenNode {
         path,
         token_type: None,
+        custom_type: None,
         value: TokenValue::Raw(document),
         description: None,
         deprecated: None,

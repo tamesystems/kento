@@ -6,6 +6,7 @@ examples/plugins/*/target
 # Build artifacts
 /dist
 examples/*/dist
+examples/real-world/*/dist
 packages/kento/dist
 packages/kento/node_modules
 editors/vscode/dist

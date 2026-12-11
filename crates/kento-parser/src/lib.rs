@@ -9,7 +9,7 @@ pub use extends::{
     expand_extends, merge_token_documents, merge_token_documents_checked, resolve_json_pointer,
 };
 pub use spans::index_json_key_spans;
-pub use validate::validate_typed_value;
+pub use validate::{validate_typed_value, validate_typed_value_lenient};
 
 use kento_core::token::parse_inline_ref;
 use kento_core::{
@@ -134,7 +134,7 @@ pub fn parse_value_into(
     };
 
     let src_buf = source.map(Path::to_path_buf);
-    walk_group(obj, None, None, src_buf.as_ref(), graph, diagnostics);
+    walk_group(obj, None, None, None, src_buf.as_ref(), graph, diagnostics);
 }
 
 /// Parses a single DTCG JSON string into a new [`ParseOutput`].
@@ -149,11 +149,18 @@ fn walk_group(
     obj: &Map<String, Value>,
     prefix: Option<&TokenPath>,
     inherited_type: Option<TokenType>,
+    inherited_custom_type: Option<&str>,
     source: Option<&PathBuf>,
     graph: &mut TokenGraph,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
-    let group_type = parse_type_field(obj, prefix, source, diagnostics).or(inherited_type);
+    let (own_type, own_custom_type) = parse_type_field(obj, prefix, source, diagnostics);
+    let group_type = own_type.or(inherited_type);
+    let group_custom_type = if own_type.is_some() {
+        None
+    } else {
+        own_custom_type.as_deref().or(inherited_custom_type)
+    };
 
     if let Some(group_path) = prefix {
         let meta = GroupMetadata {
@@ -174,36 +181,15 @@ fn walk_group(
 
     // Per DTCG 2025.10, a group may declare a `$root` token alongside sibling tokens/subgroups.
     if let Some(root_val) = obj.get("$root") {
-        let root_path_res = match prefix {
-            Some(parent) => parent.join("$root"),
-            None => TokenPath::parse("$root"),
-        };
-        match root_path_res {
-            Ok(root_path) => {
-                if let Some(root_obj) = root_val.as_object()
-                    && root_obj.contains_key("$value")
-                {
-                    parse_token(root_obj, &root_path, group_type, source, graph, diagnostics);
-                } else {
-                    let mut diag = Diagnostic::error(
-                        DiagnosticCode::InvalidJson,
-                        format!("'$root' at '{root_path}' must be a token object with '$value'"),
-                    )
-                    .with_token_path(root_path.as_str());
-                    if let Some(src) = source {
-                        diag = diag.with_source(src);
-                    }
-                    diagnostics.push(diag);
-                }
-            }
-            Err(err) => {
-                let mut diag = Diagnostic::error(DiagnosticCode::InvalidPath, err.to_string());
-                if let Some(src) = source {
-                    diag = diag.with_source(src);
-                }
-                diagnostics.push(diag);
-            }
-        }
+        parse_root_token(
+            root_val,
+            prefix,
+            group_type,
+            group_custom_type,
+            source,
+            graph,
+            diagnostics,
+        );
     }
 
     for (key, value) in obj {
@@ -243,12 +229,21 @@ fn walk_group(
         };
 
         if child_obj.contains_key("$value") {
-            parse_token(child_obj, &path, group_type, source, graph, diagnostics);
+            parse_token(
+                child_obj,
+                &path,
+                group_type,
+                group_custom_type,
+                source,
+                graph,
+                diagnostics,
+            );
         } else {
             walk_group(
                 child_obj,
                 Some(&path),
                 group_type,
+                group_custom_type,
                 source,
                 graph,
                 diagnostics,
@@ -257,15 +252,72 @@ fn walk_group(
     }
 }
 
-fn parse_token(
-    obj: &Map<String, Value>,
-    path: &TokenPath,
-    inherited_type: Option<TokenType>,
+#[allow(clippy::too_many_arguments)]
+fn parse_root_token(
+    root_val: &Value,
+    prefix: Option<&TokenPath>,
+    group_type: Option<TokenType>,
+    group_custom_type: Option<&str>,
     source: Option<&PathBuf>,
     graph: &mut TokenGraph,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
-    let token_type = parse_type_field(obj, Some(path), source, diagnostics).or(inherited_type);
+    let root_path_res = match prefix {
+        Some(parent) => parent.join("$root"),
+        None => TokenPath::parse("$root"),
+    };
+    match root_path_res {
+        Ok(root_path) => {
+            if let Some(root_obj) = root_val.as_object()
+                && root_obj.contains_key("$value")
+            {
+                parse_token(
+                    root_obj,
+                    &root_path,
+                    group_type,
+                    group_custom_type,
+                    source,
+                    graph,
+                    diagnostics,
+                );
+            } else {
+                let mut diag = Diagnostic::error(
+                    DiagnosticCode::InvalidJson,
+                    format!("'$root' at '{root_path}' must be a token object with '$value'"),
+                )
+                .with_token_path(root_path.as_str());
+                if let Some(src) = source {
+                    diag = diag.with_source(src);
+                }
+                diagnostics.push(diag);
+            }
+        }
+        Err(err) => {
+            let mut diag = Diagnostic::error(DiagnosticCode::InvalidPath, err.to_string());
+            if let Some(src) = source {
+                diag = diag.with_source(src);
+            }
+            diagnostics.push(diag);
+        }
+    }
+}
+
+fn parse_token(
+    obj: &Map<String, Value>,
+    path: &TokenPath,
+    inherited_type: Option<TokenType>,
+    inherited_custom_type: Option<&str>,
+    source: Option<&PathBuf>,
+    graph: &mut TokenGraph,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    let (own_type, own_custom_type) = parse_type_field(obj, Some(path), source, diagnostics);
+    let token_type = own_type.or(inherited_type);
+    let custom_type = if token_type.is_some() {
+        None
+    } else {
+        own_custom_type.or_else(|| inherited_custom_type.map(ToOwned::to_owned))
+    };
     let raw_val = &obj["$value"];
 
     let value = parse_value(raw_val, path, source, diagnostics);
@@ -281,6 +333,7 @@ fn parse_token(
     let node = TokenNode {
         path: path.clone(),
         token_type,
+        custom_type,
         value,
         description,
         deprecated,
@@ -323,8 +376,10 @@ fn parse_type_field(
     path: Option<&TokenPath>,
     source: Option<&PathBuf>,
     diagnostics: &mut Vec<Diagnostic>,
-) -> Option<TokenType> {
-    let type_val = obj.get("$type")?;
+) -> (Option<TokenType>, Option<String>) {
+    let Some(type_val) = obj.get("$type") else {
+        return (None, None);
+    };
     let Some(type_str) = type_val.as_str() else {
         let mut diag = Diagnostic::error(
             DiagnosticCode::UnknownType,
@@ -337,11 +392,11 @@ fn parse_type_field(
             diag = diag.with_source(src);
         }
         diagnostics.push(diag);
-        return None;
+        return (None, Some("<non-string>".to_owned()));
     };
 
     if let Some(parsed) = TokenType::from_dtcg_str(type_str) {
-        Some(parsed)
+        (Some(parsed), None)
     } else {
         let mut diag = Diagnostic::error(
             DiagnosticCode::UnknownType,
@@ -354,7 +409,7 @@ fn parse_type_field(
             diag = diag.with_source(src);
         }
         diagnostics.push(diag);
-        None
+        (None, Some(type_str.to_owned()))
     }
 }
 

@@ -205,6 +205,7 @@ fn token_graph_bidirectional_edge_symmetry_and_closure() {
             graph.insert(TokenNode {
                 path: TokenPath::parse(NODE_NAMES[node_idx]).unwrap(),
                 token_type: Some(TokenType::Number),
+                custom_type: None,
                 value,
                 description: None,
                 deprecated: None,
@@ -365,6 +366,7 @@ fn resolve_graph_terminates_and_classifies_all_topologies() {
             graph.insert(TokenNode {
                 path: TokenPath::parse(names[i]).unwrap(),
                 token_type: Some(TokenType::Number),
+                custom_type: None,
                 value,
                 description: None,
                 deprecated: None,

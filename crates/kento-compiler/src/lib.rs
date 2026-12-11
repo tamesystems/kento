@@ -163,6 +163,14 @@ pub fn load_snapshot(
         ),
     }
 
+    if !strict {
+        for diag in &mut diagnostics {
+            if diag.code == kento_core::DiagnosticCode::UnknownType {
+                diag.severity = Severity::Warning;
+            }
+        }
+    }
+
     let ResolutionResult {
         tokens: resolved,
         diagnostics: resolve_diags,
@@ -232,6 +240,14 @@ pub fn check_project(
         &mut graph,
         &mut diagnostics,
     );
+
+    if !config.validation.strict {
+        for diag in &mut diagnostics {
+            if diag.code == kento_core::DiagnosticCode::UnknownType {
+                diag.severity = Severity::Warning;
+            }
+        }
+    }
 
     let ResolutionResult {
         tokens: resolved,
@@ -884,10 +900,7 @@ fn format_stroke_style(style: &StrokeStyleValue) -> String {
 
 pub(crate) fn format_css_value(resolved: &ResolvedToken) -> String {
     let Some(typed) = &resolved.typed else {
-        return match &resolved.value {
-            Value::String(s) => s.clone(),
-            other => other.to_string(),
-        };
+        return format_untyped_css_value(&resolved.value);
     };
 
     match typed {
@@ -945,5 +958,54 @@ pub(crate) fn format_css_value(resolved: &ResolvedToken) -> String {
             t.line_height,
             format_font_family(&t.font_family)
         ),
+    }
+}
+
+fn format_untyped_css_value(value: &Value) -> String {
+    match value {
+        Value::String(s) => s.clone(),
+        Value::Object(obj) => {
+            // Lenient dimension-like object `{ value, unit }` (e.g. `em`, `vw`, `dp`, or `""` for 0).
+            if obj.len() == 2
+                && let (Some(num), Some(unit)) = (
+                    obj.get("value").and_then(Value::as_f64),
+                    obj.get("unit").and_then(Value::as_str),
+                )
+            {
+                if unit.is_empty() && num == 0.0 {
+                    return "0".to_owned();
+                }
+                return format!("{num}{unit}");
+            }
+            // Untyped DTCG color object (e.g. lenient mode when `$type: "color"` was omitted).
+            if obj.contains_key("colorSpace")
+                && let Ok(color) = serde_json::from_value::<kento_color::ColorValue>(value.clone())
+            {
+                return color.to_css();
+            }
+            // Lenient typography object (e.g. `fontSize` in `em` or `lineHeight` as dimension).
+            if let (Some(ff), Some(fs), Some(fw)) = (
+                obj.get("fontFamily"),
+                obj.get("fontSize"),
+                obj.get("fontWeight"),
+            ) {
+                let family = serde_json::from_value::<FontFamilyValue>(ff.clone())
+                    .map(|f| format_font_family(&f))
+                    .ok();
+                let weight = serde_json::from_value::<kento_core::FontWeightValue>(fw.clone())
+                    .map(|w| w.to_numeric().to_string())
+                    .ok();
+                let size = format_untyped_css_value(fs);
+                if let (Some(family), Some(weight)) = (family, weight) {
+                    if let Some(lh) = obj.get("lineHeight") {
+                        let line_height = format_untyped_css_value(lh);
+                        return format!("{weight} {size}/{line_height} {family}");
+                    }
+                    return format!("{weight} {size} {family}");
+                }
+            }
+            value.to_string()
+        }
+        other => other.to_string(),
     }
 }
