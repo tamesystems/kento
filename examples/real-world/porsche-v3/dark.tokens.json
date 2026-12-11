@@ -1,0 +1,251 @@
+{
+  "$description": "Porsche Design System v3 dark theme semantic colors.",
+  "color": {
+    "$type": "color",
+    "active": {
+      "$value": {
+        "alpha": 0.2,
+        "colorSpace": "srgb",
+        "components": [
+          0.4941,
+          0.498,
+          0.5098
+        ],
+        "hex": "#7e7f82"
+      }
+    },
+    "canvas": {
+      "$value": {
+        "colorSpace": "srgb",
+        "components": [
+          0.0549,
+          0.0549,
+          0.0706
+        ],
+        "hex": "#0e0e12"
+      }
+    },
+    "contrast": {
+      "high": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [
+            0.6863,
+            0.6902,
+            0.702
+          ],
+          "hex": "#afb0b3"
+        }
+      },
+      "low": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [
+            0.251,
+            0.251,
+            0.2667
+          ],
+          "hex": "#404044"
+        }
+      },
+      "medium": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [
+            0.5333,
+            0.5373,
+            0.549
+          ],
+          "hex": "#88898c"
+        }
+      }
+    },
+    "disabled": {
+      "$value": {
+        "colorSpace": "srgb",
+        "components": [
+          0.4941,
+          0.498,
+          0.5098
+        ],
+        "hex": "#7e7f82"
+      }
+    },
+    "error": {
+      "$root": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [
+            0.9882,
+            0.251,
+            0.251
+          ],
+          "hex": "#fc4040"
+        }
+      },
+      "soft": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [
+            0.2275,
+            0.0588,
+            0.0588
+          ],
+          "hex": "#3a0f0f"
+        }
+      }
+    },
+    "focus": {
+      "$value": {
+        "colorSpace": "srgb",
+        "components": [
+          0.102,
+          0.2667,
+          0.9176
+        ],
+        "hex": "#1a44ea"
+      }
+    },
+    "frosted": {
+      "$value": {
+        "alpha": 0.35,
+        "colorSpace": "srgb",
+        "components": [
+          0.2522,
+          0.2522,
+          0.2678
+        ],
+        "hex": "#404044"
+      }
+    },
+    "hover": {
+      "$value": {
+        "alpha": 0.18,
+        "colorSpace": "srgb",
+        "components": [
+          0.5804,
+          0.5843,
+          0.5961
+        ],
+        "hex": "#949598"
+      }
+    },
+    "info": {
+      "$root": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [
+            0.0902,
+            0.5451,
+            1
+          ],
+          "hex": "#178bff"
+        }
+      },
+      "soft": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [
+            0.0157,
+            0.1608,
+            0.3059
+          ],
+          "hex": "#04294e"
+        }
+      }
+    },
+    "primary": {
+      "$value": {
+        "colorSpace": "srgb",
+        "components": [
+          0.9843,
+          0.9882,
+          1
+        ],
+        "hex": "#fbfcff"
+      }
+    },
+    "shading": {
+      "$value": {
+        "alpha": 0.67,
+        "colorSpace": "srgb",
+        "components": [
+          0.149,
+          0.149,
+          0.1608
+        ],
+        "hex": "#262629"
+      }
+    },
+    "skeleton": {
+      "$value": {
+        "colorSpace": "srgb",
+        "components": [
+          0.102,
+          0.1059,
+          0.1176
+        ],
+        "hex": "#1a1b1e"
+      }
+    },
+    "success": {
+      "$root": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [
+            0.0353,
+            0.8157,
+            0.5294
+          ],
+          "hex": "#09d087"
+        }
+      },
+      "soft": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [
+            0,
+            0.2,
+            0.1255
+          ],
+          "hex": "#003320"
+        }
+      }
+    },
+    "surface": {
+      "$value": {
+        "colorSpace": "srgb",
+        "components": [
+          0.1294,
+          0.1333,
+          0.1451
+        ],
+        "hex": "#212225"
+      }
+    },
+    "warning": {
+      "$root": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [
+            0.9686,
+            0.7961,
+            0.2784
+          ],
+          "hex": "#f7cb47"
+        }
+      },
+      "soft": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [
+            0.2118,
+            0.1686,
+            0.0392
+          ],
+          "hex": "#362b0a"
+        }
+      }
+    }
+  }
+}

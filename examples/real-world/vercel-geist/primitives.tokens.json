@@ -1,0 +1,86 @@
+{
+  "$description": "Vercel Geist design system core palette, layout dimensions, and z-index scale.",
+  "color": {
+    "$type": "color",
+    "black": {
+      "$value": {
+        "colorSpace": "srgb",
+        "components": [
+          0,
+          0,
+          0
+        ],
+        "hex": "#000000"
+      }
+    },
+    "contrast": {
+      "fg": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [
+            1,
+            1,
+            1
+          ],
+          "hex": "#ffffff"
+        }
+      }
+    },
+    "white": {
+      "$value": {
+        "colorSpace": "srgb",
+        "components": [
+          1,
+          1,
+          1
+        ],
+        "hex": "#ffffff"
+      }
+    }
+  },
+  "layout": {
+    "$type": "dimension",
+    "control-decoration-size": {
+      "$value": {
+        "unit": "px",
+        "value": 14
+      }
+    },
+    "page-width": {
+      "$value": {
+        "unit": "px",
+        "value": 1400
+      }
+    },
+    "popover-padding": {
+      "$value": {
+        "unit": "px",
+        "value": 6
+      }
+    },
+    "popover-row-radius": {
+      "$value": {
+        "unit": "px",
+        "value": 6
+      }
+    }
+  },
+  "zIndex": {
+    "$type": "number",
+    "drawer": {
+      "$value": 200
+    },
+    "menu": {
+      "$value": 2001
+    },
+    "modal": {
+      "$value": 300
+    },
+    "toast": {
+      "$value": 5000
+    },
+    "tooltip": {
+      "$value": 99999
+    }
+  }
+}

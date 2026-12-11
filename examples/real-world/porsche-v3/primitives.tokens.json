@@ -1,0 +1,335 @@
+{
+  "$description": "Porsche Design System v3 core typography, breakpoints, spacing, borders, elevation shadows, and motion tokens.",
+  "blur": {
+    "$type": "dimension",
+    "frosted": {
+      "$value": {
+        "unit": "px",
+        "value": 32
+      }
+    }
+  },
+  "borderWidth": {
+    "$type": "dimension",
+    "outline": {
+      "$value": {
+        "unit": "px",
+        "value": 2
+      }
+    },
+    "regular": {
+      "$value": {
+        "unit": "px",
+        "value": 2
+      }
+    },
+    "thin": {
+      "$value": {
+        "unit": "px",
+        "value": 1
+      }
+    }
+  },
+  "breakpoint": {
+    "$type": "dimension",
+    "2xl": {
+      "$value": {
+        "unit": "px",
+        "value": 1920
+      }
+    },
+    "lg": {
+      "$value": {
+        "unit": "px",
+        "value": 1300
+      }
+    },
+    "md": {
+      "$value": {
+        "unit": "px",
+        "value": 1000
+      }
+    },
+    "sm": {
+      "$value": {
+        "unit": "px",
+        "value": 760
+      }
+    },
+    "xl": {
+      "$value": {
+        "unit": "px",
+        "value": 1760
+      }
+    },
+    "xs": {
+      "$value": {
+        "unit": "px",
+        "value": 480
+      }
+    }
+  },
+  "font": {
+    "family": {
+      "$type": "fontFamily",
+      "sans": {
+        "$value": [
+          "Porsche Next",
+          "Arial Narrow",
+          "Arial",
+          "Heiti SC",
+          "SimHei",
+          "sans-serif"
+        ]
+      }
+    },
+    "size": {
+      "$type": "dimension",
+      "2xs": {
+        "$value": {
+          "unit": "rem",
+          "value": 0.75
+        }
+      },
+      "base": {
+        "$value": {
+          "unit": "rem",
+          "value": 1
+        }
+      },
+      "sm": {
+        "$value": {
+          "unit": "rem",
+          "value": 1
+        }
+      }
+    },
+    "weight": {
+      "$type": "fontWeight",
+      "bold": {
+        "$value": 700
+      },
+      "normal": {
+        "$value": 400
+      },
+      "semibold": {
+        "$value": 600
+      }
+    }
+  },
+  "motion": {
+    "duration": {
+      "$type": "duration",
+      "long": {
+        "$value": {
+          "unit": "s",
+          "value": 0.6
+        }
+      },
+      "moderate": {
+        "$value": {
+          "unit": "s",
+          "value": 0.4
+        }
+      },
+      "short": {
+        "$value": {
+          "unit": "s",
+          "value": 0.25
+        }
+      },
+      "very-long": {
+        "$value": {
+          "unit": "s",
+          "value": 1.2
+        }
+      }
+    },
+    "easing": {
+      "$type": "cubicBezier",
+      "in": {
+        "$value": [
+          0,
+          0,
+          0.2,
+          1
+        ]
+      },
+      "in-out": {
+        "$value": [
+          0.25,
+          0.1,
+          0.25,
+          1
+        ]
+      },
+      "out": {
+        "$value": [
+          0.4,
+          0,
+          0.5,
+          1
+        ]
+      }
+    }
+  },
+  "radius": {
+    "$type": "dimension",
+    "lg": {
+      "$value": {
+        "unit": "px",
+        "value": 12
+      }
+    },
+    "md": {
+      "$value": {
+        "unit": "px",
+        "value": 8
+      }
+    },
+    "sm": {
+      "$value": {
+        "unit": "px",
+        "value": 4
+      }
+    }
+  },
+  "shadow": {
+    "$type": "shadow",
+    "high": {
+      "$value": {
+        "blur": {
+          "unit": "px",
+          "value": 40
+        },
+        "color": {
+          "alpha": 0.16,
+          "colorSpace": "srgb",
+          "components": [
+            0,
+            0,
+            0
+          ],
+          "hex": "#000000"
+        },
+        "offsetX": {
+          "unit": "px",
+          "value": 0
+        },
+        "offsetY": {
+          "unit": "px",
+          "value": 8
+        },
+        "spread": {
+          "unit": "px",
+          "value": 0
+        }
+      }
+    },
+    "low": {
+      "$value": {
+        "blur": {
+          "unit": "px",
+          "value": 8
+        },
+        "color": {
+          "alpha": 0.16,
+          "colorSpace": "srgb",
+          "components": [
+            0,
+            0,
+            0
+          ],
+          "hex": "#000000"
+        },
+        "offsetX": {
+          "unit": "px",
+          "value": 0
+        },
+        "offsetY": {
+          "unit": "px",
+          "value": 3
+        },
+        "spread": {
+          "unit": "px",
+          "value": 0
+        }
+      }
+    },
+    "medium": {
+      "$value": {
+        "blur": {
+          "unit": "px",
+          "value": 16
+        },
+        "color": {
+          "alpha": 0.16,
+          "colorSpace": "srgb",
+          "components": [
+            0,
+            0,
+            0
+          ],
+          "hex": "#000000"
+        },
+        "offsetX": {
+          "unit": "px",
+          "value": 0
+        },
+        "offsetY": {
+          "unit": "px",
+          "value": 4
+        },
+        "spread": {
+          "unit": "px",
+          "value": 0
+        }
+      }
+    }
+  },
+  "spacing": {
+    "$type": "dimension",
+    "2xl": {
+      "$value": {
+        "unit": "px",
+        "value": 80
+      }
+    },
+    "base": {
+      "$value": {
+        "unit": "rem",
+        "value": 0.25
+      }
+    },
+    "lg": {
+      "$value": {
+        "unit": "px",
+        "value": 32
+      }
+    },
+    "md": {
+      "$value": {
+        "unit": "px",
+        "value": 16
+      }
+    },
+    "sm": {
+      "$value": {
+        "unit": "px",
+        "value": 8
+      }
+    },
+    "xl": {
+      "$value": {
+        "unit": "px",
+        "value": 48
+      }
+    },
+    "xs": {
+      "$value": {
+        "unit": "px",
+        "value": 4
+      }
+    }
+  }
+}

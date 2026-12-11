@@ -1,0 +1,40 @@
+{
+  "description": "Vercel Geist color scales (native OKLCH wide-gamut P3 with sRGB fallbacks), surfaces, layout, and elevation shadows.",
+  "modifiers": {
+    "theme": {
+      "contexts": {
+        "dark": [
+          {
+            "$ref": "dark.tokens.json"
+          }
+        ],
+        "light": [
+          {
+            "$ref": "light.tokens.json"
+          }
+        ]
+      },
+      "default": "light",
+      "description": "Color theme (light or dark)"
+    }
+  },
+  "name": "Vercel Geist Design System",
+  "resolutionOrder": [
+    {
+      "$ref": "#/sets/primitives"
+    },
+    {
+      "$ref": "#/modifiers/theme"
+    }
+  ],
+  "sets": {
+    "primitives": {
+      "sources": [
+        {
+          "$ref": "primitives.tokens.json"
+        }
+      ]
+    }
+  },
+  "version": "2025.10"
+}

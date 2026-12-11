@@ -9,7 +9,7 @@
  * - `highlights/` (minimal `@pierre/highlights` `emitter.wasm` + 5 language lexers + `pierre-dark`)
  * - `diff/` (zero-dependency `diff` ESM for live `kento fix` hunk diffs)
  * - `assets/` (SVG logos, favicon, OpenGraph card)
- * - `presets/*.json` merged from the 6 buildable real-world brands in `examples/real-world/`
+ * - `presets/*.json` merged from the 13 buildable real-world brands in `examples/real-world/`
  */
 
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -201,7 +201,7 @@ const docsHtml = readFileSync(path.join(playgroundDir, "docs.html"), "utf8").rep
 );
 writeFileSync(path.join(distDir, "docs.html"), docsHtml, "utf8");
 
-// 6. Merge 6 real-world brand presets
+// 6. Merge 13 real-world brand presets
 function deepMerge(target, source) {
   if (!source || typeof source !== "object" || Array.isArray(source)) {
     return source;
@@ -259,6 +259,13 @@ function mergeBrand(brandDir, resolverName, contexts) {
 }
 
 const REAL_WORLD_PRESETS = [
+  ["vercel-geist", "vercel-geist.resolver.json", { theme: "light" }],
+  ["porsche-v3", "porsche-v3.resolver.json", { theme: "light" }],
+  ["redhat-ux", "redhat-ux.resolver.json", { theme: "light" }],
+  ["visa-nova", "visa-nova.resolver.json", { theme: "light" }],
+  ["palantir-blueprint", "palantir-blueprint.resolver.json", { theme: "light" }],
+  ["cisco-momentum", "cisco-momentum.resolver.json", { theme: "light" }],
+  ["ebay-evo", "ebay-evo.resolver.json", { theme: "light" }],
   ["shopify-polaris", "shopify-polaris.resolver.json", {}],
   ["figma-sds", "figma-sds.resolver.json", { theme: "light" }],
   ["microsoft-fluent", "microsoft-fluent.resolver.json", { theme: "default" }],

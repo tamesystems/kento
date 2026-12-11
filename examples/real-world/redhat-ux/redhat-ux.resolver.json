@@ -1,0 +1,40 @@
+{
+  "description": "Red Hat Design System (@rhds/tokens 3.2.0) color palette, light/dark semantic themes, spacing, typography, elevation shadows, and animation tokens.",
+  "modifiers": {
+    "theme": {
+      "contexts": {
+        "dark": [
+          {
+            "$ref": "dark.tokens.json"
+          }
+        ],
+        "light": [
+          {
+            "$ref": "light.tokens.json"
+          }
+        ]
+      },
+      "default": "light",
+      "description": "Color theme (light or dark)"
+    }
+  },
+  "name": "Red Hat Design System",
+  "resolutionOrder": [
+    {
+      "$ref": "#/sets/primitives"
+    },
+    {
+      "$ref": "#/modifiers/theme"
+    }
+  ],
+  "sets": {
+    "primitives": {
+      "sources": [
+        {
+          "$ref": "primitives.tokens.json"
+        }
+      ]
+    }
+  },
+  "version": "2025.10"
+}

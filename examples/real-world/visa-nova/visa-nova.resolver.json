@@ -1,0 +1,45 @@
+{
+  "description": "Visa Product Design System (@visa/nova-styles 1.6.5) with visa-light, visa-dark, and visa-hybrid color palettes, elevation shadows, typography, and scalable sizes.",
+  "modifiers": {
+    "theme": {
+      "contexts": {
+        "dark": [
+          {
+            "$ref": "dark.tokens.json"
+          }
+        ],
+        "hybrid": [
+          {
+            "$ref": "hybrid.tokens.json"
+          }
+        ],
+        "light": [
+          {
+            "$ref": "light.tokens.json"
+          }
+        ]
+      },
+      "default": "light",
+      "description": "Visa Nova theme (light, dark, or hybrid)"
+    }
+  },
+  "name": "Visa Product Design System (Nova)",
+  "resolutionOrder": [
+    {
+      "$ref": "#/sets/primitives"
+    },
+    {
+      "$ref": "#/modifiers/theme"
+    }
+  ],
+  "sets": {
+    "primitives": {
+      "sources": [
+        {
+          "$ref": "primitives.tokens.json"
+        }
+      ]
+    }
+  },
+  "version": "2025.10"
+}

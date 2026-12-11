@@ -1,0 +1,919 @@
+{
+  "$description": "Palantir Blueprint v5 light theme semantic colors and elevation shadows.",
+  "color": {
+    "$type": "color",
+    "background": {
+      "app": {
+        "$value": "{color.palette.light-gray.5}"
+      },
+      "elevated": {
+        "$value": "{color.palette.light-gray.4}"
+      },
+      "secondary": {
+        "$value": "{color.palette.white}"
+      }
+    },
+    "code": {
+      "background": {
+        "$value": {
+          "alpha": 0.7,
+          "colorSpace": "srgb",
+          "components": [
+            1,
+            1,
+            1
+          ],
+          "hex": "#ffffff"
+        }
+      },
+      "text": {
+        "$value": "{color.palette.gray.1}"
+      }
+    },
+    "divider": {
+      "default": {
+        "$value": {
+          "alpha": 0.15,
+          "colorSpace": "srgb",
+          "components": [
+            0.0667,
+            0.0784,
+            0.0941
+          ],
+          "hex": "#111418"
+        }
+      },
+      "muted": {
+        "$value": {
+          "alpha": 0.1,
+          "colorSpace": "srgb",
+          "components": [
+            0.0667,
+            0.0784,
+            0.0941
+          ],
+          "hex": "#111418"
+        }
+      }
+    },
+    "focus": {
+      "indicator": {
+        "$value": {
+          "alpha": 0.752,
+          "colorSpace": "srgb",
+          "components": [
+            0.1294,
+            0.3647,
+            0.6902
+          ],
+          "hex": "#215db0"
+        }
+      },
+      "outline": {
+        "$value": {
+          "alpha": 0.6,
+          "colorSpace": "srgb",
+          "components": [
+            0.1765,
+            0.4471,
+            0.8235
+          ],
+          "hex": "#2d72d2"
+        }
+      }
+    },
+    "icon": {
+      "default": {
+        "$value": "{color.palette.gray.1}"
+      },
+      "disabled": {
+        "$value": {
+          "alpha": 0.6,
+          "colorSpace": "srgb",
+          "components": [
+            0.3725,
+            0.4196,
+            0.4863
+          ],
+          "hex": "#5f6b7c"
+        }
+      },
+      "hover": {
+        "$value": "{color.palette.dark-gray.1}"
+      },
+      "selected": {
+        "$value": "{color.palette.blue.3}"
+      }
+    },
+    "text": {
+      "disabled": {
+        "$value": {
+          "alpha": 0.6,
+          "colorSpace": "srgb",
+          "components": [
+            0.3725,
+            0.4196,
+            0.4863
+          ],
+          "hex": "#5f6b7c"
+        }
+      },
+      "heading": {
+        "$value": "{color.palette.dark-gray.1}"
+      },
+      "link": {
+        "$value": "{color.palette.blue.2}"
+      },
+      "muted": {
+        "$value": "{color.palette.gray.1}"
+      },
+      "primary": {
+        "$value": "{color.palette.dark-gray.1}"
+      },
+      "selection": {
+        "$value": {
+          "alpha": 0.6,
+          "colorSpace": "srgb",
+          "components": [
+            0.4902,
+            0.7373,
+            1
+          ],
+          "hex": "#7dbcff"
+        }
+      }
+    }
+  },
+  "elevation": {
+    "$type": "shadow",
+    "0": {
+      "$value": {
+        "blur": {
+          "unit": "px",
+          "value": 0
+        },
+        "color": {
+          "alpha": 0.15,
+          "colorSpace": "srgb",
+          "components": [
+            0.0667,
+            0.0784,
+            0.0941
+          ],
+          "hex": "#111418"
+        },
+        "offsetX": {
+          "unit": "px",
+          "value": 0
+        },
+        "offsetY": {
+          "unit": "px",
+          "value": 0
+        },
+        "spread": {
+          "unit": "px",
+          "value": 1
+        }
+      }
+    },
+    "1": {
+      "$value": [
+        {
+          "blur": {
+            "unit": "px",
+            "value": 0
+          },
+          "color": {
+            "alpha": 0.1,
+            "colorSpace": "srgb",
+            "components": [
+              0.0667,
+              0.0784,
+              0.0941
+            ],
+            "hex": "#111418"
+          },
+          "offsetX": {
+            "unit": "px",
+            "value": 0
+          },
+          "offsetY": {
+            "unit": "px",
+            "value": 0
+          },
+          "spread": {
+            "unit": "px",
+            "value": 1
+          }
+        },
+        {
+          "blur": {
+            "unit": "px",
+            "value": 1
+          },
+          "color": {
+            "alpha": 0.2,
+            "colorSpace": "srgb",
+            "components": [
+              0.0667,
+              0.0784,
+              0.0941
+            ],
+            "hex": "#111418"
+          },
+          "offsetX": {
+            "unit": "px",
+            "value": 0
+          },
+          "offsetY": {
+            "unit": "px",
+            "value": 1
+          },
+          "spread": {
+            "unit": "px",
+            "value": 0
+          }
+        }
+      ]
+    },
+    "2": {
+      "$value": [
+        {
+          "blur": {
+            "unit": "px",
+            "value": 0
+          },
+          "color": {
+            "alpha": 0.1,
+            "colorSpace": "srgb",
+            "components": [
+              0.0667,
+              0.0784,
+              0.0941
+            ],
+            "hex": "#111418"
+          },
+          "offsetX": {
+            "unit": "px",
+            "value": 0
+          },
+          "offsetY": {
+            "unit": "px",
+            "value": 0
+          },
+          "spread": {
+            "unit": "px",
+            "value": 1
+          }
+        },
+        {
+          "blur": {
+            "unit": "px",
+            "value": 1
+          },
+          "color": {
+            "alpha": 0.2,
+            "colorSpace": "srgb",
+            "components": [
+              0.0667,
+              0.0784,
+              0.0941
+            ],
+            "hex": "#111418"
+          },
+          "offsetX": {
+            "unit": "px",
+            "value": 0
+          },
+          "offsetY": {
+            "unit": "px",
+            "value": 1
+          },
+          "spread": {
+            "unit": "px",
+            "value": 0
+          }
+        },
+        {
+          "blur": {
+            "unit": "px",
+            "value": 6
+          },
+          "color": {
+            "alpha": 0.2,
+            "colorSpace": "srgb",
+            "components": [
+              0.0667,
+              0.0784,
+              0.0941
+            ],
+            "hex": "#111418"
+          },
+          "offsetX": {
+            "unit": "px",
+            "value": 0
+          },
+          "offsetY": {
+            "unit": "px",
+            "value": 2
+          },
+          "spread": {
+            "unit": "px",
+            "value": 0
+          }
+        }
+      ]
+    },
+    "3": {
+      "$value": [
+        {
+          "blur": {
+            "unit": "px",
+            "value": 0
+          },
+          "color": {
+            "alpha": 0.1,
+            "colorSpace": "srgb",
+            "components": [
+              0.0667,
+              0.0784,
+              0.0941
+            ],
+            "hex": "#111418"
+          },
+          "offsetX": {
+            "unit": "px",
+            "value": 0
+          },
+          "offsetY": {
+            "unit": "px",
+            "value": 0
+          },
+          "spread": {
+            "unit": "px",
+            "value": 1
+          }
+        },
+        {
+          "blur": {
+            "unit": "px",
+            "value": 4
+          },
+          "color": {
+            "alpha": 0.2,
+            "colorSpace": "srgb",
+            "components": [
+              0.0667,
+              0.0784,
+              0.0941
+            ],
+            "hex": "#111418"
+          },
+          "offsetX": {
+            "unit": "px",
+            "value": 0
+          },
+          "offsetY": {
+            "unit": "px",
+            "value": 2
+          },
+          "spread": {
+            "unit": "px",
+            "value": 0
+          }
+        },
+        {
+          "blur": {
+            "unit": "px",
+            "value": 24
+          },
+          "color": {
+            "alpha": 0.2,
+            "colorSpace": "srgb",
+            "components": [
+              0.0667,
+              0.0784,
+              0.0941
+            ],
+            "hex": "#111418"
+          },
+          "offsetX": {
+            "unit": "px",
+            "value": 0
+          },
+          "offsetY": {
+            "unit": "px",
+            "value": 8
+          },
+          "spread": {
+            "unit": "px",
+            "value": 0
+          }
+        }
+      ]
+    },
+    "4": {
+      "$value": [
+        {
+          "blur": {
+            "unit": "px",
+            "value": 0
+          },
+          "color": {
+            "alpha": 0.1,
+            "colorSpace": "srgb",
+            "components": [
+              0.0667,
+              0.0784,
+              0.0941
+            ],
+            "hex": "#111418"
+          },
+          "offsetX": {
+            "unit": "px",
+            "value": 0
+          },
+          "offsetY": {
+            "unit": "px",
+            "value": 0
+          },
+          "spread": {
+            "unit": "px",
+            "value": 1
+          }
+        },
+        {
+          "blur": {
+            "unit": "px",
+            "value": 8
+          },
+          "color": {
+            "alpha": 0.2,
+            "colorSpace": "srgb",
+            "components": [
+              0.0667,
+              0.0784,
+              0.0941
+            ],
+            "hex": "#111418"
+          },
+          "offsetX": {
+            "unit": "px",
+            "value": 0
+          },
+          "offsetY": {
+            "unit": "px",
+            "value": 4
+          },
+          "spread": {
+            "unit": "px",
+            "value": 0
+          }
+        },
+        {
+          "blur": {
+            "unit": "px",
+            "value": 46
+          },
+          "color": {
+            "alpha": 0.2,
+            "colorSpace": "srgb",
+            "components": [
+              0.0667,
+              0.0784,
+              0.0941
+            ],
+            "hex": "#111418"
+          },
+          "offsetX": {
+            "unit": "px",
+            "value": 0
+          },
+          "offsetY": {
+            "unit": "px",
+            "value": 18
+          },
+          "spread": {
+            "unit": "px",
+            "value": 6
+          }
+        }
+      ]
+    },
+    "dialog": {
+      "$value": [
+        {
+          "blur": {
+            "unit": "px",
+            "value": 0
+          },
+          "color": {
+            "alpha": 0.1,
+            "colorSpace": "srgb",
+            "components": [
+              0.0667,
+              0.0784,
+              0.0941
+            ],
+            "hex": "#111418"
+          },
+          "offsetX": {
+            "unit": "px",
+            "value": 0
+          },
+          "offsetY": {
+            "unit": "px",
+            "value": 0
+          },
+          "spread": {
+            "unit": "px",
+            "value": 1
+          }
+        },
+        {
+          "blur": {
+            "unit": "px",
+            "value": 4
+          },
+          "color": {
+            "alpha": 0.2,
+            "colorSpace": "srgb",
+            "components": [
+              0.0667,
+              0.0784,
+              0.0941
+            ],
+            "hex": "#111418"
+          },
+          "offsetX": {
+            "unit": "px",
+            "value": 0
+          },
+          "offsetY": {
+            "unit": "px",
+            "value": 2
+          },
+          "spread": {
+            "unit": "px",
+            "value": 0
+          }
+        },
+        {
+          "blur": {
+            "unit": "px",
+            "value": 24
+          },
+          "color": {
+            "alpha": 0.2,
+            "colorSpace": "srgb",
+            "components": [
+              0.0667,
+              0.0784,
+              0.0941
+            ],
+            "hex": "#111418"
+          },
+          "offsetX": {
+            "unit": "px",
+            "value": 0
+          },
+          "offsetY": {
+            "unit": "px",
+            "value": 8
+          },
+          "spread": {
+            "unit": "px",
+            "value": 0
+          }
+        }
+      ]
+    },
+    "input": {
+      "$value": [
+        {
+          "blur": {
+            "unit": "px",
+            "value": 0
+          },
+          "color": {
+            "alpha": 0.2,
+            "colorSpace": "srgb",
+            "components": [
+              0.0667,
+              0.0784,
+              0.0941
+            ],
+            "hex": "#111418"
+          },
+          "inset": true,
+          "offsetX": {
+            "unit": "px",
+            "value": 0
+          },
+          "offsetY": {
+            "unit": "px",
+            "value": 0
+          },
+          "spread": {
+            "unit": "px",
+            "value": 1
+          }
+        },
+        {
+          "blur": {
+            "unit": "px",
+            "value": 1
+          },
+          "color": {
+            "alpha": 0.3,
+            "colorSpace": "srgb",
+            "components": [
+              0.0667,
+              0.0784,
+              0.0941
+            ],
+            "hex": "#111418"
+          },
+          "inset": true,
+          "offsetX": {
+            "unit": "px",
+            "value": 0
+          },
+          "offsetY": {
+            "unit": "px",
+            "value": 1
+          },
+          "spread": {
+            "unit": "px",
+            "value": 0
+          }
+        }
+      ]
+    },
+    "popover": {
+      "$value": [
+        {
+          "blur": {
+            "unit": "px",
+            "value": 0
+          },
+          "color": {
+            "alpha": 0.1,
+            "colorSpace": "srgb",
+            "components": [
+              0.0667,
+              0.0784,
+              0.0941
+            ],
+            "hex": "#111418"
+          },
+          "offsetX": {
+            "unit": "px",
+            "value": 0
+          },
+          "offsetY": {
+            "unit": "px",
+            "value": 0
+          },
+          "spread": {
+            "unit": "px",
+            "value": 1
+          }
+        },
+        {
+          "blur": {
+            "unit": "px",
+            "value": 4
+          },
+          "color": {
+            "alpha": 0.2,
+            "colorSpace": "srgb",
+            "components": [
+              0.0667,
+              0.0784,
+              0.0941
+            ],
+            "hex": "#111418"
+          },
+          "offsetX": {
+            "unit": "px",
+            "value": 0
+          },
+          "offsetY": {
+            "unit": "px",
+            "value": 2
+          },
+          "spread": {
+            "unit": "px",
+            "value": 0
+          }
+        },
+        {
+          "blur": {
+            "unit": "px",
+            "value": 24
+          },
+          "color": {
+            "alpha": 0.2,
+            "colorSpace": "srgb",
+            "components": [
+              0.0667,
+              0.0784,
+              0.0941
+            ],
+            "hex": "#111418"
+          },
+          "offsetX": {
+            "unit": "px",
+            "value": 0
+          },
+          "offsetY": {
+            "unit": "px",
+            "value": 8
+          },
+          "spread": {
+            "unit": "px",
+            "value": 0
+          }
+        }
+      ]
+    },
+    "toast": {
+      "$value": [
+        {
+          "blur": {
+            "unit": "px",
+            "value": 0
+          },
+          "color": {
+            "alpha": 0.2,
+            "colorSpace": "srgb",
+            "components": [
+              0.0667,
+              0.0784,
+              0.0941
+            ],
+            "hex": "#111418"
+          },
+          "inset": true,
+          "offsetX": {
+            "unit": "px",
+            "value": 0
+          },
+          "offsetY": {
+            "unit": "px",
+            "value": 0
+          },
+          "spread": {
+            "unit": "px",
+            "value": 1
+          }
+        },
+        {
+          "blur": {
+            "unit": "px",
+            "value": 4
+          },
+          "color": {
+            "alpha": 0.2,
+            "colorSpace": "srgb",
+            "components": [
+              0.0667,
+              0.0784,
+              0.0941
+            ],
+            "hex": "#111418"
+          },
+          "offsetX": {
+            "unit": "px",
+            "value": 0
+          },
+          "offsetY": {
+            "unit": "px",
+            "value": 2
+          },
+          "spread": {
+            "unit": "px",
+            "value": 0
+          }
+        },
+        {
+          "blur": {
+            "unit": "px",
+            "value": 24
+          },
+          "color": {
+            "alpha": 0.2,
+            "colorSpace": "srgb",
+            "components": [
+              0.0667,
+              0.0784,
+              0.0941
+            ],
+            "hex": "#111418"
+          },
+          "offsetX": {
+            "unit": "px",
+            "value": 0
+          },
+          "offsetY": {
+            "unit": "px",
+            "value": 8
+          },
+          "spread": {
+            "unit": "px",
+            "value": 0
+          }
+        }
+      ]
+    },
+    "tooltip": {
+      "$value": [
+        {
+          "blur": {
+            "unit": "px",
+            "value": 0
+          },
+          "color": {
+            "alpha": 0.1,
+            "colorSpace": "srgb",
+            "components": [
+              0.0667,
+              0.0784,
+              0.0941
+            ],
+            "hex": "#111418"
+          },
+          "offsetX": {
+            "unit": "px",
+            "value": 0
+          },
+          "offsetY": {
+            "unit": "px",
+            "value": 0
+          },
+          "spread": {
+            "unit": "px",
+            "value": 1
+          }
+        },
+        {
+          "blur": {
+            "unit": "px",
+            "value": 4
+          },
+          "color": {
+            "alpha": 0.2,
+            "colorSpace": "srgb",
+            "components": [
+              0.0667,
+              0.0784,
+              0.0941
+            ],
+            "hex": "#111418"
+          },
+          "offsetX": {
+            "unit": "px",
+            "value": 0
+          },
+          "offsetY": {
+            "unit": "px",
+            "value": 2
+          },
+          "spread": {
+            "unit": "px",
+            "value": 0
+          }
+        },
+        {
+          "blur": {
+            "unit": "px",
+            "value": 24
+          },
+          "color": {
+            "alpha": 0.2,
+            "colorSpace": "srgb",
+            "components": [
+              0.0667,
+              0.0784,
+              0.0941
+            ],
+            "hex": "#111418"
+          },
+          "offsetX": {
+            "unit": "px",
+            "value": 0
+          },
+          "offsetY": {
+            "unit": "px",
+            "value": 8
+          },
+          "spread": {
+            "unit": "px",
+            "value": 0
+          }
+        }
+      ]
+    }
+  }
+}

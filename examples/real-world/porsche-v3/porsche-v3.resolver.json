@@ -1,0 +1,40 @@
+{
+  "description": "Porsche Design System v3 semantic light/dark themes, spacing, typography, elevation shadows, and motion tokens (@porsche-design-system/components-js 3.35.0).",
+  "modifiers": {
+    "theme": {
+      "contexts": {
+        "dark": [
+          {
+            "$ref": "dark.tokens.json"
+          }
+        ],
+        "light": [
+          {
+            "$ref": "light.tokens.json"
+          }
+        ]
+      },
+      "default": "light",
+      "description": "Color theme (light or dark)"
+    }
+  },
+  "name": "Porsche Design System v3",
+  "resolutionOrder": [
+    {
+      "$ref": "#/sets/primitives"
+    },
+    {
+      "$ref": "#/modifiers/theme"
+    }
+  ],
+  "sets": {
+    "primitives": {
+      "sources": [
+        {
+          "$ref": "primitives.tokens.json"
+        }
+      ]
+    }
+  },
+  "version": "2025.10"
+}

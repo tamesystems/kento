@@ -1,0 +1,50 @@
+{
+  "description": "Cisco Momentum Design (@momentum-design/tokens 0.20.0) core palette, typography, elevation, motion, and 4 Webex stable themes (light, dark, hc-light, hc-dark).",
+  "modifiers": {
+    "theme": {
+      "contexts": {
+        "dark": [
+          {
+            "$ref": "dark.tokens.json"
+          }
+        ],
+        "hc-dark": [
+          {
+            "$ref": "hc-dark.tokens.json"
+          }
+        ],
+        "hc-light": [
+          {
+            "$ref": "hc-light.tokens.json"
+          }
+        ],
+        "light": [
+          {
+            "$ref": "light.tokens.json"
+          }
+        ]
+      },
+      "default": "light",
+      "description": "Webex stable theme (light, dark, hc-light, hc-dark)"
+    }
+  },
+  "name": "Cisco Momentum Design",
+  "resolutionOrder": [
+    {
+      "$ref": "#/sets/primitives"
+    },
+    {
+      "$ref": "#/modifiers/theme"
+    }
+  ],
+  "sets": {
+    "primitives": {
+      "sources": [
+        {
+          "$ref": "primitives.tokens.json"
+        }
+      ]
+    }
+  },
+  "version": "2025.10"
+}

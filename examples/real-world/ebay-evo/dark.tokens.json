@@ -1,0 +1,857 @@
+{
+  "$description": "eBay Evo dark theme semantic colors and gradients (with DTCG alias references into core palette).",
+  "color": {
+    "$type": "color",
+    "ai": {
+      "solid-blue-strong": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [
+            0.0353,
+            0.4078,
+            0.9647
+          ],
+          "hex": "#0968f6"
+        }
+      },
+      "solid-blue-subtle": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [
+            0.0667,
+            0.1725,
+            0.1922
+          ],
+          "hex": "#112c31"
+        }
+      },
+      "solid-green-strong": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [
+            0.3059,
+            0.8784,
+            0.2941
+          ],
+          "hex": "#4ee04b"
+        }
+      },
+      "solid-green-subtle": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [
+            0.0667,
+            0.149,
+            0.0667
+          ],
+          "hex": "#112611"
+        }
+      },
+      "solid-purple-strong": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [
+            0.6,
+            0.2431,
+            0.8784
+          ],
+          "hex": "#993ee0"
+        }
+      },
+      "solid-purple-subtle": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [
+            0.1255,
+            0.0902,
+            0.1843
+          ],
+          "hex": "#20172f"
+        }
+      },
+      "solid-red-strong": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [
+            1,
+            0.2588,
+            0.2588
+          ],
+          "hex": "#ff4242"
+        }
+      },
+      "solid-red-subtle": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [
+            0.1961,
+            0.098,
+            0.098
+          ],
+          "hex": "#321919"
+        }
+      },
+      "solid-yellow-strong": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [
+            1,
+            0.8471,
+            0.0549
+          ],
+          "hex": "#ffd80e"
+        }
+      }
+    },
+    "background": {
+      "accent": {
+        "$value": "{color.palette.blue.400}",
+        "$description": "A background color indicating interaction and guidance."
+      },
+      "attention": {
+        "$value": "{color.palette.red.400}",
+        "$description": "Indicates an error or issue has occured that requires attention."
+      },
+      "disabled": {
+        "$value": "{color.palette.neutral.600}",
+        "$description": "Indicates that an element isn't interactive."
+      },
+      "education": {
+        "$value": "{color.palette.indigo.800}",
+        "$description": "For elements that educate users on new features and functionality"
+      },
+      "elevated": {
+        "$value": "{color.palette.neutral.800}",
+        "$description": "Used on elevated surfaces like sheets, menus, and tips."
+      },
+      "inverse": {
+        "$value": "{color.palette.neutral.300}",
+        "$description": "For surfaces that need more visual prominence."
+      },
+      "on-image": {
+        "$value": {
+          "alpha": 0.9,
+          "colorSpace": "srgb",
+          "components": [
+            0,
+            0,
+            0
+          ],
+          "hex": "#000000"
+        },
+        "$description": "For elements that need to be placed over an image"
+      },
+      "on-secondary": {
+        "$value": "{color.palette.neutral.900}",
+        "$description": "Provides shape for elements using background.secondary over another element using background.secondary."
+      },
+      "primary": {
+        "$value": "{color.palette.neutral.900}",
+        "$description": "The base background color for most screens."
+      },
+      "secondary": {
+        "$value": "{color.palette.neutral.800}",
+        "$description": "An off-white background to provide subtle contrast against a primary background."
+      },
+      "secondary-on-elevated": {
+        "$value": "{color.palette.neutral.900}",
+        "$description": "Provides appropriate contrast for elements on elevated backgrounds."
+      },
+      "strong": {
+        "$value": "{color.palette.neutral.200}",
+        "$description": "For interactive surfaces that need more prominent active state."
+      },
+      "success": {
+        "$value": "{color.palette.kiwi.500}",
+        "$description": "Indicates a successful or positive action."
+      },
+      "tertiary": {
+        "$value": "{color.palette.neutral.700}",
+        "$description": "For additional elements and controls commonly placed above background.secondary"
+      },
+      "transparent": {
+        "$value": "{color.palette.clear}",
+        "$description": "For elements that need a fill value but remain fully transparent"
+      },
+      "warning": {
+        "$value": "{color.palette.yellow.400}",
+        "$description": "Indicates a warning or cautionary action."
+      }
+    },
+    "border": {
+      "accent": {
+        "$value": "{color.palette.blue.400}",
+        "$description": "Signifies the boundary of an interactive element."
+      },
+      "attention": {
+        "$value": "{color.palette.red.400}",
+        "$description": "Signifies that an issue has occurred that requires attention."
+      },
+      "disabled": {
+        "$value": "{color.palette.neutral.700}",
+        "$description": "Signifies the boundary of disabled interactive element."
+      },
+      "inverse": {
+        "$value": "{color.palette.neutral.900}",
+        "$description": "Used when appearing over a surface using background.inverse to blend in with the background (eg, representing a cutout)."
+      },
+      "medium": {
+        "$value": "{color.palette.neutral.600}",
+        "$description": "Contains content or signifies the boundary of an interactive element."
+      },
+      "on-accent": {
+        "$value": "{color.palette.neutral.800}",
+        "$description": "Used when appearing over a surface using background.accent to maintain contrast."
+      },
+      "on-attention": {
+        "$value": "{color.palette.neutral.800}",
+        "$description": "Used when appearing over a surface using background.attention to maintain contrast."
+      },
+      "on-disabled": {
+        "$value": "{color.palette.neutral.800}",
+        "$description": "Used when appearing over a surface using background.disabled to maintain contrast."
+      },
+      "on-inverse": {
+        "$value": "{color.palette.neutral.800}",
+        "$description": "Used when appearing over a surface using background.inverse to maintain contrast."
+      },
+      "on-success": {
+        "$value": "{color.palette.neutral.800}",
+        "$description": "Used when appearing over a surface using background.success to maintain contrast."
+      },
+      "strong": {
+        "$value": "{color.palette.neutral.100}",
+        "$description": "For selected elements with a border"
+      },
+      "subtle": {
+        "$value": "{color.palette.neutral.700}",
+        "$description": "Decoration for non-interactive content, dividers, and separators."
+      },
+      "success": {
+        "$value": "{color.palette.kiwi.500}",
+        "$description": "Signifies the successful completion of a task or process."
+      }
+    },
+    "brand-1": {
+      "$value": "{color.palette.red.500}",
+      "$description": "Primary logo color"
+    },
+    "brand-2": {
+      "$value": "{color.palette.blue.500}",
+      "$description": "Secondary logo color"
+    },
+    "brand-3": {
+      "$value": "{color.palette.yellow.400}",
+      "$description": "Tertiary logo color"
+    },
+    "brand-4": {
+      "$value": "{color.palette.green.500}",
+      "$description": "Quaternary logo color"
+    },
+    "foreground": {
+      "accent": {
+        "$value": "{color.palette.blue.400}",
+        "$description": "For interactive text and iconography."
+      },
+      "attention": {
+        "$value": "{color.palette.red.400}",
+        "$description": "To call attention to issues and errors with text and iconography."
+      },
+      "disabled": {
+        "$value": "{color.palette.neutral.600}",
+        "$description": "For disabled foreground elements like text and iconography."
+      },
+      "link-legal": {
+        "$value": "{color.palette.blue.400}",
+        "$description": "For legal links"
+      },
+      "link-primary": {
+        "$value": "{color.foreground.primary}",
+        "$description": "For primary links"
+      },
+      "link-visited": {
+        "$value": "{color.palette.pink.400}",
+        "$description": "Indicates a link as been visited."
+      },
+      "on-accent": {
+        "$value": "{color.palette.neutral.800}",
+        "$description": "Used for text and icons on surfaces using background.accent."
+      },
+      "on-attention": {
+        "$value": "{color.palette.neutral.800}",
+        "$description": "Used for text and icons on surfaces using background.attention."
+      },
+      "on-disabled": {
+        "$value": "{color.palette.neutral.800}",
+        "$description": "Used for text and icons on surfaces using background.disabled."
+      },
+      "on-inverse": {
+        "$value": "{color.palette.neutral.800}",
+        "$description": "Used for text and icons on surfaces using background.inverse."
+      },
+      "on-strong": {
+        "$value": "{color.palette.neutral.800}",
+        "$description": "Used for text and icons on surfaces using background.strong."
+      },
+      "on-success": {
+        "$value": "{color.palette.neutral.800}",
+        "$description": "Used for text and icons on surfaces using background.success."
+      },
+      "on-warning": {
+        "$value": "{color.palette.neutral.800}",
+        "$description": "Used for text and icons on surfaces using background.warning."
+      },
+      "primary": {
+        "$value": "{color.palette.neutral.200}",
+        "$description": "For prominent and primary text and iconography."
+      },
+      "secondary": {
+        "$value": "{color.palette.neutral.500}",
+        "$description": "For less prominent and secondary text and iconography."
+      },
+      "success": {
+        "$value": "{color.palette.kiwi.400}",
+        "$description": "To highlight successful completion of an action with text and iconography."
+      },
+      "warning": {
+        "$value": "{color.palette.yellow.400}",
+        "$description": "To call attention to warning or cautionary issues with text and iconography."
+      }
+    },
+    "loading": {
+      "fill": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [
+            0.1765,
+            0.1765,
+            0.1765
+          ],
+          "hex": "#2d2d2d"
+        },
+        "$description": "DEPRECATED: Replace with --color-loading-on-primary-state-1 for skeleton loading components on primary backgrounds in their initial state, and --color-loading-on-primary-state-2 for all other skeleton loading components."
+      },
+      "fill-on-secondary": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [
+            0.2078,
+            0.2078,
+            0.2078
+          ],
+          "hex": "#353535"
+        },
+        "$description": "DEPRECATED: Replace with --color-loading-on-secondary-state-1 for skeleton loading components on secondary backgrounds in their initial state, and --color-loading-on-secondary-state-2 for all other skeleton loading components."
+      },
+      "on-primary-state-1": {
+        "$value": "{color.palette.neutral.800}",
+        "$description": "For skeleton loading components on primary backgrounds in their initial state."
+      },
+      "on-primary-state-2": {
+        "$value": "{color.palette.neutral.700}",
+        "$description": "For skeleton loading components on primary backgrounds in their secondary state."
+      },
+      "on-secondary-state-1": {
+        "$value": "{color.palette.neutral.700}",
+        "$description": "For skeleton loading components on secondary backgrounds in their initial state."
+      },
+      "on-secondary-state-2": {
+        "$value": "{color.palette.neutral.600}",
+        "$description": "For skeleton loading components on secondary backgrounds in their secondary state."
+      }
+    },
+    "scrim": {
+      "background": {
+        "$value": {
+          "alpha": 0.64,
+          "colorSpace": "srgb",
+          "components": [
+            0,
+            0,
+            0
+          ],
+          "hex": "#000000"
+        },
+        "$description": "Scrim color for dialogs and flyouts"
+      }
+    },
+    "state": {
+      "layer-focus": {
+        "$value": {
+          "alpha": 0.08,
+          "colorSpace": "srgb",
+          "components": [
+            1,
+            1,
+            1
+          ],
+          "hex": "#ffffff"
+        },
+        "$description": "State layer for focused elements"
+      },
+      "layer-focus-on-strong": {
+        "$value": {
+          "alpha": 0.08,
+          "colorSpace": "srgb",
+          "components": [
+            0,
+            0,
+            0
+          ],
+          "hex": "#000000"
+        },
+        "$description": "State layer for focused elements on strong backgrounds"
+      },
+      "layer-hover": {
+        "$value": {
+          "alpha": 0.08,
+          "colorSpace": "srgb",
+          "components": [
+            1,
+            1,
+            1
+          ],
+          "hex": "#ffffff"
+        },
+        "$description": "State layer for hovered elements"
+      },
+      "layer-hover-on-selected": {
+        "$value": {
+          "alpha": 0.32,
+          "colorSpace": "srgb",
+          "components": [
+            1,
+            1,
+            1
+          ],
+          "hex": "#ffffff"
+        },
+        "$description": "State layer for selected elements that are hovered"
+      },
+      "layer-hover-on-strong": {
+        "$value": {
+          "alpha": 0.08,
+          "colorSpace": "srgb",
+          "components": [
+            0,
+            0,
+            0
+          ],
+          "hex": "#000000"
+        },
+        "$description": "State layer for hovered elements on strong backgrounds"
+      },
+      "layer-pressed": {
+        "$value": {
+          "alpha": 0.12,
+          "colorSpace": "srgb",
+          "components": [
+            1,
+            1,
+            1
+          ],
+          "hex": "#ffffff"
+        },
+        "$description": "State layer for pressed elements"
+      },
+      "layer-pressed-on-strong": {
+        "$value": {
+          "alpha": 0.12,
+          "colorSpace": "srgb",
+          "components": [
+            0,
+            0,
+            0
+          ],
+          "hex": "#000000"
+        },
+        "$description": "State layer for pressed elements on strong backgrounds"
+      },
+      "layer-selected": {
+        "$value": {
+          "alpha": 0.16,
+          "colorSpace": "srgb",
+          "components": [
+            1,
+            1,
+            1
+          ],
+          "hex": "#ffffff"
+        },
+        "$description": "State layer for selected elements"
+      },
+      "layer-selected-on-strong": {
+        "$value": {
+          "alpha": 0.16,
+          "colorSpace": "srgb",
+          "components": [
+            0,
+            0,
+            0
+          ],
+          "hex": "#000000"
+        },
+        "$description": "State layer for selected elements on strong backgrounds"
+      }
+    }
+  },
+  "gradient": {
+    "$type": "gradient",
+    "ai-blue-strong": {
+      "$value": [
+        {
+          "color": "{color.ai.solid-purple-strong}",
+          "position": 0
+        },
+        {
+          "color": "{color.ai.solid-blue-strong}",
+          "position": 0.5
+        },
+        {
+          "color": "{color.ai.solid-green-strong}",
+          "position": 1
+        }
+      ]
+    },
+    "ai-blue-subtle": {
+      "$value": [
+        {
+          "color": "{color.ai.solid-purple-subtle}",
+          "position": 0
+        },
+        {
+          "color": "{color.ai.solid-blue-subtle}",
+          "position": 0.5
+        },
+        {
+          "color": "{color.ai.solid-green-subtle}",
+          "position": 1
+        }
+      ],
+      "$description": "For color wash"
+    },
+    "ai-full-color-diagonal": {
+      "$value": [
+        {
+          "color": "{color.ai.solid-green-strong}",
+          "position": 0.1
+        },
+        {
+          "color": "{color.ai.solid-blue-strong}",
+          "position": 0.27
+        },
+        {
+          "color": "{color.ai.solid-purple-strong}",
+          "position": 0.42
+        },
+        {
+          "color": "{color.ai.solid-red-strong}",
+          "position": 0.56
+        },
+        {
+          "color": "{color.ai.solid-yellow-strong}",
+          "position": 0.78
+        }
+      ],
+      "$description": "To be used in the ai sparkle icon"
+    },
+    "ai-green-strong": {
+      "$value": [
+        {
+          "color": "{color.ai.solid-blue-strong}",
+          "position": 0
+        },
+        {
+          "color": "{color.ai.solid-green-strong}",
+          "position": 1
+        }
+      ]
+    },
+    "ai-green-subtle": {
+      "$value": [
+        {
+          "color": "{color.ai.solid-blue-subtle}",
+          "position": 0
+        },
+        {
+          "color": "{color.ai.solid-green-subtle}",
+          "position": 1
+        }
+      ],
+      "$description": "For color wash"
+    },
+    "ai-purple-strong": {
+      "$value": [
+        {
+          "color": "{color.ai.solid-red-strong}",
+          "position": 0
+        },
+        {
+          "color": "{color.ai.solid-purple-strong}",
+          "position": 1
+        }
+      ]
+    },
+    "ai-purple-subtle": {
+      "$value": [
+        {
+          "color": "{color.ai.solid-red-subtle}",
+          "position": 0
+        },
+        {
+          "color": "{color.ai.solid-purple-subtle}",
+          "position": 1
+        }
+      ],
+      "$description": "For color wash"
+    },
+    "image-scrim": {
+      "$value": [
+        {
+          "color": {
+            "alpha": 0,
+            "colorSpace": "srgb",
+            "components": [
+              0.9725,
+              0.9725,
+              0.9725
+            ],
+            "hex": "#f8f8f8"
+          },
+          "position": 0.52
+        },
+        {
+          "color": {
+            "alpha": 0.03,
+            "colorSpace": "srgb",
+            "components": [
+              0.9725,
+              0.9725,
+              0.9725
+            ],
+            "hex": "#f8f8f8"
+          },
+          "position": 1
+        }
+      ]
+    },
+    "loading-shimmer": {
+      "$value": [
+        {
+          "color": {
+            "alpha": 0,
+            "colorSpace": "srgb",
+            "components": [
+              0.1059,
+              0.1059,
+              0.1059
+            ],
+            "hex": "#1b1b1b"
+          },
+          "position": 0
+        },
+        {
+          "color": {
+            "alpha": 0.6,
+            "colorSpace": "srgb",
+            "components": [
+              0.1059,
+              0.1059,
+              0.1059
+            ],
+            "hex": "#1b1b1b"
+          },
+          "position": 0.25
+        },
+        {
+          "color": {
+            "alpha": 0.85,
+            "colorSpace": "srgb",
+            "components": [
+              0.1059,
+              0.1059,
+              0.1059
+            ],
+            "hex": "#1b1b1b"
+          },
+          "position": 0.37
+        },
+        {
+          "color": {
+            "alpha": 0.95,
+            "colorSpace": "srgb",
+            "components": [
+              0.1059,
+              0.1059,
+              0.1059
+            ],
+            "hex": "#1b1b1b"
+          },
+          "position": 0.48
+        },
+        {
+          "color": {
+            "alpha": 0.95,
+            "colorSpace": "srgb",
+            "components": [
+              0.1059,
+              0.1059,
+              0.1059
+            ],
+            "hex": "#1b1b1b"
+          },
+          "position": 0.51
+        },
+        {
+          "color": {
+            "alpha": 0.85,
+            "colorSpace": "srgb",
+            "components": [
+              0.1059,
+              0.1059,
+              0.1059
+            ],
+            "hex": "#1b1b1b"
+          },
+          "position": 0.61
+        },
+        {
+          "color": {
+            "alpha": 0.6,
+            "colorSpace": "srgb",
+            "components": [
+              0.1059,
+              0.1059,
+              0.1059
+            ],
+            "hex": "#1b1b1b"
+          },
+          "position": 0.74
+        },
+        {
+          "color": {
+            "alpha": 0,
+            "colorSpace": "srgb",
+            "components": [
+              0.1059,
+              0.1059,
+              0.1059
+            ],
+            "hex": "#1b1b1b"
+          },
+          "position": 1
+        }
+      ],
+      "$description": "DEPRECATED: Replace with --color-loading-on-primary-state-1 for skeleton loading components on primary backgrounds in their initial state, and --color-loading-on-primary-state-2 for all other skeleton loading components."
+    },
+    "loading-shimmer-on-secondary": {
+      "$value": [
+        {
+          "color": {
+            "alpha": 0,
+            "colorSpace": "srgb",
+            "components": [
+              0.1373,
+              0.1373,
+              0.1373
+            ],
+            "hex": "#232323"
+          },
+          "position": 0
+        },
+        {
+          "color": {
+            "alpha": 0.6,
+            "colorSpace": "srgb",
+            "components": [
+              0.1373,
+              0.1373,
+              0.1373
+            ],
+            "hex": "#232323"
+          },
+          "position": 0.25
+        },
+        {
+          "color": {
+            "alpha": 0.85,
+            "colorSpace": "srgb",
+            "components": [
+              0.1373,
+              0.1373,
+              0.1373
+            ],
+            "hex": "#232323"
+          },
+          "position": 0.37
+        },
+        {
+          "color": {
+            "alpha": 0.95,
+            "colorSpace": "srgb",
+            "components": [
+              0.1373,
+              0.1373,
+              0.1373
+            ],
+            "hex": "#232323"
+          },
+          "position": 0.48
+        },
+        {
+          "color": {
+            "alpha": 0.95,
+            "colorSpace": "srgb",
+            "components": [
+              0.1373,
+              0.1373,
+              0.1373
+            ],
+            "hex": "#232323"
+          },
+          "position": 0.51
+        },
+        {
+          "color": {
+            "alpha": 0.85,
+            "colorSpace": "srgb",
+            "components": [
+              0.1373,
+              0.1373,
+              0.1373
+            ],
+            "hex": "#232323"
+          },
+          "position": 0.61
+        },
+        {
+          "color": {
+            "alpha": 0.6,
+            "colorSpace": "srgb",
+            "components": [
+              0.1373,
+              0.1373,
+              0.1373
+            ],
+            "hex": "#232323"
+          },
+          "position": 0.74
+        },
+        {
+          "color": {
+            "alpha": 0,
+            "colorSpace": "srgb",
+            "components": [
+              0.1373,
+              0.1373,
+              0.1373
+            ],
+            "hex": "#232323"
+          },
+          "position": 1
+        }
+      ],
+      "$description": "DEPRECATED: Replace with --color-loading-on-secondary-state-1 for skeleton loading components on secondary backgrounds in their initial state, and --color-loading-on-secondary-state-2 for all other skeleton loading components."
+    }
+  }
+}

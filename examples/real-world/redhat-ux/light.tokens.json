@@ -1,0 +1,286 @@
+{
+  "$description": "Red Hat Design System semantic colors for light surfaces (on-light).",
+  "color": {
+    "$type": "color",
+    "accent": {
+      "base": {
+        "$value": "{color.palette.blue.50}"
+      },
+      "brand": {
+        "$value": "{color.palette.red.50}"
+      }
+    },
+    "border": {
+      "destructive": {
+        "$value": "{color.palette.red.orange.60}"
+      },
+      "focus": {
+        "$value": "{color.palette.blue.50}"
+      },
+      "interactive": {
+        "$value": "{color.palette.blue.50}"
+      },
+      "status": {
+        "caution": {
+          "$value": "{color.palette.orange.50}"
+        },
+        "danger": {
+          "$value": "{color.palette.red.orange.60}"
+        },
+        "info": {
+          "$value": "{color.palette.purple.50}"
+        },
+        "neutral": {
+          "$value": "{color.palette.gray.60}"
+        },
+        "success": {
+          "$value": "{color.palette.green.60}"
+        },
+        "warning": {
+          "$value": "{color.palette.yellow.40}"
+        }
+      },
+      "strong": {
+        "$value": "{color.palette.gray.95}"
+      },
+      "subtle": {
+        "$value": "{color.palette.gray.30}"
+      }
+    },
+    "brand": {
+      "red": {
+        "$root": {
+          "$value": "{color.palette.red.50}"
+        },
+        "dark": {
+          "$value": "{color.palette.red.60}"
+        },
+        "darker": {
+          "$value": "{color.palette.red.70}"
+        },
+        "darkest": {
+          "$value": "{color.palette.red.80}"
+        },
+        "light": {
+          "$value": "{color.palette.red.40}"
+        },
+        "lighter": {
+          "$value": "{color.palette.red.30}"
+        },
+        "lightest": {
+          "$value": "{color.palette.red.20}"
+        }
+      }
+    },
+    "canvas": {
+      "black": {
+        "$value": "{color.palette.gray.95}"
+      },
+      "white": {
+        "$value": "{color.palette.white}"
+      }
+    },
+    "icon": {
+      "primary": {
+        "$value": "{color.palette.red.50}"
+      },
+      "secondary": {
+        "$value": "{color.palette.gray.95}"
+      },
+      "status": {
+        "caution": {
+          "$value": "{color.palette.orange.50}"
+        },
+        "danger": {
+          "$value": "{color.palette.red.orange.60}"
+        },
+        "default": {
+          "$value": "{color.palette.gray.60}"
+        },
+        "info": {
+          "$value": "{color.palette.purple.50}"
+        },
+        "neutral": {
+          "$value": "{color.palette.gray.60}"
+        },
+        "success": {
+          "$value": "{color.palette.green.60}"
+        },
+        "warning": {
+          "$value": "{color.palette.yellow.40}"
+        }
+      },
+      "subtle": {
+        "$root": {
+          "$value": "{color.palette.gray.50}"
+        },
+        "hover": {
+          "$value": "{color.palette.gray.40}"
+        }
+      }
+    },
+    "interactive": {
+      "blue": {
+        "darker": {
+          "$value": "{color.palette.blue.50}"
+        },
+        "darkest": {
+          "$value": "{color.palette.blue.70}"
+        },
+        "lighter": {
+          "$value": "{color.palette.blue.30}"
+        },
+        "lightest": {
+          "$value": "{color.palette.blue.20}"
+        }
+      },
+      "primary": {
+        "active": {
+          "$value": "{color.palette.blue.70}"
+        },
+        "default": {
+          "$value": "{color.palette.blue.50}"
+        },
+        "focus": {
+          "$value": "{color.palette.blue.70}"
+        },
+        "hover": {
+          "$value": "{color.palette.blue.70}"
+        },
+        "visited": {
+          "active": {
+            "$value": "{color.palette.purple.70}"
+          },
+          "default": {
+            "$value": "{color.palette.purple.50}"
+          },
+          "focus": {
+            "$value": "{color.palette.purple.70}"
+          },
+          "hover": {
+            "$value": "{color.palette.purple.70}"
+          }
+        }
+      },
+      "purple": {
+        "darker": {
+          "$value": "{color.palette.purple.50}"
+        },
+        "darkest": {
+          "$value": "{color.palette.purple.10}"
+        },
+        "lighter": {
+          "$value": "{color.palette.purple.30}"
+        },
+        "lightest": {
+          "$value": "{color.palette.purple.10}"
+        }
+      },
+      "secondary": {
+        "active": {
+          "$value": "{color.palette.gray.60}"
+        },
+        "default": {
+          "$value": "{color.palette.gray.60}"
+        },
+        "focus": {
+          "$value": "{color.palette.gray.60}"
+        },
+        "hover": {
+          "$value": "{color.palette.gray.60}"
+        },
+        "visited": {
+          "active": {
+            "$value": "{color.palette.gray.60}"
+          },
+          "default": {
+            "$value": "{color.palette.gray.60}"
+          },
+          "focus": {
+            "$value": "{color.palette.gray.60}"
+          },
+          "hover": {
+            "$value": "{color.palette.gray.60}"
+          }
+        }
+      }
+    },
+    "status": {
+      "caution": {
+        "$value": "{color.palette.orange.50}"
+      },
+      "danger": {
+        "$value": "{color.palette.red.orange.60}"
+      },
+      "info": {
+        "$value": "{color.palette.purple.50}"
+      },
+      "neutral": {
+        "$value": "{color.palette.gray.60}"
+      },
+      "note": {
+        "$value": "{color.palette.purple.50}"
+      },
+      "success": {
+        "$value": "{color.palette.green.60}"
+      },
+      "warning": {
+        "$value": "{color.palette.yellow.40}"
+      }
+    },
+    "surface": {
+      "dark": {
+        "$value": "{color.palette.gray.70}"
+      },
+      "darker": {
+        "$value": "{color.palette.gray.90}"
+      },
+      "darkest": {
+        "$value": "{color.palette.gray.95}"
+      },
+      "light": {
+        "$value": "{color.palette.gray.20}"
+      },
+      "lighter": {
+        "$value": "{color.palette.gray.10}"
+      },
+      "lightest": {
+        "$value": "{color.palette.white}"
+      },
+      "status": {
+        "caution": {
+          "$value": "{color.palette.orange.10}"
+        },
+        "danger": {
+          "$value": "{color.palette.red.orange.10}"
+        },
+        "default": {
+          "$value": "{color.palette.gray.10}"
+        },
+        "info": {
+          "$value": "{color.palette.purple.10}"
+        },
+        "neutral": {
+          "$value": "{color.palette.gray.10}"
+        },
+        "success": {
+          "$value": "{color.palette.green.10}"
+        },
+        "warning": {
+          "$value": "{color.palette.yellow.10}"
+        }
+      }
+    },
+    "text": {
+      "brand": {
+        "$value": "{color.palette.red.50}"
+      },
+      "primary": {
+        "$value": "{color.palette.gray.95}"
+      },
+      "secondary": {
+        "$value": "{color.palette.gray.60}"
+      }
+    }
+  }
+}

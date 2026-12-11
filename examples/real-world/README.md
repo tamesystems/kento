@@ -1,8 +1,25 @@
 # Real-World Design System Corpus
 
-Seven real open-source design systems in DTCG 2025.10 format (`3,981` tokens across `72` token files), vendored verbatim from [terrazzoapp/dtcg-examples](https://github.com/terrazzoapp/dtcg-examples) (`v1.1.3`, MIT licensed — see [`UPSTREAM-LICENSE`](UPSTREAM-LICENSE)). Only the `./<brand>/` path prefix inside each brand's `*.resolver.json` was normalized so every directory is self-contained and runs zero-config with `kento check` / `kento build`.
+Fourteen real-world design systems in DTCG 2025.10 format (`5,715` default-context tokens across `96` token files), combining:
 
-## Corpus Overview
+1. **7 strict DTCG 2025.10 ports (`1,734` tokens across `24` files)** converted directly from official upstream design system packages and stylesheets — passing `kento check` with **0 errors and 0 warnings** across every theme context.
+2. **7 verbatim upstream corpora (`3,981` tokens across `72` files)** vendored from [terrazzoapp/dtcg-examples](https://github.com/terrazzoapp/dtcg-examples) (`v1.1.3`, MIT licensed — see [`UPSTREAM-LICENSE`](UPSTREAM-LICENSE)) to test strict spec auditing, `--lenient` migration, and `kento fix` auto-upgrades.
+
+Every directory is self-contained and runs zero-config with `kento check` and `kento build`.
+
+## Strict DTCG 2025.10 Ports (0 Errors, 0 Warnings)
+
+| Brand | Files | Tokens | Modifiers & Contexts | Upstream Source | License |
+| :--- | ---: | ---: | :--- | :--- | :--- |
+| **[Vercel Geist](vercel-geist/)** | 3 | 114 | `theme`: `light`, `dark` | [vercel.com/geist/colors](https://vercel.com/geist/colors) (native OKLCH wide-gamut P3 + sRGB fallbacks, 10-step scales, shadows) | Vercel Geist Design System |
+| **[Porsche Design System v3](porsche-v3/)** | 3 | 58 | `theme`: `light`, `dark` | [`@porsche-design-system/components-js@3.35.0`](https://designsystem.porsche.com/v3/styles/introduction/) (CSS token values only; no brand fonts/assets) | Apache-2.0 (source code) |
+| **[Red Hat Design System](redhat-ux/)** | 3 | 266 | `theme`: `light`, `dark` | [`@rhds/tokens@3.2.0`](https://ux.redhat.com/) (palette, `on-light`/`on-dark` aliases, spacing, typography, shadows, motion) | MIT |
+| **[Visa Product Design System](visa-nova/)** | 4 | 120 | `theme`: `light`, `dark`, `hybrid` | [`@visa/nova-styles@1.6.5`](https://design.visa.com/base-elements/color/) (`visa-light`, `visa-dark`, `visa-hybrid` palettes, elevation, typography, sizes) | Apache-2.0 |
+| **[Palantir Blueprint](palantir-blueprint/)** | 3 | 145 | `theme`: `light`, `dark` | [`@blueprintjs/colors@5.1.16`](https://blueprintjs.com/docs/#core/colors) + `@blueprintjs/core@5.16.0` (87-color palette, light/dark semantic aliases & multi-layer elevation shadows) | Apache-2.0 |
+| **[Cisco Momentum Design](cisco-momentum/)** | 5 | 694 | `theme`: `light`, `dark`, `hc-light`, `hc-dark` | [`@momentum-design/tokens@0.20.0`](https://momentum.design/en/tokens/theme-stable/) (core scales + 4 Webex stable themes, elevation, motion, typography) | MIT |
+| **[eBay Evo](ebay-evo/)** | 3 | 337 | `theme`: `light`, `dark` | [`@ebay/design-tokens@2.4.3`](https://playbook.ebay.com/design-system/tokens) (core palette, semantic light/dark aliases, DTCG gradients, descriptions, spacing, motion) | MIT |
+
+## Verbatim `terrazzoapp/dtcg-examples` Audit Corpus
 
 | Brand | Files | Tokens | Modifiers | Strict `kento check` | Lenient `kento check --lenient` | Upstream quirks caught by Kento |
 | :--- | ---: | ---: | :--- | :--- | :--- | :--- |
@@ -18,22 +35,25 @@ Seven real open-source design systems in DTCG 2025.10 format (`3,981` tokens acr
 
 Every directory works zero-config (no `kento.toml` required).
 
-### Strict DTCG 2025.10 audit (default)
+### Strict DTCG 2025.10 check & multi-context build
 
 ```sh
-# 100% clean strict pass
-kento check --manifest examples/real-world/shopify-polaris
+# 100% clean strict pass across all 7 newly ported design systems
+kento check --manifest examples/real-world/vercel-geist
+kento check --manifest examples/real-world/vercel-geist -c theme=dark
+kento check --manifest examples/real-world/porsche-v3
+kento check --manifest examples/real-world/redhat-ux
+kento check --manifest examples/real-world/visa-nova -c theme=hybrid
+kento check --manifest examples/real-world/palantir-blueprint
+kento check --manifest examples/real-world/cisco-momentum -c theme=hc-dark
+kento check --manifest examples/real-world/ebay-evo
 
-# Surface real upstream spec deviations in GitHub Primer (52 files, 1,473 tokens)
-kento check --manifest examples/real-world/github-primer
-
-# Supply explicit modifier contexts when a resolver omits defaults
-kento check --manifest examples/real-world/adobe-spectrum -c theme=light -c size=desktop
-kento check --manifest examples/real-world/ibm-carbon -c breakpoint=md
-kento check --manifest examples/real-world/microsoft-fluent -c theme=default
+# Build multi-context CSS + TypeScript + JSON
+kento build --manifest examples/real-world/vercel-geist
+kento build --manifest examples/real-world/ebay-evo
 ```
 
-### Lenient migration mode (`--lenient`) & full CSS/TS/JSON build
+### Lenient migration mode (`--lenient`) on verbatim upstream examples
 
 `--lenient` (or `[validation] strict = false` in `kento.toml`) downgrades non-structural DTCG strictness violations (custom `$type`, shorthand `#rgb` hex fallbacks, non-`px`/`rem` units, messy typography fields) to warnings while still failing on structural graph bugs (broken aliases, cycles, invalid JSON).
 
@@ -48,5 +68,6 @@ kento build --manifest examples/real-world/shopify-polaris
 
 ## Attribution & Licensing
 
-- **Upstream corpus:** [terrazzoapp/dtcg-examples](https://github.com/terrazzoapp/dtcg-examples) (`v1.1.3`), licensed under the MIT License (included verbatim in [`UPSTREAM-LICENSE`](UPSTREAM-LICENSE)).
-- Brand names and design system token definitions belong to their respective open-source design system authors (Adobe Spectrum, Apple Human Interface Guidelines, Figma Simple Design System, GitHub Primer, IBM Carbon, Microsoft Fluent 2, and Shopify Polaris).
+- **Verbatim upstream corpus:** [terrazzoapp/dtcg-examples](https://github.com/terrazzoapp/dtcg-examples) (`v1.1.3`), licensed under the MIT License (included verbatim in [`UPSTREAM-LICENSE`](UPSTREAM-LICENSE)).
+- **Ported design system token files:** Extracted from official published token packages (`@porsche-design-system/components-js`, `@rhds/tokens`, `@visa/nova-styles`, `@blueprintjs/colors` & `@blueprintjs/core`, `@momentum-design/tokens`, `@ebay/design-tokens`) and the public Vercel Geist color stylesheet (`vercel.com/geist/colors`). No proprietary fonts, logos, icons, or brand assets are included.
+- All brand names, trademarks, and design system token definitions belong to their respective authors.

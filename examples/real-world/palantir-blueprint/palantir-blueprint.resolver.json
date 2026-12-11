@@ -1,0 +1,40 @@
+{
+  "description": "Palantir Blueprint v5 (@blueprintjs/colors 5.1.16 + @blueprintjs/core 5.16.0) 87-color palette, light/dark semantic tokens, multi-layer elevation shadows, spacing, and motion.",
+  "modifiers": {
+    "theme": {
+      "contexts": {
+        "dark": [
+          {
+            "$ref": "dark.tokens.json"
+          }
+        ],
+        "light": [
+          {
+            "$ref": "light.tokens.json"
+          }
+        ]
+      },
+      "default": "light",
+      "description": "Color theme (light or dark)"
+    }
+  },
+  "name": "Palantir Blueprint v5",
+  "resolutionOrder": [
+    {
+      "$ref": "#/sets/primitives"
+    },
+    {
+      "$ref": "#/modifiers/theme"
+    }
+  ],
+  "sets": {
+    "primitives": {
+      "sources": [
+        {
+          "$ref": "primitives.tokens.json"
+        }
+      ]
+    }
+  },
+  "version": "2025.10"
+}
