@@ -117,6 +117,7 @@ export const STARTER_PRESETS = {
 export async function mountPlayground({
   kento,
   highlights = null,
+  diffView = null,
   presetBaseUrl,
   initialPreset = "dtcg",
   elements,
@@ -232,6 +233,9 @@ export async function mountPlayground({
       case "docs":
         res = kento.compileDocs(converted.dtcg);
         break;
+      case "fix-diff":
+        res = { ok: true, output: "" };
+        break;
     }
 
     const elapsedMs = (performance.now() - t0).toFixed(1);
@@ -267,6 +271,35 @@ export async function mountPlayground({
     }
 
     if (res && res.ok) {
+      if (activeTarget === "fix-diff") {
+        docsFrame.style.display = "none";
+        output.style.display = "block";
+        const fixed = kento.fixDocument(converted.dtcg);
+        const beforeFormatted = kento.formatDocument(converted.dtcg);
+        const beforeText = beforeFormatted.ok && beforeFormatted.formatted
+          ? beforeFormatted.formatted
+          : converted.dtcg;
+        const afterText = fixed.ok && fixed.changed && fixed.formatted
+          ? fixed.formatted
+          : beforeText;
+        lastOutput = afterText;
+        if (diffView) {
+          output.innerHTML = diffView.renderFixDiffHtml({
+            before: beforeText,
+            after: afterText,
+            changes: fixed.ok ? fixed.changes : [],
+            highlights,
+          });
+          const applyBtn = output.querySelector("[data-apply-fix]");
+          if (applyBtn) {
+            applyBtn.addEventListener("click", () => fixBtn.click());
+          }
+        } else {
+          output.textContent = afterText;
+        }
+        return;
+      }
+
       lastOutput = res.output ?? "";
       if (activeTarget === "docs") {
         output.style.display = "none";

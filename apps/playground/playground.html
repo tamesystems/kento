@@ -167,6 +167,62 @@
     font: inherit !important;
     line-height: inherit !important;
   }
+  .diff-summary {
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--border);
+    background: var(--panel);
+    margin: -16px -16px 10px;
+    white-space: normal;
+  }
+  .diff-summary-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 8px;
+    font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    font-size: 12.5px;
+  }
+  .diff-apply-btn {
+    background: var(--accent) !important;
+    border-color: var(--accent) !important;
+    color: #fff !important;
+    font-weight: 600;
+  }
+  .diff-rules { display: flex; flex-wrap: wrap; gap: 6px; }
+  .diff-rule {
+    font-size: 11px;
+    padding: 2px 7px;
+    border-radius: 5px;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    color: var(--muted);
+  }
+  .diff-rule strong { color: var(--fg); }
+  .diff-body { margin: 0 -16px -16px; }
+  .diff-hunk {
+    padding: 4px 12px;
+    background: rgba(59, 130, 246, 0.1);
+    color: #93C5FD;
+    font-size: 11px;
+    border-top: 1px solid var(--border);
+    border-bottom: 1px solid var(--border);
+  }
+  .diff-line {
+    display: grid;
+    grid-template-columns: 38px 38px 18px 1fr;
+    padding: 0 12px 0 4px;
+    line-height: 1.55;
+  }
+  .diff-line .ln { text-align: right; padding-right: 8px; color: #64748B; user-select: none; font-size: 11px; }
+  .diff-line .sig { text-align: center; user-select: none; }
+  .diff-line.del { background: rgba(240, 82, 73, 0.14); }
+  .diff-line.del .sig { color: #F87171; }
+  .diff-line.add { background: rgba(34, 197, 94, 0.13); }
+  .diff-line.add .sig { color: #4ADE80; }
+  .diff-empty { white-space: normal; font-family: Inter, sans-serif; padding: 18px 6px; color: var(--muted); font-size: 13px; }
+  .diff-empty strong { color: var(--ok); display: block; margin-bottom: 6px; }
+  .diff-more { padding: 10px 12px; color: var(--muted); font-size: 11.5px; border-top: 1px solid var(--border); }
   iframe {
     flex: 1;
     border: none;
@@ -203,6 +259,7 @@
   </a>
   <div class="toolbar">
     <a class="btn" href="./index.html">← Overview</a>
+    <a class="btn" href="./docs.html">Docs</a>
     <select id="preset" aria-label="Token preset">
       <optgroup label="Starter & Imports">
         <option value="dtcg">DTCG 2025.10 Starter</option>
@@ -252,6 +309,7 @@
         <button data-target="kotlin">Kotlin</button>
         <button data-target="figma">Figma JSON</button>
         <button data-target="docs">HTML Docs</button>
+        <button data-target="fix-diff">Fix Diff</button>
       </div>
       <button id="copy-btn" type="button">Copy</button>
     </div>
@@ -263,6 +321,7 @@
 <script type="module">
   import * as kento from "../../packages/kento/src/index.mjs";
   import * as highlights from "./highlights.mjs";
+  import * as diffView from "./diff-view.mjs";
   import { mountPlayground } from "./playground-core.mjs";
 
   const params = new URLSearchParams(window.location.search);
@@ -271,6 +330,7 @@
   await mountPlayground({
     kento,
     highlights,
+    diffView,
     presetBaseUrl: "./dist/presets/",
     initialPreset,
     elements: {

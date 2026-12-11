@@ -1,0 +1,434 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Kento Documentation — DTCG 2025.10 Compiler Reference</title>
+<meta name="description" content="Complete reference for Kento CLI, kento.toml configuration, kento fix, multi-context resolvers, sandboxed WASM plugins, GitHub Action, MCP, and LSP." />
+<link rel="icon" type="image/svg+xml" href="./assets/kento-icon.svg" />
+<style>
+  :root {
+    --bg: #0B0D12;
+    --surface: #11141C;
+    --surface-2: #161A24;
+    --border: #1E2433;
+    --border-strong: #2C3448;
+    --fg: #F8FAFC;
+    --muted: #94A3B8;
+    --vermilion: #F05249;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    --sans: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--fg);
+    font-family: var(--sans);
+    line-height: 1.65;
+    -webkit-font-smoothing: antialiased;
+  }
+  a { color: inherit; }
+  nav.top-nav {
+    position: sticky;
+    top: 0;
+    z-index: 40;
+    background: rgba(11, 13, 18, 0.88);
+    backdrop-filter: blur(12px);
+    border-bottom: 1px solid var(--border);
+  }
+  .nav-inner {
+    max-width: 1180px;
+    margin: 0 auto;
+    padding: 0 24px;
+    height: 62px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+  }
+  .nav-brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    text-decoration: none;
+    font-weight: 700;
+    font-size: 18px;
+    letter-spacing: -0.04em;
+  }
+  .nav-links {
+    display: flex;
+    align-items: center;
+    gap: 22px;
+    font-size: 13.5px;
+    color: var(--muted);
+  }
+  .nav-links a { text-decoration: none; }
+  .nav-links a:hover, .nav-links a.active { color: var(--fg); }
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    padding: 6px 12px;
+    border-radius: 7px;
+    font-size: 12.5px;
+    font-weight: 600;
+    text-decoration: none;
+    border: 1px solid var(--border-strong);
+    background: var(--surface);
+    color: var(--fg);
+  }
+  .btn-primary { background: var(--vermilion); border-color: var(--vermilion); color: #fff; }
+
+  .docs-layout {
+    max-width: 1180px;
+    margin: 0 auto;
+    padding: 36px 24px 80px;
+    display: grid;
+    grid-template-columns: 230px minmax(0, 1fr);
+    gap: 44px;
+    align-items: start;
+  }
+  aside.toc {
+    position: sticky;
+    top: 86px;
+    border-right: 1px solid var(--border);
+    padding-right: 20px;
+  }
+  aside.toc ul {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  aside.toc a {
+    display: block;
+    padding: 5px 8px;
+    border-radius: 6px;
+    font-size: 13.5px;
+    color: var(--muted);
+    text-decoration: none;
+  }
+  aside.toc a:hover { color: var(--fg); background: var(--surface); }
+
+  article.prose h1 {
+    margin: 0 0 12px;
+    font-size: 36px;
+    letter-spacing: -0.04em;
+    line-height: 1.1;
+  }
+  article.prose .lead {
+    margin: 0 0 36px;
+    font-size: 16.5px;
+    color: var(--muted);
+    max-width: 680px;
+  }
+  article.prose section {
+    padding: 32px 0;
+    border-top: 1px solid var(--border);
+    scroll-margin-top: 78px;
+  }
+  article.prose h2 {
+    margin: 0 0 12px;
+    font-size: 22px;
+    letter-spacing: -0.03em;
+  }
+  article.prose h3 {
+    margin: 22px 0 8px;
+    font-size: 15.5px;
+    color: #E2E8F0;
+  }
+  article.prose p, article.prose li {
+    font-size: 14.5px;
+    color: var(--muted);
+  }
+  article.prose strong { color: var(--fg); }
+  article.prose code:not(pre code) {
+    font-family: var(--mono);
+    font-size: 12.5px;
+    padding: 2px 6px;
+    border-radius: 5px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    color: #E2E8F0;
+  }
+  .code-block {
+    margin: 14px 0 18px;
+    border-radius: 10px;
+    border: 1px solid var(--border-strong);
+    background: var(--surface);
+    overflow-x: auto;
+    padding: 14px 16px;
+    font-family: var(--mono);
+    font-size: 12.5px;
+    line-height: 1.6;
+  }
+  .code-block pre.highlights {
+    margin: 0 !important;
+    padding: 0 !important;
+    background: transparent !important;
+    font: inherit !important;
+    line-height: inherit !important;
+  }
+  .code-block pre.highlights code { font: inherit !important; }
+
+  table.ref-table {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 14px 0;
+    font-size: 13.5px;
+  }
+  table.ref-table th, table.ref-table td {
+    padding: 9px 12px;
+    border-bottom: 1px solid var(--border);
+    text-align: left;
+  }
+  table.ref-table th {
+    font-family: var(--mono);
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--muted);
+  }
+  table.ref-table td:first-child { font-family: var(--mono); color: var(--fg); white-space: nowrap; }
+
+  @media (max-width: 860px) {
+    .docs-layout { grid-template-columns: 1fr; }
+    aside.toc { position: static; border-right: none; border-bottom: 1px solid var(--border); padding: 0 0 16px; }
+    .nav-links { display: none; }
+  }
+</style>
+</head>
+<body>
+<nav class="top-nav">
+  <div class="nav-inner">
+    <a class="nav-brand" href="./index.html">
+      <svg width="26" height="26" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+        <rect x="11" y="10" width="10" height="15" rx="1.5" fill="#F8FAFC"/>
+        <rect x="11" y="28" width="10" height="8" rx="1.5" fill="#F05249"/>
+        <rect x="11" y="39" width="10" height="15" rx="1.5" fill="#F8FAFC"/>
+        <path d="M25 30L42 10H53L36 30H25Z" fill="#F8FAFC"/>
+        <path d="M25 34H36L53 54H42L25 34Z" fill="#F8FAFC"/>
+      </svg>
+      <span>kento</span>
+    </a>
+    <div class="nav-links">
+      <a href="./index.html#playground">Playground</a>
+      <a href="./index.html#benchmarks">Benchmarks</a>
+      <a href="./docs.html" class="active">Docs</a>
+      <a href="./playground.html">Fullscreen</a>
+    </div>
+    <div style="display:flex;gap:8px">
+      <a class="btn" href="https://github.com/tamesystems/kento" target="_blank" rel="noreferrer">GitHub ↗</a>
+      <a class="btn btn-primary" href="./playground.html">Try Live</a>
+    </div>
+  </div>
+</nav>
+
+<div class="docs-layout">
+  <aside class="toc" aria-label="Documentation sections">
+    <ul>
+      <li><a href="#quickstart">Quickstart &amp; Zero-Config</a></li>
+      <li><a href="#cli">CLI Reference</a></li>
+      <li><a href="#config">kento.toml Reference</a></li>
+      <li><a href="#fix">kento fix &amp; --lenient</a></li>
+      <li><a href="#ci">CI Diffs &amp; GitHub Action</a></li>
+      <li><a href="#plugins">Sandboxed WASM Plugins</a></li>
+      <li><a href="#sdk">Browser &amp; Node SDK</a></li>
+      <li><a href="#mcp-lsp">MCP &amp; LSP Integration</a></li>
+    </ul>
+  </aside>
+
+  <article class="prose">
+    <h1>Documentation</h1>
+    <p class="lead">Everything you need to validate, fix, test, and compile DTCG 2025.10 design tokens across 9 platforms with Kento.</p>
+
+    <section id="quickstart">
+      <h2>Quickstart &amp; Zero-Config</h2>
+      <p>Install via npm (bundles the WebAssembly engine, no Rust toolchain needed) or Cargo (native Rust binary):</p>
+      <div class="code-block"><pre data-lang="sh"># Node / Bun / pnpm (WebAssembly CLI)
+npm install -D @tamesystems/kento
+npx kento check
+
+# Native Rust binary
+cargo install kento-cli
+kento init --name acme-tokens
+kento build</pre></div>
+      <p><strong>No <code>kento.toml</code> required:</strong> point Kento directly at any directory, <code>*.resolver.json</code>, or <code>*.tokens.json</code> file. Kento auto-discovers token documents and emits CSS, TypeScript, and resolved JSON by default.</p>
+      <div class="code-block"><pre data-lang="sh">kento check --manifest ./tokens
+kento build --manifest ./system.resolver.json -c theme=dark</pre></div>
+    </section>
+
+    <section id="cli">
+      <h2>CLI Reference</h2>
+      <table class="ref-table">
+        <thead><tr><th>Command</th><th>Purpose</th></tr></thead>
+        <tbody>
+          <tr><td>kento init</td><td>Scaffold <code>kento.toml</code>, <code>system.resolver.json</code>, and starter tokens</td></tr>
+          <tr><td>kento check</td><td>Validate DTCG 2025.10 schema, all 14 color spaces, and aliases (<code>--lenient</code>, <code>--format text|json|markdown</code>)</td></tr>
+          <tr><td>kento fix</td><td>Mechanically upgrade messy token files to strict DTCG 2025.10 (<code>--dry-run</code>, <code>--check</code>, <code>--format json</code>)</td></tr>
+          <tr><td>kento build</td><td>Compile all configured targets (<code>-c key=value</code>, <code>--lenient</code>)</td></tr>
+          <tr><td>kento test</td><td>Run declarative WCAG 2.1 contrast, multi-context parity, and contract assertions</td></tr>
+          <tr><td>kento diff</td><td>Semantic diff, transitive blast radius, and SemVer bump (<code>--fail-on-breaking</code>, <code>--format markdown</code>)</td></tr>
+          <tr><td>kento lint</td><td>Enforce <code>[validation.rules]</code> policies and external <code>.wasm</code> validators</td></tr>
+          <tr><td>kento import / export</td><td>Bidirectional Figma Variables &amp; Tokens Studio JSON conversion (supports stdin <code>-</code>)</td></tr>
+          <tr><td>kento plugin</td><td>Scaffold (<code>new</code>), SHA-256 hash (<code>hash</code>), and verify (<code>verify</code>) external <code>.wasm</code> plugins</td></tr>
+          <tr><td>kento docs / watch</td><td>Generate multi-context HTML catalog or rebuild continuously on file changes</td></tr>
+          <tr><td>kento mcp / lsp</td><td>Start stdio MCP server for AI agents or LSP server for VS Code / Cursor</td></tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section id="config">
+      <h2>kento.toml Reference</h2>
+      <p>Configure multi-context platform targets, glob filters, output splitting, custom CSS mode selectors, progressive wide-gamut fallbacks, built-in lint policies, and WCAG contrast tests in one manifest:</p>
+      <div class="code-block"><pre data-lang="toml">[project]
+name = "acme-tokens"
+spec = "2025.10"
+resolver = "system.resolver.json"
+
+[targets.css]
+plugin = "css"
+output = "dist/css/tokens.css"
+contexts = true
+preserve_references = true
+layer = "tokens"
+gamut_fallbacks = true
+prefix = "acme"
+split_by_group = false
+
+[targets.css.mode_selectors]
+dark = "@media (prefers-color-scheme: dark)"
+high-contrast = "[data-contrast='high']"
+
+[targets.tailwind]
+plugin = "tailwind"
+output = "dist/css/theme.css"
+include = ["color.*", "spacing.*"]
+contexts = true
+
+[targets.react_native]
+plugin = "react-native"
+output = "dist/rn/tokens.ts"
+contexts = true
+rem_base = 16.0
+
+[targets.swift]
+plugin = "swift"
+output = "dist/ios/KentoTokens.swift"
+
+[targets.kotlin]
+plugin = "kotlin"
+output = "dist/android/KentoTokens.kt"
+
+[validation]
+strict = true
+
+[validation.rules]
+naming_case = "kebab-case"
+require_description = ["color.button.*"]
+no_raw_values_in = ["color.button.*", "color.surface.*"]
+allowed_color_spaces = ["oklch", "srgb"]
+max_alias_depth = 3
+
+[tests]
+all_contexts = true
+no_deprecated_refs = true
+
+[[tests.contrast]]
+name = "Primary CTA meets WCAG AA"
+foreground = "color.button.primary.foreground"
+background = "color.button.primary.background"
+min_ratio = 4.5
+contexts = ["theme=light", "theme=dark"]</pre></div>
+    </section>
+
+    <section id="fix">
+      <h2>kento fix &amp; --lenient</h2>
+      <p>Real-world token repositories frequently contain non-strict quirks (shorthand <code>#000</code> hex fallbacks, string/numeric <code>letterSpacing</code>, empty units on zero dimensions, vendor CSS keys inside typography, or missing <code>$type</code>). Preview and apply mechanical upgrades in one command:</p>
+      <div class="code-block"><pre data-lang="sh"># Preview every fix without modifying files
+kento fix --dry-run --manifest ./tokens
+
+# Apply fixes in place (idempotent and canonically formatted)
+kento fix --manifest ./tokens
+
+# Or compile messy repos immediately with warnings instead of hard errors
+kento build --lenient --manifest ./tokens</pre></div>
+    </section>
+
+    <section id="ci">
+      <h2>CI Diffs &amp; GitHub Action</h2>
+      <p>Drop the reusable action into <code>.github/workflows/tokens.yml</code> to validate tokens, run WCAG contrast assertions, fail on breaking removals, and post a deduplicated PR impact table:</p>
+      <div class="code-block"><pre data-lang="yaml">name: Design Tokens
+on: [pull_request]
+
+jobs:
+  tokens:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: tamesystems/kento@v0.1.0
+        with:
+          manifest: kento.toml
+          base-ref: origin/main
+          fail-on-breaking: true</pre></div>
+    </section>
+
+    <section id="plugins">
+      <h2>Sandboxed WASM Plugins</h2>
+      <p>Extend <code>kento build</code> or <code>kento lint</code> with portable <code>.wasm</code> modules compiled to <code>wasm32-unknown-unknown</code>. Plugins execute inside a zero-import, fuel-metered <code>wasmi</code> sandbox with optional FIPS SHA-256 pinning:</p>
+      <div class="code-block"><pre data-lang="rust">use kento_plugin_sdk::{GeneratedFile, PluginGenerateInput, kento_generator};
+
+fn generate(input: PluginGenerateInput) -> Result&lt;Vec&lt;GeneratedFile&gt;, String&gt; {
+    let mut scss = String::from("// Generated by custom WASM plugin\n");
+    for (path, token) in &amp;input.resolved {
+        scss.push_str(&amp;format!("${}: {};\n", path.as_str().replace('.', "-"), token.value));
+    }
+    Ok(vec![GeneratedFile { path: input.target.output, contents: scss }])
+}
+
+kento_generator!(generate);</pre></div>
+      <div class="code-block"><pre data-lang="sh">kento plugin new ./plugins/scss --kind generator
+kento plugin hash ./plugins/scss.wasm
+kento plugin verify --manifest kento.toml</pre></div>
+    </section>
+
+    <section id="sdk">
+      <h2>Browser &amp; Node SDK</h2>
+      <p>Use <code>@tamesystems/kento</code> in browsers or Figma plugins (call <code>await init()</code> once), or <code>@tamesystems/kento/node</code> in Node/Bun for synchronous zero-setup calls:</p>
+      <div class="code-block"><pre data-lang="ts">import { init, compileCss, fixDocument, checkColorContrast } from "@tamesystems/kento";
+
+await init();
+
+const fixed = fixDocument(rawTokens);
+const css = compileCss(fixed.formatted, { preserveReferences: true });
+const contrast = checkColorContrast(
+  { colorSpace: "srgb", components: [1, 1, 1] },
+  { colorSpace: "oklch", components: [0.635, 0.205, 27.5] },
+);</pre></div>
+    </section>
+
+    <section id="mcp-lsp">
+      <h2>MCP &amp; LSP Integration</h2>
+      <p>Point your AI coding agent at <code>kento mcp</code> so it queries your live resolved token graph and checks contrast instead of hardcoding colors:</p>
+      <div class="code-block"><pre data-lang="json">{
+  "mcpServers": {
+    "kento": {
+      "command": "kento",
+      "args": ["mcp", "--manifest", "kento.toml"]
+    }
+  }
+}</pre></div>
+      <p>For VS Code and Cursor, install the bundled extension from <code>editors/vscode</code> (backed by <code>kento lsp</code>) for live JSON <code>line:col</code> diagnostics, <code>{alias}</code> autocomplete, hover previews, and go-to-definition.</p>
+    </section>
+  </article>
+</div>
+</body>
+</html>

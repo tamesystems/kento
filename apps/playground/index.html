@@ -419,6 +419,82 @@
     font: inherit !important;
     line-height: inherit !important;
   }
+  .diff-summary {
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--border);
+    background: var(--surface);
+    margin: -14px -14px 10px;
+    white-space: normal;
+  }
+  .diff-summary-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 8px;
+    font-family: var(--sans);
+    font-size: 12.5px;
+  }
+  .diff-apply-btn {
+    background: var(--vermilion) !important;
+    border-color: var(--vermilion) !important;
+    color: #fff !important;
+    font-weight: 600;
+    padding: 4px 10px !important;
+    font-size: 11.5px !important;
+  }
+  .diff-rules { display: flex; flex-wrap: wrap; gap: 6px; }
+  .diff-rule {
+    font-family: var(--mono);
+    font-size: 11px;
+    padding: 2px 7px;
+    border-radius: 5px;
+    background: var(--bg);
+    border: 1px solid var(--border-strong);
+    color: var(--muted);
+  }
+  .diff-rule strong { color: var(--fg); }
+  .diff-body { margin: 0 -14px -14px; }
+  .diff-hunk {
+    padding: 4px 12px;
+    background: rgba(59, 130, 246, 0.1);
+    color: #93C5FD;
+    font-size: 11px;
+    border-top: 1px solid var(--border);
+    border-bottom: 1px solid var(--border);
+  }
+  .diff-line {
+    display: grid;
+    grid-template-columns: 38px 38px 18px 1fr;
+    padding: 0 12px 0 4px;
+    line-height: 1.55;
+  }
+  .diff-line .ln {
+    text-align: right;
+    padding-right: 8px;
+    color: var(--subtle);
+    user-select: none;
+    font-size: 11px;
+  }
+  .diff-line .sig { text-align: center; user-select: none; }
+  .diff-line.del { background: rgba(240, 82, 73, 0.14); }
+  .diff-line.del .sig { color: #F87171; }
+  .diff-line.add { background: rgba(34, 197, 94, 0.13); }
+  .diff-line.add .sig { color: #4ADE80; }
+  .diff-empty {
+    white-space: normal;
+    font-family: var(--sans);
+    padding: 18px 6px;
+    color: var(--muted);
+    font-size: 13px;
+  }
+  .diff-empty strong { color: var(--ok); display: block; margin-bottom: 6px; }
+  .diff-more {
+    padding: 10px 12px;
+    color: var(--muted);
+    font-size: 11.5px;
+    border-top: 1px solid var(--border);
+  }
   .pg-pane iframe {
     flex: 1;
     border: none;
@@ -609,8 +685,9 @@
       <a href="#playground">Playground</a>
       <a href="#benchmarks">Benchmarks</a>
       <a href="#features">Capabilities</a>
-      <a href="#corpus">Real-World Corpus</a>
-      <a href="./playground.html">Fullscreen IDE</a>
+      <a href="#corpus">Corpus</a>
+      <a href="./docs.html">Docs</a>
+      <a href="./playground.html">Fullscreen</a>
     </div>
     <div class="nav-actions">
       <a class="btn btn-sm" href="https://github.com/tamesystems/kento" target="_blank" rel="noreferrer">GitHub ↗</a>
@@ -752,6 +829,7 @@
                 <button data-target="kotlin">Kotlin</button>
                 <button data-target="figma">Figma</button>
                 <button data-target="docs">Docs</button>
+                <button data-target="fix-diff">Diff</button>
               </div>
               <button id="copy-btn" type="button" style="padding:4px 8px;font-size:11.5px">Copy</button>
             </div>
@@ -1016,6 +1094,7 @@
     </div>
     <div class="footer-links">
       <a href="https://github.com/tamesystems/kento" target="_blank" rel="noreferrer">GitHub</a>
+      <a href="./docs.html">Docs</a>
       <a href="./playground.html">Fullscreen Playground</a>
       <a href="#benchmarks">Benchmarks</a>
       <a href="#corpus">Real-World Corpus</a>
@@ -1026,6 +1105,7 @@
 <script type="module">
   import * as kento from "../../packages/kento/src/index.mjs";
   import * as highlights from "./highlights.mjs";
+  import * as diffView from "./diff-view.mjs";
   import { mountPlayground } from "./playground-core.mjs";
 
   // Install command switcher
@@ -1051,6 +1131,7 @@
   const pg = await mountPlayground({
     kento,
     highlights,
+    diffView,
     presetBaseUrl: "./dist/presets/",
     initialPreset: "dtcg",
     elements: {

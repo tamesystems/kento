@@ -6,6 +6,7 @@
     "build": "node ./scripts/build.mjs"
   },
   "dependencies": {
-    "@pierre/highlights": "latest"
+    "@pierre/highlights": "latest",
+    "diff": "^9.0.0"
   }
 }
