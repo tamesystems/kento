@@ -162,12 +162,90 @@ pub(crate) const CATALOG_JS: &str = r#"
           </div>
         </div>`;
     }
-    if (tok.bezierSvg) {
+    if (tok.type === "gradient") {
+      return `
+        <div class="inspector-preview-card">
+          <div class="inspector-swatch"><div style="background:${escHtml(tok.cssValue)}"></div></div>
+          <div style="padding:10px 14px;border-top:1px solid var(--border);font-family:var(--mono);font-size:11.5px;color:var(--muted);word-break:break-word">${escHtml(tok.cssValue)}</div>
+        </div>`;
+    }
+    if (tok.type === "duration" || tok.type === "cubicBezier" || tok.type === "transition") {
+      const durMs = Math.max(1, Number(tok.durationMs != null ? tok.durationMs : 900));
+      const delayMs = Math.max(0, Number(tok.delayMs != null ? tok.delayMs : 0));
+      const ease = tok.timingFunction || (tok.type === "duration" ? "linear" : "ease-in-out");
+      const showCompare = tok.type === "cubicBezier" || tok.type === "transition";
+      const curveHtml = tok.bezierSvg
+        ? `<div class="inspector-curve-wrap">${tok.bezierSvg}</div>`
+        : "";
+      const laneLabel = tok.type === "duration" ? `${durMs}ms` : escHtml(ease);
+      const compareHtml = showCompare
+        ? `<div class="motion-lane">
+             <div class="motion-lane-head"><span>Linear reference</span><span>${durMs}ms</span></div>
+             <div class="motion-stage-track motion-stage-track-ghost">
+               <span class="motion-ghost-dot" id="insp-motion-ghost"></span>
+             </div>
+           </div>`
+        : "";
+      return `
+        <div class="inspector-preview-card">
+          <div class="motion-stage" id="insp-motion-stage" data-motion-kind="${escHtml(tok.type)}" data-dur="${durMs}" data-delay="${delayMs}" data-ease="${escHtml(ease)}">
+            ${curveHtml}
+            <div class="motion-lanes" id="insp-motion-lanes" title="Click to replay animation">
+              <div class="motion-lane">
+                <div class="motion-lane-head"><span>Token preview</span><span>${laneLabel}</span></div>
+                <div class="motion-stage-track" id="insp-motion-track">
+                  <span class="motion-live-fill" id="insp-motion-fill"></span>
+                  <span class="motion-live-dot" id="insp-motion-dot"></span>
+                </div>
+              </div>
+              ${compareHtml}
+            </div>
+            <div class="motion-controls">
+              <span class="motion-spec">${escHtml(tok.cssValue)}</span>
+              <button type="button" class="replay-btn" id="insp-motion-replay">▶ Replay</button>
+            </div>
+          </div>
+        </div>`;
+    }
+    if (tok.type === "number") {
+      const numVal = tok.numberValue != null ? tok.numberValue : Number(tok.cssValue);
+      if (tok.numberKind === "lineHeight" && Number.isFinite(numVal)) {
+        return `
+          <div class="inspector-preview-card">
+            <div class="inspector-preview-stage" style="align-items:stretch">
+              <div class="lh-specimen-box">
+                <p style="line-height:${numVal}">Design tokens align spacing, rhythm, and typographic cadence across every platform.</p>
+              </div>
+              <div style="font-family:var(--mono);font-size:11.5px;color:var(--muted);text-align:center">line-height: ${escHtml(tok.cssValue)}</div>
+            </div>
+          </div>`;
+      }
+      if (tok.numberKind === "opacity" && Number.isFinite(numVal)) {
+        const pct = Math.round(Math.max(0, Math.min(1, numVal)) * 100);
+        return `
+          <div class="inspector-preview-card">
+            <div class="inspector-swatch"><div style="background:var(--accent);opacity:${numVal}"></div></div>
+            <div style="padding:10px 14px;border-top:1px solid var(--border);font-family:var(--mono);font-size:11.5px;color:var(--muted);text-align:center">${pct}% opacity (${escHtml(tok.cssValue)})</div>
+          </div>`;
+      }
+      if (tok.numberKind === "zIndex") {
+        return `
+          <div class="inspector-preview-card">
+            <div class="inspector-preview-stage">
+              <div class="z-stack" aria-hidden="true">
+                <div class="z-layer z-layer-1">base</div>
+                <div class="z-layer z-layer-2">surface</div>
+                <div class="z-layer z-layer-3">z: ${escHtml(tok.cssValue)}</div>
+              </div>
+              <div style="font-family:var(--mono);font-size:11.5px;color:var(--muted)">z-index: ${escHtml(tok.cssValue)}</div>
+            </div>
+          </div>`;
+      }
       return `
         <div class="inspector-preview-card">
           <div class="inspector-preview-stage">
-            ${tok.bezierSvg}
-            <div style="font-family:var(--mono);font-size:11.5px;color:var(--muted)">${escHtml(tok.cssValue)}</div>
+            <div class="num-hero">${escHtml(tok.cssValue)}</div>
+            <div style="font-family:var(--mono);font-size:11.5px;color:var(--muted)">unitless number</div>
           </div>
         </div>`;
     }
@@ -177,6 +255,69 @@ pub(crate) const CATALOG_JS: &str = r#"
           <code style="font-family:var(--mono);font-size:13px">${escHtml(tok.cssValue)}</code>
         </div>
       </div>`;
+  }
+
+  function wireMotionStage() {
+    const stage = document.getElementById("insp-motion-stage");
+    const track = document.getElementById("insp-motion-track");
+    const dot = document.getElementById("insp-motion-dot");
+    if (!stage || !track || !dot) return;
+    const fill = document.getElementById("insp-motion-fill");
+    const ghost = document.getElementById("insp-motion-ghost");
+    const replayBtn = document.getElementById("insp-motion-replay");
+    const lanes = document.getElementById("insp-motion-lanes");
+
+    const dur = Math.max(1, Number(stage.dataset.dur || 600));
+    const delay = Math.max(0, Number(stage.dataset.delay || 0));
+    const ease = stage.dataset.ease || "ease-in-out";
+
+    let toEnd = true;
+    function play(resetFirst) {
+      const travel = Math.max(24, track.clientWidth - dot.offsetWidth - 10);
+      const ghostTravel = ghost ? Math.max(24, track.clientWidth - ghost.offsetWidth - 10) : travel;
+      if (resetFirst) {
+        dot.style.transition = "none";
+        dot.style.transform = "translateX(0px)";
+        if (fill) {
+          fill.style.transition = "none";
+          fill.style.width = "0px";
+        }
+        if (ghost) {
+          ghost.style.transition = "none";
+          ghost.style.transform = "translateX(0px)";
+        }
+        // Force layout reflow so the browser restarts the transition cleanly
+        void dot.offsetWidth;
+        toEnd = true;
+      }
+      const targetX = toEnd ? travel : 0;
+      const ghostX = toEnd ? ghostTravel : 0;
+      const fillW = toEnd ? track.clientWidth : 0;
+      requestAnimationFrame(() => {
+        dot.style.transition = `transform ${dur}ms ${ease} ${delay}ms`;
+        dot.style.transform = `translateX(${targetX}px)`;
+        if (fill) {
+          fill.style.transition = `width ${dur}ms ${ease} ${delay}ms`;
+          fill.style.width = `${fillW}px`;
+        }
+        if (ghost) {
+          ghost.style.transition = `transform ${dur}ms linear ${delay}ms`;
+          ghost.style.transform = `translateX(${ghostX}px)`;
+        }
+      });
+      toEnd = !toEnd;
+    }
+
+    if (replayBtn) {
+      replayBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        play(true);
+      });
+    }
+    if (lanes) {
+      lanes.addEventListener("click", () => play(true));
+    }
+    requestAnimationFrame(() => play(true));
   }
 
   function renderInspector(path, openDrawer) {
@@ -329,6 +470,7 @@ pub(crate) const CATALOG_JS: &str = r#"
     }
 
     if (openDrawer) inspector.classList.add("open");
+    wireMotionStage();
   }
 
   function selectAndScrollToToken(path) {

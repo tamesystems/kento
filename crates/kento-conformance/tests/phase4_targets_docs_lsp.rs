@@ -353,3 +353,93 @@ fn lsp_server_never_panics_and_preserves_request_ids() {
     })
     .check();
 }
+
+#[test]
+fn docs_catalog_renders_animated_motion_and_semantic_number_previews() {
+    let dir = std::env::temp_dir().join(format!("kento-docs-motion-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("kento.toml"),
+        r#"[project]
+name = "motion-preview-test"
+sources = ["tokens.json"]
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("tokens.json"),
+        r#"{
+  "animation": {
+    "duration": {
+      "$type": "duration",
+      "fast": { "$value": { "value": 150, "unit": "ms" } },
+      "slow": { "$value": { "value": 500, "unit": "ms" } }
+    },
+    "easing": {
+      "$type": "cubicBezier",
+      "easeIn": { "$value": [0.4, 0, 1, 1] }
+    },
+    "enter": {
+      "$type": "transition",
+      "$value": {
+        "duration": { "value": 250, "unit": "ms" },
+        "delay": { "value": 50, "unit": "ms" },
+        "timingFunction": [0, 0, 0.2, 1]
+      }
+    }
+  },
+  "font": {
+    "lineHeight": {
+      "$type": "number",
+      "body": { "$value": 1.5 }
+    }
+  },
+  "opacity": {
+    "$type": "number",
+    "disabled": { "$value": 0.4 }
+  },
+  "zIndex": {
+    "$type": "number",
+    "dialog": { "$value": 1050 }
+  },
+  "scale": {
+    "$type": "number",
+    "golden": { "$value": 1.618 }
+  }
+}"#,
+    )
+    .unwrap();
+
+    let config = Config::load(&dir.join("kento.toml")).unwrap();
+    let check = check_project(&config, &dir, &BTreeMap::new()).unwrap();
+    assert_eq!(check.error_count(), 0);
+
+    let html = render_html_catalog(
+        &config.project.name,
+        &check.graph,
+        &check.resolved,
+        &check.active_contexts,
+    );
+
+    // Animated motion previews in rows + interactive Inspector replay stage
+    assert!(html.contains("class=\"motion-inline\""));
+    assert!(html.contains("--motion-dur:150ms"));
+    assert!(html.contains("class=\"bezier-inline\""));
+    assert!(html.contains("--motion-ease:cubic-bezier(0.4, 0, 1, 1)"));
+    assert!(html.contains("\"durationMs\":150.0"));
+    assert!(html.contains("\"timingFunction\":\"cubic-bezier(0.4, 0, 1, 1)\""));
+    assert!(html.contains("insp-motion-replay"));
+    assert!(html.contains("Linear reference"));
+
+    // Semantic number previews (no mystery dot fallback)
+    assert!(html.contains("class=\"lh-preview\""));
+    assert!(html.contains("\"numberKind\":\"lineHeight\""));
+    assert!(html.contains("\"numberKind\":\"opacity\""));
+    assert!(html.contains("class=\"z-preview\""));
+    assert!(html.contains("\"numberKind\":\"zIndex\""));
+    assert!(html.contains("class=\"num-pill\""));
+    assert!(!html.contains("<span class=\"badge\">·</span>"));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

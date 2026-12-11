@@ -125,6 +125,16 @@ struct InspectorToken {
     specimen_style: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     bezier_svg: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    duration_ms: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    delay_ms: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    timing_function: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    number_value: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    number_kind: Option<String>,
     alias_chain: Vec<String>,
     dependents: Vec<String>,
     snippets: BTreeMap<String, String>,
@@ -580,17 +590,87 @@ fn render_inline_preview(tok: &InspectorToken) -> String {
                 html_escape(style)
             )
         }
-        "cubicBezier" | "transition" => tok
-            .bezier_svg
-            .clone()
-            .unwrap_or_else(|| "<span class=\"badge\">~</span>".to_owned()),
-        "duration" => {
-            let pct = tok.dimension_px.unwrap_or(40.0).clamp(10.0, 100.0);
+        "cubicBezier" | "transition" => {
+            let svg = tok
+                .bezier_svg
+                .clone()
+                .unwrap_or_else(|| "<span class=\"num-pill\">~</span>".to_owned());
+            let dur_ms = tok.duration_ms.unwrap_or(700.0).max(1.0);
+            let delay_ms = tok.delay_ms.unwrap_or(0.0).max(0.0);
+            let ease = tok.timing_function.as_deref().unwrap_or("ease-in-out");
+            let safe_ease = html_escape(ease);
             format!(
-                "<div class=\"duration-track\"><div class=\"duration-fill\" style=\"width:{pct:.0}%\"></div></div>"
+                "<div class=\"bezier-inline\" style=\"--motion-dur:{dur_ms:.0}ms;--motion-delay:{delay_ms:.0}ms;--motion-ease:{safe_ease}\" title=\"Hover row to preview {safe_val}\">\
+                 {svg}\
+                 <div class=\"motion-rail motion-rail-sm\"><span class=\"motion-dot\"></span></div>\
+                 </div>"
             )
         }
-        _ => "<span class=\"badge\">·</span>".to_owned(),
+        "duration" => {
+            let pct = tok.dimension_px.unwrap_or(40.0).clamp(10.0, 100.0);
+            let dur_ms = tok.duration_ms.unwrap_or(200.0).max(1.0);
+            format!(
+                "<div class=\"motion-inline\" style=\"--motion-dur:{dur_ms:.0}ms;--motion-delay:0ms;--motion-ease:linear\" title=\"Hover row to preview {safe_val}\">\
+                 <div class=\"motion-rail\"><span class=\"motion-fill\" style=\"width:{pct:.0}%\"></span><span class=\"motion-dot\"></span></div>\
+                 </div>"
+            )
+        }
+        "number" => render_number_inline_preview(tok, &safe_val),
+        _ => format!("<span class=\"num-pill\" title=\"{safe_val}\">{safe_val}</span>"),
+    }
+}
+
+fn render_number_inline_preview(tok: &InspectorToken, safe_val: &str) -> String {
+    let val = tok.number_value.unwrap_or(0.0);
+    match tok.number_kind.as_deref() {
+        Some("lineHeight") => {
+            // Map line-height ratio (typically 1.0..2.2) to a clear visual bar gap (2px..7px)
+            let gap = ((val - 0.9) * 4.5).clamp(1.5, 7.5);
+            format!(
+                "<div class=\"lh-preview\" style=\"gap:{gap:.1}px\" title=\"Line height {safe_val}\">\
+                 <span style=\"width:78%\"></span><span style=\"width:100%\"></span><span style=\"width:62%\"></span>\
+                 </div>"
+            )
+        }
+        Some("opacity") => {
+            let alpha = val.clamp(0.0, 1.0);
+            format!(
+                "<div class=\"mini-swatch\" title=\"Opacity {safe_val}\"><span style=\"background:var(--accent);opacity:{alpha:.3}\"></span></div>"
+            )
+        }
+        Some("zIndex") => format!(
+            "<div class=\"z-preview\" title=\"z-index {safe_val}\">\
+             <svg width=\"14\" height=\"14\" viewBox=\"0 0 16 16\" fill=\"none\" aria-hidden=\"true\">\
+               <path d=\"M8 2.2 14 5.5 8 8.8 2 5.5 8 2.2Z\" fill=\"var(--accent)\" fill-opacity=\"0.28\" stroke=\"var(--accent)\" stroke-width=\"1.2\" stroke-linejoin=\"round\"/>\
+               <path d=\"M2.5 8.6 8 11.6 13.5 8.6\" stroke=\"currentColor\" stroke-opacity=\"0.55\" stroke-width=\"1.2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>\
+               <path d=\"M2.5 11.4 8 14.3 13.5 11.4\" stroke=\"currentColor\" stroke-opacity=\"0.35\" stroke-width=\"1.2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>\
+             </svg>\
+             <span>{safe_val}</span>\
+             </div>"
+        ),
+        _ => format!("<span class=\"num-pill\" title=\"{safe_val}\">{safe_val}</span>"),
+    }
+}
+
+fn classify_number_kind(path: &str, value: f64) -> &'static str {
+    let lower = path.to_ascii_lowercase();
+    if lower.contains("lineheight")
+        || lower.contains("line-height")
+        || lower.contains("line_height")
+        || lower.contains("leading")
+    {
+        "lineHeight"
+    } else if (lower.contains("opacity") || lower.contains("alpha")) && (0.0..=1.0).contains(&value)
+    {
+        "opacity"
+    } else if lower.contains("zindex")
+        || lower.contains("z-index")
+        || lower.contains("z_index")
+        || lower.starts_with("z.")
+    {
+        "zIndex"
+    } else {
+        "number"
     }
 }
 
@@ -697,6 +777,34 @@ fn build_inspector_token(
         _ => None,
     };
 
+    let (duration_ms, delay_ms, timing_function) = match &tok.typed {
+        Some(TypedValue::Duration(d)) => {
+            (Some(crate::react_native::duration_to_ms(*d)), None, None)
+        }
+        Some(TypedValue::CubicBezier([x1, y1, x2, y2])) => (
+            None,
+            None,
+            Some(format!("cubic-bezier({x1}, {y1}, {x2}, {y2})")),
+        ),
+        Some(TypedValue::Transition(t)) => {
+            let [x1, y1, x2, y2] = t.timing_function;
+            (
+                Some(crate::react_native::duration_to_ms(t.duration)),
+                Some(crate::react_native::duration_to_ms(t.delay)),
+                Some(format!("cubic-bezier({x1}, {y1}, {x2}, {y2})")),
+            )
+        }
+        _ => (None, None, None),
+    };
+
+    let (number_value, number_kind) = match &tok.typed {
+        Some(TypedValue::Number(n)) => (
+            Some(*n),
+            Some(classify_number_kind(path.as_str(), *n).to_owned()),
+        ),
+        _ => (None, None),
+    };
+
     let dependents: Vec<String> = graph
         .transitive_dependents(path)
         .into_iter()
@@ -720,6 +828,11 @@ fn build_inspector_token(
         dimension_px,
         specimen_style,
         bezier_svg,
+        duration_ms,
+        delay_ms,
+        timing_function,
+        number_value,
+        number_kind,
         alias_chain: tok
             .alias_chain
             .iter()
