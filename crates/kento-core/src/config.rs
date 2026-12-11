@@ -148,9 +148,7 @@ impl Config {
                     output: PathBuf::from("dist/css/tokens.css"),
                     preserve_references: true,
                     contexts: true,
-                    sha256: None,
-                    layer: None,
-                    rem_base: default_rem_base(),
+                    ..TargetConfig::default()
                 },
             ),
             (
@@ -158,11 +156,7 @@ impl Config {
                 TargetConfig {
                     plugin: "typescript".to_owned(),
                     output: PathBuf::from("dist/typescript/tokens.ts"),
-                    preserve_references: false,
-                    contexts: false,
-                    sha256: None,
-                    layer: None,
-                    rem_base: default_rem_base(),
+                    ..TargetConfig::default()
                 },
             ),
             (
@@ -170,11 +164,7 @@ impl Config {
                 TargetConfig {
                     plugin: "json".to_owned(),
                     output: PathBuf::from("dist/json/tokens.resolved.json"),
-                    preserve_references: false,
-                    contexts: false,
-                    sha256: None,
-                    layer: None,
-                    rem_base: default_rem_base(),
+                    ..TargetConfig::default()
                 },
             ),
         ])
@@ -191,8 +181,7 @@ impl Config {
             targets: Self::default_targets(),
             validation: ValidationConfig {
                 strict: true,
-                plugins: Vec::new(),
-                checksums: BTreeMap::new(),
+                ..ValidationConfig::default()
             },
             tests: TestsConfig::default(),
         }
@@ -319,6 +308,7 @@ fn default_spec() -> String {
 
 /// `[targets.<name>]` section of `kento.toml`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[allow(clippy::struct_excessive_bools)]
 pub struct TargetConfig {
     pub plugin: String,
     pub output: PathBuf,
@@ -337,10 +327,83 @@ pub struct TargetConfig {
     /// Root font size used to convert rem values for native and Figma targets.
     #[serde(default = "default_rem_base")]
     pub rem_base: f64,
+    /// Optional glob patterns restricting which token paths are emitted by this target.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub include: Vec<String>,
+    /// Optional glob patterns excluding matching token paths from this target.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub exclude: Vec<String>,
+    /// Optional prefix prepended to emitted token names (e.g. `"ds"` -> `--ds-color-primary`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prefix: Option<String>,
+    /// Optional leading path prefix stripped from emitted token names (e.g. `"semantic."`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub strip_prefix: Option<String>,
+    /// When true, splits output into one file per top-level token group (`color.css`, `spacing.css`, ...).
+    #[serde(default)]
+    pub split_by_group: bool,
+    /// Custom CSS selectors for modifier contexts (e.g. `"theme=dark" = "@media (prefers-color-scheme: dark)"`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub mode_selectors: BTreeMap<String, String>,
+    /// When true on CSS/Tailwind targets, emits sRGB gamut-mapped fallbacks in `:root`
+    /// plus `@supports (color: ...)` progressive enhancement overrides for wide-gamut colors.
+    #[serde(default)]
+    pub gamut_fallbacks: bool,
+}
+
+impl Default for TargetConfig {
+    fn default() -> Self {
+        Self {
+            plugin: String::new(),
+            output: PathBuf::new(),
+            preserve_references: false,
+            contexts: false,
+            sha256: None,
+            layer: None,
+            rem_base: default_rem_base(),
+            include: Vec::new(),
+            exclude: Vec::new(),
+            prefix: None,
+            strip_prefix: None,
+            split_by_group: false,
+            mode_selectors: BTreeMap::new(),
+            gamut_fallbacks: false,
+        }
+    }
 }
 
 const fn default_rem_base() -> f64 {
     16.0
+}
+
+/// Naming convention enforced by `[validation.rules] naming_case`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum NamingCase {
+    KebabCase,
+    CamelCase,
+    SnakeCase,
+    Lowercase,
+}
+
+/// Configurable built-in lint rules under `[validation.rules]` in `kento.toml`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct LintRulesConfig {
+    /// Glob patterns of token paths that must include a non-empty `$description`.
+    #[serde(default)]
+    pub require_description: Vec<String>,
+    /// Optional naming convention enforced on every path segment (excluding `$root`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub naming_case: Option<NamingCase>,
+    /// Glob patterns of semantic/component layers where raw literal values are forbidden (must be aliases).
+    #[serde(default)]
+    pub no_raw_values_in: Vec<String>,
+    /// Optional allow-list of DTCG color spaces (e.g. `["oklch", "srgb"]`).
+    #[serde(default)]
+    pub allowed_color_spaces: Vec<String>,
+    /// Optional maximum alias hop depth before emitting a warning.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_alias_depth: Option<usize>,
 }
 
 /// `[validation]` section of `kento.toml`.
@@ -354,6 +417,9 @@ pub struct ValidationConfig {
     /// Optional map of validator plugin path -> expected SHA-256 hex digest.
     #[serde(default)]
     pub checksums: BTreeMap<String, String>,
+    /// Configurable built-in design system lint rules.
+    #[serde(default)]
+    pub rules: LintRulesConfig,
 }
 
 /// `[tests]` section of `kento.toml` for declarative `kento test` assertions.

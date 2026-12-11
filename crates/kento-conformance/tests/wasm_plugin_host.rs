@@ -155,17 +155,12 @@ fn executes_real_compiled_scss_wasm_plugin_through_kento_compiler() {
             TargetConfig {
                 plugin: wasm_path.to_string_lossy().into_owned(),
                 output: PathBuf::from("dist/scss/_tokens.scss"),
-                preserve_references: false,
-                contexts: false,
-                sha256: None,
-                layer: None,
-                rem_base: 16.0,
+                ..TargetConfig::default()
             },
         )]),
         validation: ValidationConfig {
             strict: true,
-            plugins: Vec::new(),
-            checksums: BTreeMap::new(),
+            ..ValidationConfig::default()
         },
         tests: TestsConfig::default(),
     };
@@ -220,7 +215,7 @@ fn executes_real_compiled_naming_policy_wasm_validator_through_project_lints() {
         validation: ValidationConfig {
             strict: true,
             plugins: vec![wasm_path],
-            checksums: BTreeMap::new(),
+            ..ValidationConfig::default()
         },
         tests: TestsConfig::default(),
     };

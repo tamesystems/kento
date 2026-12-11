@@ -3,6 +3,7 @@
 
 pub mod diff;
 pub mod docs;
+pub mod filter;
 pub mod format;
 pub mod interop;
 pub mod kotlin;
@@ -22,6 +23,10 @@ pub use diff::{
 pub use docs::{
     DocsGenerator, html_escape, render_html_catalog, render_multi_context_html_catalog,
 };
+pub use filter::{
+    filter_resolved, glob_match, matches_target_filters, split_by_top_level_group,
+    split_output_path, transform_token_path_str,
+};
 pub use format::{canonicalize_json, format_dtcg_str};
 pub use interop::{
     FigmaGenerator, ImportedProject, InteropError, export_figma_variables, import_figma_variables,
@@ -29,7 +34,8 @@ pub use interop::{
 };
 pub use kotlin::KotlinGenerator;
 pub use lint::{
-    DeprecatedReferenceValidator, UnusedPrimitiveValidator, run_default_lints, run_project_lints,
+    DeprecatedReferenceValidator, UnusedPrimitiveValidator, run_configured_lint_rules,
+    run_default_lints, run_project_lints,
 };
 pub use react_native::ReactNativeGenerator;
 pub use report::{render_diff_markdown, render_lint_markdown, render_test_markdown};
@@ -278,76 +284,112 @@ pub fn generate_targets(
         let mut resolved_target = target.clone();
         resolved_target.output = base_dir.join(&target.output);
 
-        let ctx = GenerateContext {
-            graph: &check.graph,
-            resolved: &check.resolved,
-            target: &resolved_target,
-        };
+        let filtered = filter::filter_resolved(&check.resolved, &resolved_target);
 
-        let files = match target.plugin.as_str() {
-            "css" | "tailwind" | "tailwindcss" => {
-                if target.contexts
-                    && let Some((resolver_path, doc)) =
-                        config.project.resolver.as_ref().and_then(|rel| {
-                            let path = base_dir.join(rel);
-                            ResolverDocument::load(&path).ok().map(|doc| (path, doc))
-                        })
-                {
-                    vec![generate_context_stylesheet(
-                        &ctx,
-                        &doc,
-                        &check.active_contexts,
-                        |inputs| {
-                            resolve_document_file(&resolver_path, inputs, config.validation.strict)
-                        },
-                    )]
-                } else if target.plugin == "css" {
-                    CssGenerator.generate(&ctx)?
-                } else {
-                    TailwindGenerator.generate(&ctx)?
-                }
+        if resolved_target.split_by_group {
+            let ext = fallback_ext_for_plugin(&resolved_target.plugin);
+            for (group, group_tokens) in filter::split_by_top_level_group(&filtered) {
+                let mut group_target = resolved_target.clone();
+                group_target.output =
+                    filter::split_output_path(&resolved_target.output, &group, ext);
+                let ctx = GenerateContext {
+                    graph: &check.graph,
+                    resolved: &group_tokens,
+                    target: &group_target,
+                };
+                outputs.extend(dispatch_target(config, check, base_dir, &ctx)?);
             }
-            "json" => JsonGenerator.generate(&ctx)?,
-            "typescript" => TypeScriptGenerator.generate(&ctx)?,
-            "swift" | "swiftui" => SwiftGenerator.generate(&ctx)?,
-            "kotlin" | "compose" => KotlinGenerator.generate(&ctx)?,
-            "docs" | "documentation" | "html" => DocsGenerator.generate(&ctx)?,
-            "figma" | "figma-variables" => {
-                if target.contexts
-                    && let Some(resolver_rel) = &config.project.resolver
-                {
-                    let resolver_path = base_dir.join(resolver_rel);
-                    generate_multi_context_figma(
-                        &ctx,
-                        &resolver_path,
-                        &check.active_contexts,
-                        config.validation.strict,
-                    )?
-                } else {
-                    FigmaGenerator.generate(&ctx)?
-                }
-            }
-            "react-native" | "react-native-stylesheet" => {
-                if target.contexts
-                    && let Some(resolver_rel) = &config.project.resolver
-                {
-                    let resolver_path = base_dir.join(resolver_rel);
-                    generate_multi_context_rn(
-                        &ctx,
-                        &resolver_path,
-                        &check.active_contexts,
-                        config.validation.strict,
-                    )?
-                } else {
-                    ReactNativeGenerator.generate(&ctx)?
-                }
-            }
-            other => generate_external_or_err(other, base_dir, &ctx)?,
-        };
-        outputs.extend(files);
+        } else {
+            let ctx = GenerateContext {
+                graph: &check.graph,
+                resolved: &filtered,
+                target: &resolved_target,
+            };
+            outputs.extend(dispatch_target(config, check, base_dir, &ctx)?);
+        }
     }
 
     Ok(outputs)
+}
+
+fn fallback_ext_for_plugin(plugin: &str) -> &'static str {
+    match plugin {
+        "css" | "tailwind" | "tailwindcss" => "css",
+        "typescript" | "react-native" | "react-native-stylesheet" => "ts",
+        "swift" | "swiftui" => "swift",
+        "kotlin" | "compose" => "kt",
+        "docs" | "documentation" | "html" => "html",
+        _ => "json",
+    }
+}
+
+fn dispatch_target(
+    config: &Config,
+    check: &CheckOutput,
+    base_dir: &Path,
+    ctx: &GenerateContext<'_>,
+) -> Result<Vec<GeneratedFile>, CompileError> {
+    let target = ctx.target;
+    match target.plugin.as_str() {
+        "css" | "tailwind" | "tailwindcss" => {
+            if target.contexts
+                && let Some((resolver_path, doc)) =
+                    config.project.resolver.as_ref().and_then(|rel| {
+                        let path = base_dir.join(rel);
+                        ResolverDocument::load(&path).ok().map(|doc| (path, doc))
+                    })
+            {
+                Ok(vec![generate_context_stylesheet(
+                    ctx,
+                    &doc,
+                    &check.active_contexts,
+                    |inputs| {
+                        resolve_document_file(&resolver_path, inputs, config.validation.strict)
+                    },
+                )])
+            } else if target.plugin == "css" {
+                Ok(CssGenerator.generate(ctx)?)
+            } else {
+                Ok(TailwindGenerator.generate(ctx)?)
+            }
+        }
+        "json" => Ok(JsonGenerator.generate(ctx)?),
+        "typescript" => Ok(TypeScriptGenerator.generate(ctx)?),
+        "swift" | "swiftui" => Ok(SwiftGenerator.generate(ctx)?),
+        "kotlin" | "compose" => Ok(KotlinGenerator.generate(ctx)?),
+        "docs" | "documentation" | "html" => Ok(DocsGenerator.generate(ctx)?),
+        "figma" | "figma-variables" => {
+            if target.contexts
+                && let Some(resolver_rel) = &config.project.resolver
+            {
+                let resolver_path = base_dir.join(resolver_rel);
+                generate_multi_context_figma(
+                    ctx,
+                    &resolver_path,
+                    &check.active_contexts,
+                    config.validation.strict,
+                )
+            } else {
+                Ok(FigmaGenerator.generate(ctx)?)
+            }
+        }
+        "react-native" | "react-native-stylesheet" => {
+            if target.contexts
+                && let Some(resolver_rel) = &config.project.resolver
+            {
+                let resolver_path = base_dir.join(resolver_rel);
+                generate_multi_context_rn(
+                    ctx,
+                    &resolver_path,
+                    &check.active_contexts,
+                    config.validation.strict,
+                )
+            } else {
+                Ok(ReactNativeGenerator.generate(ctx)?)
+            }
+        }
+        other => generate_external_or_err(other, base_dir, ctx),
+    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -435,9 +477,11 @@ pub fn generate_context_stylesheet(
                 continue;
             }
 
+            let filtered_override =
+                filter::filter_resolved(&run.resolution.tokens, base_ctx.target);
             let override_ctx = GenerateContext {
                 graph: &run.graph,
-                resolved: &run.resolution.tokens,
+                resolved: &filtered_override,
                 target: base_ctx.target,
             };
             let override_entries = entries(&override_ctx);
@@ -448,11 +492,19 @@ pub fn generate_context_stylesheet(
                 .collect();
 
             if !diffs.is_empty() {
-                let _ = writeln!(contents, "\n[data-{mod_name}=\"{ctx_name}\"] {{");
-                for (var_name, css_val) in diffs {
-                    let _ = writeln!(contents, "  {var_name}: {css_val};");
+                let selector = resolve_mode_selector(base_ctx.target, &mod_name, ctx_name);
+                write_selector_block(&mut contents, &selector, &diffs);
+
+                if base_ctx.target.gamut_fallbacks {
+                    let wide_entries = collect_wide_gamut_entries(&override_ctx);
+                    let wide_diffs: Vec<(String, String)> = wide_entries
+                        .into_iter()
+                        .filter(|(k, _)| diffs.iter().any(|(dk, _)| *dk == k))
+                        .collect();
+                    if !wide_diffs.is_empty() {
+                        write_supports_wide_gamut_block(&mut contents, &selector, &wide_diffs);
+                    }
                 }
-                contents.push_str("}\n");
             }
         }
     }
@@ -608,7 +660,122 @@ fn render_css(ctx: &GenerateContext<'_>) -> String {
     }
 
     buf.push_str("}\n");
+
+    if ctx.target.gamut_fallbacks {
+        let wide = collect_wide_gamut_entries(ctx);
+        if !wide.is_empty() {
+            write_supports_wide_gamut_block(&mut buf, ":root", &wide);
+        }
+    }
+
     buf
+}
+
+fn resolve_mode_selector(
+    target: &kento_core::TargetConfig,
+    mod_name: &str,
+    ctx_name: &str,
+) -> String {
+    let full_key = format!("{mod_name}={ctx_name}");
+    target
+        .mode_selectors
+        .get(&full_key)
+        .or_else(|| target.mode_selectors.get(ctx_name))
+        .cloned()
+        .unwrap_or_else(|| format!("[data-{mod_name}=\"{ctx_name}\"]"))
+}
+
+fn write_selector_block(buf: &mut String, selector: &str, entries: &[(&String, &String)]) {
+    let trimmed = selector.trim();
+    if trimmed.starts_with("@media")
+        || trimmed.starts_with("@container")
+        || trimmed.starts_with("@supports")
+    {
+        let _ = writeln!(buf, "\n{trimmed} {{");
+        buf.push_str("  :root {\n");
+        for (var_name, css_val) in entries {
+            let _ = writeln!(buf, "    {var_name}: {css_val};");
+        }
+        buf.push_str("  }\n}\n");
+    } else {
+        let _ = writeln!(buf, "\n{trimmed} {{");
+        for (var_name, css_val) in entries {
+            let _ = writeln!(buf, "  {var_name}: {css_val};");
+        }
+        buf.push_str("}\n");
+    }
+}
+
+pub(crate) fn is_wide_gamut_color(color: &kento_color::ColorValue) -> bool {
+    !matches!(
+        color.color_space,
+        kento_color::ColorSpace::Srgb | kento_color::ColorSpace::Hsl | kento_color::ColorSpace::Hwb
+    )
+}
+
+pub(crate) fn format_srgb_fallback(color: &kento_color::ColorValue) -> String {
+    if (color.alpha - 1.0).abs() < f64::EPSILON
+        && let Ok(hex) = color.to_hex()
+    {
+        return hex;
+    }
+    if let Ok([r, g, b]) = color.to_srgb_gamut_mapped() {
+        let r8 = (r * 255.0).round();
+        let g8 = (g * 255.0).round();
+        let b8 = (b * 255.0).round();
+        return format!("rgb({r8:.0} {g8:.0} {b8:.0} / {})", color.alpha);
+    }
+    color.to_css()
+}
+
+pub(crate) fn collect_wide_gamut_entries(ctx: &GenerateContext<'_>) -> Vec<(String, String)> {
+    let is_tailwind = ctx.target.plugin == "tailwind" || ctx.target.plugin == "tailwindcss";
+    let mut out = Vec::new();
+    for (path, resolved) in ctx.resolved {
+        // Skip alias references that are preserved as `var(...)` in the same emitted set.
+        if ctx.target.preserve_references
+            && let Some(node) = ctx.graph.get(path)
+            && let TokenValue::Alias(alias_target) = &node.value
+            && ctx.resolved.contains_key(alias_target)
+        {
+            continue;
+        }
+        if let Some(TypedValue::Color(c)) = &resolved.typed
+            && is_wide_gamut_color(c)
+        {
+            let var_name = if is_tailwind {
+                tailwind::to_tailwind_var_for_target(path, resolved.token_type, ctx.target)
+            } else {
+                to_css_var_for_target(path, ctx.target)
+            };
+            out.push((var_name, c.to_css()));
+        }
+    }
+    out
+}
+
+pub(crate) fn write_supports_wide_gamut_block(
+    buf: &mut String,
+    selector: &str,
+    entries: &[(String, String)],
+) {
+    let trimmed = selector.trim();
+    buf.push_str("\n@supports (color: oklch(0 0 0)) {\n");
+    if trimmed.starts_with("@media") || trimmed.starts_with("@container") {
+        let _ = writeln!(buf, "  {trimmed} {{");
+        buf.push_str("    :root {\n");
+        for (var_name, css_val) in entries {
+            let _ = writeln!(buf, "      {var_name}: {css_val};");
+        }
+        buf.push_str("    }\n  }\n");
+    } else {
+        let _ = writeln!(buf, "  {trimmed} {{");
+        for (var_name, css_val) in entries {
+            let _ = writeln!(buf, "    {var_name}: {css_val};");
+        }
+        buf.push_str("  }\n");
+    }
+    buf.push_str("}\n");
 }
 
 fn stylesheet_file(ctx: &GenerateContext<'_>, contents: String) -> GeneratedFile {
@@ -636,12 +803,18 @@ fn stylesheet_file(ctx: &GenerateContext<'_>, contents: String) -> GeneratedFile
 fn render_css_entries(ctx: &GenerateContext<'_>) -> BTreeMap<String, String> {
     let mut entries = BTreeMap::new();
     for (path, resolved) in ctx.resolved {
-        let var_name = to_css_var(path);
+        let var_name = to_css_var_for_target(path, ctx.target);
         let css_val = if ctx.target.preserve_references
             && let Some(node) = ctx.graph.get(path)
             && let TokenValue::Alias(alias_target) = &node.value
+            && ctx.resolved.contains_key(alias_target)
         {
-            format!("var({})", to_css_var(alias_target))
+            format!("var({})", to_css_var_for_target(alias_target, ctx.target))
+        } else if ctx.target.gamut_fallbacks
+            && let Some(TypedValue::Color(c)) = &resolved.typed
+            && is_wide_gamut_color(c)
+        {
+            format_srgb_fallback(c)
         } else {
             format_css_value(resolved)
         };
@@ -676,6 +849,11 @@ pub(crate) fn to_css_var(path: &TokenPath) -> String {
     let raw = path.as_str();
     let trimmed = raw.strip_suffix(".$root").unwrap_or(raw);
     format!("--{}", trimmed.replace('.', "-"))
+}
+
+pub(crate) fn to_css_var_for_target(path: &TokenPath, target: &kento_core::TargetConfig) -> String {
+    let transformed = filter::transform_token_path_str(path, target);
+    format!("--{}", transformed.replace('.', "-"))
 }
 
 fn format_font_family(ff: &FontFamilyValue) -> String {

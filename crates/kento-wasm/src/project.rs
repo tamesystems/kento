@@ -5,8 +5,9 @@ use kento_compiler::interop::export_figma_variables_with_base;
 use kento_compiler::{
     CssGenerator, DeprecatedReferenceValidator, DocsGenerator, FigmaGenerator, JsonGenerator,
     KotlinGenerator, ReactNativeGenerator, SwiftGenerator, TailwindGenerator, TestCaseResult,
-    TestReport, TypeScriptGenerator, diff_snapshots, generate_context_stylesheet, react_native,
-    run_default_lints,
+    TestReport, TypeScriptGenerator, diff_snapshots, filter_resolved, generate_context_stylesheet,
+    react_native, run_configured_lint_rules, run_default_lints, split_by_top_level_group,
+    split_output_path,
 };
 use kento_core::{
     Config, Diagnostic, DiagnosticCode, Severity, TokenDeprecation, TokenGraph, TokenPath,
@@ -304,19 +305,48 @@ pub fn build_project_json(manifest_toml: &str, files_json: &str, contexts_json: 
     let mut diagnostics = out.diagnostics;
 
     for target in out.config.targets.values() {
-        let ctx = GenerateContext {
-            graph: &out.graph,
-            resolved: &out.resolved,
-            target,
-        };
-        generate_virtual_target(
-            &ctx,
-            &out.config,
-            &vfs,
-            &out.active_contexts,
-            &mut generated,
-            &mut diagnostics,
-        );
+        let filtered = filter_resolved(&out.resolved, target);
+        if target.split_by_group {
+            let ext = match target.plugin.as_str() {
+                "css" | "tailwind" | "tailwindcss" => "css",
+                "typescript" | "react-native" | "react-native-stylesheet" => "ts",
+                "swift" | "swiftui" => "swift",
+                "kotlin" | "compose" => "kt",
+                "docs" | "documentation" | "html" => "html",
+                _ => "json",
+            };
+            for (group, group_tokens) in split_by_top_level_group(&filtered) {
+                let mut group_target = target.clone();
+                group_target.output = split_output_path(&target.output, &group, ext);
+                let ctx = GenerateContext {
+                    graph: &out.graph,
+                    resolved: &group_tokens,
+                    target: &group_target,
+                };
+                generate_virtual_target(
+                    &ctx,
+                    &out.config,
+                    &vfs,
+                    &out.active_contexts,
+                    &mut generated,
+                    &mut diagnostics,
+                );
+            }
+        } else {
+            let ctx = GenerateContext {
+                graph: &out.graph,
+                resolved: &filtered,
+                target,
+            };
+            generate_virtual_target(
+                &ctx,
+                &out.config,
+                &vfs,
+                &out.active_contexts,
+                &mut generated,
+                &mut diagnostics,
+            );
+        }
     }
 
     let ok = !diagnostics.iter().any(|d| d.severity == Severity::Error);
@@ -621,6 +651,11 @@ pub fn lint_project_json(manifest_toml: &str, files_json: &str, contexts_json: &
 
     let mut all = out.diagnostics;
     all.extend(run_default_lints(&out.graph, &out.resolved));
+    all.extend(run_configured_lint_rules(
+        &out.config.validation.rules,
+        &out.graph,
+        &out.resolved,
+    ));
 
     let errors = all.iter().filter(|d| d.severity == Severity::Error).count();
     let warnings = all

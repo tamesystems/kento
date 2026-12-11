@@ -321,11 +321,8 @@ fn wasm_plugin_checksum_pinning_verifies_and_rejects_tampering() {
             TargetConfig {
                 plugin: wasm_file.to_string_lossy().into_owned(),
                 output: PathBuf::from("dist/out.txt"),
-                preserve_references: false,
-                contexts: false,
                 sha256: Some("deadbeef".to_owned()),
-                layer: None,
-                rem_base: 16.0,
+                ..TargetConfig::default()
             },
         )]),
         validation: ValidationConfig {
@@ -335,6 +332,7 @@ fn wasm_plugin_checksum_pinning_verifies_and_rejects_tampering() {
                 wasm_file.to_string_lossy().into_owned(),
                 "deadbeef".to_owned(),
             )]),
+            ..ValidationConfig::default()
         },
         tests: TestsConfig::default(),
     };

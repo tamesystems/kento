@@ -534,7 +534,10 @@ function main() {
     if (!source || !inputPath) {
       throw new Error("Usage: kento import <figma|tokens-studio> <input.json> [--out <dir>]");
     }
-    const raw = readFileSync(resolve(inputPath), "utf8");
+    const raw =
+      inputPath === "-"
+        ? readFileSync(0, "utf8")
+        : readFileSync(resolve(inputPath), "utf8");
     const imported =
       source === "figma"
         ? importFigma(raw)

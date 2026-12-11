@@ -5,7 +5,7 @@
 
 use kento_compiler::load_snapshot;
 use kento_core::{Diagnostic, Severity, TokenGraph, TokenPath, TokenType};
-use kento_parser::parse_str;
+use kento_parser::{index_json_key_spans, parse_str};
 use kento_resolver::{ResolvedToken, resolve_graph};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -367,9 +367,18 @@ fn to_lsp_diagnostic(diag: &Diagnostic, text: &str) -> Value {
         Severity::Info => 3,
     };
     let range = diag
-        .token_path
-        .as_deref()
-        .and_then(|p| find_token_range(text, p))
+        .span
+        .map(|sp| {
+            json!({
+                "start": { "line": sp.line.saturating_sub(1), "character": sp.column.saturating_sub(1) },
+                "end": { "line": sp.end_line.saturating_sub(1), "character": sp.end_column.saturating_sub(1) }
+            })
+        })
+        .or_else(|| {
+            diag.token_path
+                .as_deref()
+                .and_then(|p| find_token_range(text, p))
+        })
         .unwrap_or_else(|| {
             json!({
                 "start": { "line": 0, "character": 0 },
@@ -419,8 +428,16 @@ fn extract_alias_prefix(text: &str, line: u64, character: u64) -> Option<String>
     }
 }
 
-/// Best-effort locator finding the line/character range of a token's leaf key in JSON text.
+/// Locates the exact 0-based LSP line/character range of a token path using Kento's JSON span
+/// indexer, falling back to leaf-key search if needed.
 fn find_token_range(text: &str, token_path: &str) -> Option<Value> {
+    let spans = index_json_key_spans(text);
+    if let Some(sp) = spans.get(token_path) {
+        return Some(json!({
+            "start": { "line": sp.line.saturating_sub(1), "character": sp.column.saturating_sub(1) },
+            "end": { "line": sp.end_line.saturating_sub(1), "character": sp.end_column.saturating_sub(1) }
+        }));
+    }
     let leaf = token_path.rsplit('.').next()?;
     let needle = format!("\"{leaf}\"");
     for (line_idx, line) in text.lines().enumerate() {

@@ -115,6 +115,7 @@ fn build_graph_from_specs(specs: &[TokenSpec]) -> TokenGraph {
             deprecated: None,
             extensions: BTreeMap::new(),
             source: None,
+            span: None,
         });
     }
     graph

@@ -120,10 +120,7 @@ fn generates_tailwind_swift_kotlin_and_html_docs_from_example_project() {
         plugin: "tailwind".to_owned(),
         output: PathBuf::from("tokens.tailwind.css"),
         preserve_references: true,
-        contexts: false,
-        sha256: None,
-        layer: None,
-        rem_base: 16.0,
+        ..TargetConfig::default()
     };
     let tw_files = TailwindGenerator
         .generate(&GenerateContext {
@@ -143,11 +140,7 @@ fn generates_tailwind_swift_kotlin_and_html_docs_from_example_project() {
     let sw_target = TargetConfig {
         plugin: "swift".to_owned(),
         output: PathBuf::from("KentoTokens.swift"),
-        preserve_references: false,
-        contexts: false,
-        sha256: None,
-        layer: None,
-        rem_base: 16.0,
+        ..TargetConfig::default()
     };
     let sw_files = SwiftGenerator
         .generate(&GenerateContext {
@@ -168,11 +161,7 @@ fn generates_tailwind_swift_kotlin_and_html_docs_from_example_project() {
     let kt_target = TargetConfig {
         plugin: "kotlin".to_owned(),
         output: PathBuf::from("KentoTokens.kt"),
-        preserve_references: false,
-        contexts: false,
-        sha256: None,
-        layer: None,
-        rem_base: 16.0,
+        ..TargetConfig::default()
     };
     let kt_files = KotlinGenerator
         .generate(&GenerateContext {

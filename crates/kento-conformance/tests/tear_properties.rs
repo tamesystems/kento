@@ -210,6 +210,7 @@ fn token_graph_bidirectional_edge_symmetry_and_closure() {
                 deprecated: None,
                 extensions: BTreeMap::new(),
                 source: None,
+                span: None,
             });
 
             // Check bidirectional invariant after EVERY mutation (including overwrites!).
@@ -369,6 +370,7 @@ fn resolve_graph_terminates_and_classifies_all_topologies() {
                 deprecated: None,
                 extensions: BTreeMap::new(),
                 source: None,
+                span: None,
             });
         }
 

@@ -45,6 +45,7 @@ pub enum DiagnosticCode {
     DeprecatedReference,
     UnusedToken,
     LowContrast,
+    PolicyViolation,
     PluginRule,
 }
 
@@ -71,9 +72,31 @@ impl fmt::Display for DiagnosticCode {
             Self::DeprecatedReference => "K401",
             Self::UnusedToken => "K402",
             Self::LowContrast => "K403",
+            Self::PolicyViolation => "K404",
             Self::PluginRule => "K500",
         };
         f.write_str(code)
+    }
+}
+
+/// 1-based source location span within a design token JSON document.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SourceSpan {
+    pub line: usize,
+    pub column: usize,
+    pub end_line: usize,
+    pub end_column: usize,
+}
+
+impl SourceSpan {
+    #[must_use]
+    pub const fn point(line: usize, column: usize) -> Self {
+        Self {
+            line,
+            column,
+            end_line: line,
+            end_column: column,
+        }
     }
 }
 
@@ -85,6 +108,8 @@ pub struct Diagnostic {
     pub message: String,
     pub token_path: Option<String>,
     pub source: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub span: Option<SourceSpan>,
 }
 
 impl Diagnostic {
@@ -96,6 +121,7 @@ impl Diagnostic {
             message: message.into(),
             token_path: None,
             source: None,
+            span: None,
         }
     }
 
@@ -107,6 +133,7 @@ impl Diagnostic {
             message: message.into(),
             token_path: None,
             source: None,
+            span: None,
         }
     }
 
@@ -121,6 +148,12 @@ impl Diagnostic {
         self.source = Some(source.into());
         self
     }
+
+    #[must_use]
+    pub const fn with_span(mut self, span: SourceSpan) -> Self {
+        self.span = Some(span);
+        self
+    }
 }
 
 impl fmt::Display for Diagnostic {
@@ -129,8 +162,17 @@ impl fmt::Display for Diagnostic {
         if let Some(path) = &self.token_path {
             write!(f, " (token: {path})")?;
         }
-        if let Some(src) = &self.source {
-            write!(f, " [{}]", src.display())?;
+        match (&self.source, self.span) {
+            (Some(src), Some(sp)) => {
+                write!(f, " [{}:{}:{}]", src.display(), sp.line, sp.column)?;
+            }
+            (Some(src), None) => {
+                write!(f, " [{}]", src.display())?;
+            }
+            (None, Some(sp)) => {
+                write!(f, " [{}:{}]", sp.line, sp.column)?;
+            }
+            (None, None) => {}
         }
         Ok(())
     }

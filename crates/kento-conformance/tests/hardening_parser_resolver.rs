@@ -246,6 +246,7 @@ fn bounds_preparsed_json_merge_and_resolution_depth() {
         deprecated: None,
         extensions: BTreeMap::new(),
         source: None,
+        span: None,
     });
     let resolved = resolve_graph(&graph, false);
     assert!(has_code(

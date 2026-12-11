@@ -171,11 +171,8 @@ fn generate_dimensions(document: &Value, configured_base: f64) -> [String; 4] {
         let target = TargetConfig {
             plugin: generator.name().to_owned(),
             output: "tokens.out".into(),
-            preserve_references: false,
-            contexts: false,
-            sha256: None,
-            layer: None,
             rem_base: configured_base,
+            ..TargetConfig::default()
         };
         generator
             .generate(&GenerateContext {

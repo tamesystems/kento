@@ -75,6 +75,9 @@ pub fn resolve_graph(graph: &TokenGraph, strict_types: bool) -> ResolutionResult
             if let Some(src) = &node.source {
                 diag = diag.with_source(src);
             }
+            if let Some(span) = node.span {
+                diag = diag.with_span(span);
+            }
             result.diagnostics.push(diag);
         }
 
@@ -90,6 +93,9 @@ pub fn resolve_graph(graph: &TokenGraph, strict_types: bool) -> ResolutionResult
                     let mut diag = Diagnostic::error(code, err_msg).with_token_path(path.as_str());
                     if let Some(src) = &node.source {
                         diag = diag.with_source(src);
+                    }
+                    if let Some(span) = node.span {
+                        diag = diag.with_span(span);
                     }
                     result.diagnostics.push(diag);
                     None
@@ -135,6 +141,9 @@ impl ValueResolver<'_> {
             Diagnostic::error(code, message).with_token_path(self.root.path.as_str());
         if let Some(source) = &self.root.source {
             diagnostic = diagnostic.with_source(source);
+        }
+        if let Some(span) = self.root.span {
+            diagnostic = diagnostic.with_span(span);
         }
         self.diagnostics.push(diagnostic);
     }

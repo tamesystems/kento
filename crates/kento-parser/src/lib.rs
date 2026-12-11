@@ -1,12 +1,14 @@
 //! DTCG 2025.10 Format parser for JSON design token documents.
 
 pub mod extends;
+pub mod spans;
 pub mod validate;
 
 use extends::exceeds_json_depth;
 pub use extends::{
     expand_extends, merge_token_documents, merge_token_documents_checked, resolve_json_pointer,
 };
+pub use spans::index_json_key_spans;
 pub use validate::validate_typed_value;
 
 use kento_core::token::parse_inline_ref;
@@ -48,7 +50,8 @@ pub fn parse_str_into(
             let mut diag = Diagnostic::error(
                 DiagnosticCode::InvalidJson,
                 format!("invalid JSON document: {err}"),
-            );
+            )
+            .with_span(kento_core::SourceSpan::point(err.line(), err.column()));
             if let Some(src) = source {
                 diag = diag.with_source(src);
             }
@@ -57,7 +60,36 @@ pub fn parse_str_into(
         }
     };
 
+    let spans = index_json_key_spans(input);
+    let diag_start = diagnostics.len();
     parse_value_into(&mut root, source, graph, diagnostics);
+
+    // Attach exact source spans to parsed nodes and diagnostics.
+    let updated_nodes: Vec<TokenNode> = graph
+        .iter()
+        .filter_map(|(path, node)| {
+            if node.span.is_none()
+                && let Some(&span) = spans.get(path.as_str())
+            {
+                let mut cloned = node.clone();
+                cloned.span = Some(span);
+                return Some(cloned);
+            }
+            None
+        })
+        .collect();
+    for node in updated_nodes {
+        graph.insert(node);
+    }
+
+    for diag in &mut diagnostics[diag_start..] {
+        if diag.span.is_none()
+            && let Some(tp) = diag.token_path.as_deref()
+            && let Some(&span) = spans.get(tp)
+        {
+            diag.span = Some(span);
+        }
+    }
 }
 
 /// Parses an already-deserialized (and optionally pre-merged) DTCG JSON [`Value`]
@@ -254,6 +286,7 @@ fn parse_token(
         deprecated,
         extensions,
         source: source.cloned(),
+        span: None,
     };
 
     if graph.insert(node).is_some() {

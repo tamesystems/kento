@@ -287,4 +287,6 @@ pub struct TokenNode {
     pub deprecated: Option<TokenDeprecation>,
     pub extensions: BTreeMap<String, Value>,
     pub source: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub span: Option<crate::SourceSpan>,
 }

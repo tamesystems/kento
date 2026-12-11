@@ -1,7 +1,10 @@
 //! Built-in Tailwind CSS v4 `@theme` target generator (`plugin = "tailwind"`).
 
-use crate::{format_css_value, stylesheet_file};
-use kento_core::{TokenPath, TokenType, TokenValue};
+use crate::{
+    collect_wide_gamut_entries, filter, format_css_value, format_srgb_fallback,
+    is_wide_gamut_color, stylesheet_file, write_supports_wide_gamut_block,
+};
+use kento_core::{TargetConfig, TokenPath, TokenType, TokenValue, TypedValue};
 use kento_plugin::{GenerateContext, GeneratedFile, Generator, PluginError};
 use kento_resolver::ResolvedToken;
 use std::collections::BTreeMap;
@@ -28,6 +31,12 @@ pub(crate) fn render_tailwind(ctx: &GenerateContext<'_>) -> String {
         let _ = writeln!(buf, "  {var_name}: {val};");
     }
     buf.push_str("}\n");
+    if ctx.target.gamut_fallbacks {
+        let wide = collect_wide_gamut_entries(ctx);
+        if !wide.is_empty() {
+            write_supports_wide_gamut_block(&mut buf, ":root", &wide);
+        }
+    }
     buf
 }
 
@@ -89,21 +98,50 @@ pub fn to_tailwind_var(path: &TokenPath, token_type: Option<TokenType>) -> Strin
     }
 }
 
+/// Maps a DTCG token path + type to its Tailwind CSS v4 custom property name, applying
+/// `strip_prefix` and `prefix` from `target`.
+#[must_use]
+pub fn to_tailwind_var_for_target(
+    path: &TokenPath,
+    token_type: Option<TokenType>,
+    target: &TargetConfig,
+) -> String {
+    if target.prefix.is_none() && target.strip_prefix.is_none() {
+        return to_tailwind_var(path, token_type);
+    }
+    let transformed = filter::transform_token_path_str(path, target);
+    let slug = |s: &str| s.replace('.', "-");
+    match token_type {
+        Some(TokenType::Color) => format!("--color-{}", slug(&transformed)),
+        Some(TokenType::Dimension) => format!("--spacing-{}", slug(&transformed)),
+        _ => format!("--{}", slug(&transformed)),
+    }
+}
+
 /// Renders deterministic `tailwind_var -> value` map for a resolved token graph.
 #[must_use]
 pub fn render_tailwind_entries(ctx: &GenerateContext<'_>) -> BTreeMap<String, String> {
     let mut entries = BTreeMap::new();
     for (path, resolved) in ctx.resolved {
-        let var_name = to_tailwind_var(path, resolved.token_type);
+        let var_name = to_tailwind_var_for_target(path, resolved.token_type, ctx.target);
         let val = if ctx.target.preserve_references
             && let Some(node) = ctx.graph.get(path)
             && let TokenValue::Alias(alias_target) = &node.value
+            && ctx.resolved.contains_key(alias_target)
         {
             let target_type = ctx
                 .resolved
                 .get(alias_target)
                 .and_then(|t: &ResolvedToken| t.token_type);
-            format!("var({})", to_tailwind_var(alias_target, target_type))
+            format!(
+                "var({})",
+                to_tailwind_var_for_target(alias_target, target_type, ctx.target)
+            )
+        } else if ctx.target.gamut_fallbacks
+            && let Some(TypedValue::Color(c)) = &resolved.typed
+            && is_wide_gamut_color(c)
+        {
+            format_srgb_fallback(c)
         } else {
             format_css_value(resolved)
         };

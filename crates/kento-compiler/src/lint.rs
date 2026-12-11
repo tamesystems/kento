@@ -1,6 +1,10 @@
 //! Built-in design system lint validators implementing [`kento_plugin::Validator`].
 
-use kento_core::{Diagnostic, DiagnosticCode, Severity, TokenDeprecation, TokenGraph, TokenPath};
+use crate::filter::glob_match;
+use kento_core::{
+    Diagnostic, DiagnosticCode, LintRulesConfig, NamingCase, Severity, TokenDeprecation,
+    TokenGraph, TokenPath, TokenValue, TypedValue,
+};
 use kento_plugin::Validator;
 use kento_resolver::ResolvedToken;
 use std::collections::BTreeMap;
@@ -45,6 +49,9 @@ impl Validator for DeprecatedReferenceValidator {
                     if let Some(src) = &token.source {
                         diag = diag.with_source(src);
                     }
+                    if let Some(span) = graph.get(path).and_then(|n| n.span) {
+                        diag = diag.with_span(span);
+                    }
                     diagnostics.push(diag);
                 }
             }
@@ -86,6 +93,7 @@ impl Validator for UnusedPrimitiveValidator {
                     ),
                     token_path: Some(path.as_str().to_owned()),
                     source: token.source.clone(),
+                    span: graph.get(path).and_then(|n| n.span),
                 };
                 if let Some(src) = &token.source {
                     diag = diag.with_source(src);
@@ -113,8 +121,142 @@ pub fn run_default_lints(
     diagnostics
 }
 
-/// Runs built-in lint validators plus any external `.wasm` validators configured in
-/// `[validation] plugins = [...]` of `kento.toml`.
+/// Evaluates configurable built-in design system policy rules from `[validation.rules]`.
+#[must_use]
+pub fn run_configured_lint_rules(
+    rules: &LintRulesConfig,
+    graph: &TokenGraph,
+    resolved: &BTreeMap<TokenPath, ResolvedToken>,
+) -> Vec<Diagnostic> {
+    let mut diagnostics = Vec::new();
+
+    for (path, token) in resolved {
+        let raw_path = path.as_str();
+        let node = graph.get(path);
+        let span = node.and_then(|n| n.span);
+
+        let make_warning = |message: String| {
+            let mut diag = Diagnostic::warning(DiagnosticCode::PolicyViolation, message)
+                .with_token_path(raw_path);
+            if let Some(src) = &token.source {
+                diag = diag.with_source(src);
+            }
+            if let Some(sp) = span {
+                diag = diag.with_span(sp);
+            }
+            diag
+        };
+
+        // 1. require_description
+        if !rules.require_description.is_empty()
+            && rules
+                .require_description
+                .iter()
+                .any(|g| glob_match(g, raw_path))
+            && token
+                .description
+                .as_deref()
+                .is_none_or(|d| d.trim().is_empty())
+        {
+            diagnostics.push(make_warning(format!(
+                "token '{raw_path}' is missing a required $description"
+            )));
+        }
+
+        // 2. naming_case
+        if let Some(case) = rules.naming_case {
+            for seg in raw_path.split('.') {
+                if seg == "$root" || seg.is_empty() {
+                    continue;
+                }
+                if !matches_naming_case(seg, case) {
+                    diagnostics.push(make_warning(format!(
+                        "token '{raw_path}' segment '{seg}' violates configured naming_case ({case:?})"
+                    )));
+                    break;
+                }
+            }
+        }
+
+        // 3. no_raw_values_in (semantic layers must alias primitives)
+        if !rules.no_raw_values_in.is_empty()
+            && rules
+                .no_raw_values_in
+                .iter()
+                .any(|g| glob_match(g, raw_path))
+            && let Some(n) = node
+            && matches!(n.value, TokenValue::Raw(_))
+            && graph
+                .dependencies_of(path)
+                .is_none_or(std::collections::BTreeSet::is_empty)
+        {
+            diagnostics.push(make_warning(format!(
+                "token '{raw_path}' must reference an alias instead of a raw literal value"
+            )));
+        }
+
+        // 4. allowed_color_spaces
+        if !rules.allowed_color_spaces.is_empty()
+            && let Some(TypedValue::Color(c)) = &token.typed
+        {
+            let space = c.color_space.as_str();
+            if !rules
+                .allowed_color_spaces
+                .iter()
+                .any(|allowed| allowed.eq_ignore_ascii_case(space))
+            {
+                diagnostics.push(make_warning(format!(
+                    "color token '{raw_path}' uses disallowed colorSpace '{space}' (allowed: {})",
+                    rules.allowed_color_spaces.join(", ")
+                )));
+            }
+        }
+
+        // 5. max_alias_depth
+        if let Some(max_depth) = rules.max_alias_depth
+            && token.alias_chain.len() > max_depth
+        {
+            diagnostics.push(make_warning(format!(
+                "token '{raw_path}' alias chain depth ({}) exceeds max_alias_depth ({max_depth})",
+                token.alias_chain.len()
+            )));
+        }
+    }
+
+    diagnostics
+}
+
+fn matches_naming_case(seg: &str, case: NamingCase) -> bool {
+    match case {
+        NamingCase::KebabCase => {
+            !seg.starts_with('-')
+                && !seg.ends_with('-')
+                && !seg.contains("--")
+                && seg
+                    .chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+        }
+        NamingCase::SnakeCase => {
+            !seg.starts_with('_')
+                && !seg.ends_with('_')
+                && !seg.contains("__")
+                && seg
+                    .chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+        }
+        NamingCase::CamelCase => {
+            let mut chars = seg.chars();
+            let first_ok = chars
+                .next()
+                .is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit());
+            first_ok && chars.all(|c| c.is_ascii_alphanumeric())
+        }
+        NamingCase::Lowercase => !seg.chars().any(char::is_uppercase),
+    }
+}
+
+/// Runs built-in lint validators, configurable `[validation.rules]`, plus any external `.wasm`
+/// validators configured in `[validation] plugins = [...]` of `kento.toml`.
 #[must_use]
 pub fn run_project_lints(
     config: &kento_core::Config,
@@ -122,16 +264,21 @@ pub fn run_project_lints(
     graph: &TokenGraph,
     resolved: &BTreeMap<TokenPath, ResolvedToken>,
 ) -> Vec<Diagnostic> {
+    let mut diagnostics = run_default_lints(graph, resolved);
+    diagnostics.extend(run_configured_lint_rules(
+        &config.validation.rules,
+        graph,
+        resolved,
+    ));
+
     #[cfg(target_arch = "wasm32")]
     {
-        let _ = (config, base_dir);
-        run_default_lints(graph, resolved)
+        let _ = base_dir;
+        diagnostics
     }
 
     #[cfg(not(target_arch = "wasm32"))]
     {
-        let mut diagnostics = run_default_lints(graph, resolved);
-
         for raw_path in &config.validation.plugins {
             let raw_str = raw_path.to_string_lossy();
             let (path_part, inline_sha256) = kento_plugin_wasm::split_plugin_checksum(&raw_str);

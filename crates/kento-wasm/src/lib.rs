@@ -137,10 +137,7 @@ pub fn compile_css_json(tokens_json: &str, preserve_references: bool) -> String 
         plugin: "css".to_owned(),
         output: PathBuf::from("tokens.css"),
         preserve_references,
-        contexts: false,
-        sha256: None,
-        layer: None,
-        rem_base: 16.0,
+        ..TargetConfig::default()
     };
     let ctx = GenerateContext {
         graph: &parsed.graph,
@@ -183,11 +180,7 @@ pub fn compile_typescript_json(tokens_json: &str) -> String {
     let target = TargetConfig {
         plugin: "typescript".to_owned(),
         output: PathBuf::from("tokens.ts"),
-        preserve_references: false,
-        contexts: false,
-        sha256: None,
-        layer: None,
-        rem_base: 16.0,
+        ..TargetConfig::default()
     };
     let ctx = GenerateContext {
         graph: &parsed.graph,
@@ -377,10 +370,7 @@ fn compile_single_target<G: Generator>(
         plugin: plugin.to_owned(),
         output: PathBuf::from(output_name),
         preserve_references,
-        contexts: false,
-        sha256: None,
-        layer: None,
-        rem_base: 16.0,
+        ..TargetConfig::default()
     };
     let ctx = GenerateContext {
         graph: &parsed.graph,

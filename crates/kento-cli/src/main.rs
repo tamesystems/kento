@@ -517,8 +517,33 @@ fn run_check(manifest: Option<&Path>, contexts: &[String], format: OutputFormat)
             print!("{}", render_lint_markdown(&output.diagnostics));
         }
         OutputFormat::Text => {
+            let in_gh = std::env::var("GITHUB_ACTIONS").is_ok_and(|v| v == "true");
             for diag in &output.diagnostics {
                 eprintln!("{diag}");
+                if in_gh && let Some(src) = &diag.source {
+                    let level = match diag.severity {
+                        Severity::Error => "error",
+                        Severity::Warning => "warning",
+                        Severity::Info => "notice",
+                    };
+                    if let Some(sp) = diag.span {
+                        println!(
+                            "::{level} file={},line={},col={}::[{}] {}",
+                            src.display(),
+                            sp.line,
+                            sp.column,
+                            diag.code,
+                            diag.message
+                        );
+                    } else {
+                        println!(
+                            "::{level} file={}::[{}] {}",
+                            src.display(),
+                            diag.code,
+                            diag.message
+                        );
+                    }
+                }
             }
             println!("Loaded {} token document(s)", output.loaded_files);
             if !output.active_contexts.is_empty() {
@@ -1163,11 +1188,23 @@ fn run_test(manifest: Option<&Path>, contexts: &[String], format: OutputFormat) 
 }
 
 fn run_import(source: ImportSource, input: &Path, out_dir: &Path) -> ExitCode {
-    let raw = match std::fs::read_to_string(input) {
-        Ok(s) => s,
-        Err(err) => {
-            eprintln!("error: failed to read '{}': {err}", input.display());
-            return ExitCode::FAILURE;
+    let raw = if input == Path::new("-") {
+        use std::io::Read as _;
+        let mut buf = String::new();
+        match std::io::stdin().read_to_string(&mut buf) {
+            Ok(_) => buf,
+            Err(err) => {
+                eprintln!("error: failed to read stdin: {err}");
+                return ExitCode::FAILURE;
+            }
+        }
+    } else {
+        match std::fs::read_to_string(input) {
+            Ok(s) => s,
+            Err(err) => {
+                eprintln!("error: failed to read '{}': {err}", input.display());
+                return ExitCode::FAILURE;
+            }
         }
     };
 
