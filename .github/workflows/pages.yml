@@ -43,6 +43,9 @@ jobs:
       - name: Build WASM bundle
         run: npm --prefix packages/kento run build:wasm
 
+      - name: Install playground dependencies (@pierre/highlights)
+        run: npm --prefix apps/playground install --no-audit --no-fund
+
       - name: Build static Playground bundle
         run: node apps/playground/scripts/build.mjs
 

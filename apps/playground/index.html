@@ -132,27 +132,6 @@
     padding: 72px 0 52px;
     border-bottom: 1px solid var(--border);
   }
-  .eyebrow {
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-    font-family: var(--mono);
-    font-size: 11.5px;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-    color: var(--muted);
-    padding: 5px 12px;
-    border-radius: 999px;
-    border: 1px solid var(--border-strong);
-    background: var(--surface);
-    margin-bottom: 22px;
-  }
-  .eyebrow-dot {
-    width: 7px;
-    height: 7px;
-    border-radius: 2px;
-    background: var(--vermilion);
-  }
   .hero h1 {
     margin: 0 0 18px;
     font-size: clamp(38px, 5.6vw, 64px);
@@ -257,14 +236,6 @@
     justify-content: space-between;
     gap: 16px;
     margin-bottom: 28px;
-  }
-  .section-kicker {
-    font-family: var(--mono);
-    font-size: 11.5px;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-    color: var(--vermilion);
-    margin-bottom: 8px;
   }
   .section-head h2 {
     margin: 0;
@@ -376,13 +347,21 @@
   }
   .pg-tabs { display: flex; flex-wrap: nowrap; gap: 4px; overflow-x: auto; }
   .pg-tabs button { padding: 4px 8px; font-size: 11.5px; white-space: nowrap; }
-  .pg-pane textarea,
-  .pg-pane pre {
+  .editor-wrap {
+    position: relative;
     flex: 1;
+    min-height: 0;
+    background: var(--bg);
+    overflow: hidden;
+  }
+  .editor-highlight,
+  .editor-wrap textarea {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
     margin: 0;
     padding: 14px;
-    background: var(--bg);
-    color: var(--fg);
     border: none;
     outline: none;
     resize: none;
@@ -390,6 +369,55 @@
     font-family: var(--mono);
     font-size: 12px;
     line-height: 1.55;
+    tab-size: 2;
+    white-space: pre;
+  }
+  .editor-highlight {
+    pointer-events: none;
+    background: var(--bg);
+    color: var(--fg);
+  }
+  .editor-wrap textarea {
+    background: transparent;
+    color: var(--fg);
+    caret-color: var(--vermilion);
+  }
+  .editor-wrap textarea.has-highlight {
+    color: transparent;
+    -webkit-text-fill-color: transparent;
+  }
+  .editor-wrap textarea.has-highlight::selection {
+    background: rgba(59, 130, 246, 0.35);
+    color: transparent;
+    -webkit-text-fill-color: transparent;
+  }
+  .code-output {
+    flex: 1;
+    min-height: 0;
+    margin: 0;
+    padding: 14px;
+    background: var(--bg);
+    color: var(--fg);
+    overflow: auto;
+    font-family: var(--mono);
+    font-size: 12px;
+    line-height: 1.55;
+    white-space: pre;
+  }
+  .editor-highlight pre.highlights,
+  .code-output pre.highlights {
+    margin: 0 !important;
+    padding: 0 !important;
+    background: transparent !important;
+    font: inherit !important;
+    line-height: inherit !important;
+    white-space: pre !important;
+    overflow: visible !important;
+  }
+  .editor-highlight pre.highlights code,
+  .code-output pre.highlights code {
+    font: inherit !important;
+    line-height: inherit !important;
   }
   .pg-pane iframe {
     flex: 1;
@@ -514,13 +542,6 @@
     flex-direction: column;
     gap: 10px;
   }
-  .feature-tag {
-    font-family: var(--mono);
-    font-size: 11px;
-    color: var(--vermilion);
-    text-transform: uppercase;
-    letter-spacing: 0.07em;
-  }
   .feature-card h3 {
     margin: 0;
     font-size: 16.5px;
@@ -602,10 +623,6 @@
   <!-- HERO -->
   <section class="hero grid-backdrop">
     <div class="container">
-      <div class="eyebrow">
-        <span class="eyebrow-dot"></span>
-        <span>DTCG 2025.10 · Rust + WebAssembly · Open Source</span>
-      </div>
       <h1>Design tokens, <span class="accent">locked in registration.</span></h1>
       <p class="hero-lead">
         A specification-first design token compiler in Rust and WebAssembly.
@@ -657,7 +674,6 @@
     <div class="container">
       <div class="section-head">
         <div>
-          <div class="section-kicker">01 · Interactive WebAssembly Compiler</div>
           <h2>Try Kento live in your browser</h2>
           <p class="section-sub">
             100% client-side Rust compiled to WebAssembly. Load real open-source design systems like Figma SDS or Microsoft Fluent 2, inspect strict DTCG 2025.10 diagnostics, and click <strong>Fix DTCG</strong> to watch Kento auto-upgrade them to zero errors.
@@ -700,7 +716,9 @@
               <span id="input-label">tokens.json (DTCG 2025.10)</span>
               <span id="token-count">0 tokens</span>
             </div>
-            <textarea id="editor" spellcheck="false" aria-label="Token JSON editor">{
+            <div class="editor-wrap">
+              <div id="editor-highlight" class="editor-highlight" aria-hidden="true"><!--PRE_HIGHLIGHT_INPUT--></div>
+              <textarea id="editor" spellcheck="false" aria-label="Token JSON editor">{
   "color": {
     "$type": "color",
     "vermilion": {
@@ -719,6 +737,7 @@
     }
   }
 }</textarea>
+            </div>
             <div id="diags" class="diags">Initializing Kento WebAssembly runtime…</div>
           </div>
 
@@ -736,11 +755,7 @@
               </div>
               <button id="copy-btn" type="button" style="padding:4px 8px;font-size:11.5px">Copy</button>
             </div>
-            <pre id="output">/* Generated by Kento — do not edit manually */
-:root {
-  --color-vermilion: oklch(0.635 0.205 27.5);
-  --color-button-primary-background: var(--color-vermilion);
-}</pre>
+            <div id="output" class="code-output"><!--PRE_HIGHLIGHT_OUTPUT--></div>
             <iframe id="docs-frame" sandbox="allow-scripts" title="Generated HTML Token Catalog"></iframe>
           </div>
         </div>
@@ -753,7 +768,6 @@
     <div class="container">
       <div class="section-head">
         <div>
-          <div class="section-kicker">02 · Verified Performance</div>
           <h2>41–66× faster than Node token compilers</h2>
           <p class="section-sub">
             Median of 7 cold CLI runs on Apple M3 (<code>darwin/arm64</code>), compiling identical DTCG 2025.10 corpora to a single CSS file. Reproduce locally with <code>npm --prefix benchmarks run bench</code>.
@@ -867,39 +881,32 @@
     <div class="container">
       <div class="section-head">
         <div>
-          <div class="section-kicker">03 · Full-Stack Design System Toolchain</div>
           <h2>Everything between Figma and production</h2>
         </div>
       </div>
 
       <div class="features-grid">
         <article class="feature-card">
-          <div class="feature-tag">Color 4 + WCAG</div>
           <h3>All 14 DTCG Color Spaces</h3>
           <p>Native conversions across <code>oklch</code>, <code>display-p3</code>, <code>lab</code>, <code>rec2020</code>, and 10 more spaces — with CSS Color 4 binary-search gamut mapping, <code>@supports</code> fallbacks, and WCAG 2.1 contrast assertions.</p>
         </article>
         <article class="feature-card">
-          <div class="feature-tag">Migration Wedge</div>
           <h3><code>kento fix</code> &amp; <code>--lenient</code></h3>
           <p>Mechanically upgrade shorthand <code>#000</code> fallbacks, legacy hex strings, string/numeric typography quirks, and missing <code>$type</code> into strict DTCG 2025.10 — or compile messy repos today with <code>--lenient</code>.</p>
         </article>
         <article class="feature-card">
-          <div class="feature-tag">Resolver v2025.10</div>
           <h3>Multi-Context Compilation</h3>
           <p>Resolve <code>sets</code>, <code>modifiers</code>, and <code>contexts</code> into CSS <code>mode_selectors</code> (<code>@media</code>, <code>.dark</code>, <code>[data-theme]</code>), Tailwind v4 <code>@theme</code>, Figma modes, and React Native <code>createStyles</code>.</p>
         </article>
         <article class="feature-card">
-          <div class="feature-tag">Sandboxed Plugins</div>
           <h3>Portable <code>.wasm</code> Extensions</h3>
           <p>Extend <code>kento build</code> and <code>kento lint</code> with zero-import, fuel-metered WebAssembly plugins pinned by FIPS SHA-256 checksums. Write zero-<code>unsafe</code> plugins with <code>kento-plugin-sdk</code>.</p>
         </article>
         <article class="feature-card">
-          <div class="feature-tag">CI Governance</div>
           <h3>Diffs, SemVer &amp; Token Tests</h3>
           <p>Compute transitive blast radius and SemVer bumps with <code>kento diff --fail-on-breaking</code>, enforce policy rules under <code>[validation.rules]</code>, and post deduplicated PR comments via <code>tamesystems/kento</code> Action.</p>
         </article>
         <article class="feature-card">
-          <div class="feature-tag">AI + Editors</div>
           <h3>Native MCP &amp; LSP Servers</h3>
           <p>Give coding agents live token search and WCAG checks over stdio with <code>kento mcp</code>, and get exact JSON <code>line:col</code> diagnostics, <code>{alias}</code> autocomplete, and hover previews via <code>kento lsp</code>.</p>
         </article>
@@ -912,7 +919,6 @@
     <div class="container">
       <div class="section-head">
         <div>
-          <div class="section-kicker">04 · Battle-Tested on Real Design Systems</div>
           <h2>Verified against 7 open-source brands (3,981 tokens)</h2>
           <p class="section-sub">
             Vendored verbatim from MIT-licensed <code>terrazzoapp/dtcg-examples</code> and tested on every commit. Click any brand to load it straight into the live WebAssembly playground above.
@@ -1019,6 +1025,7 @@
 
 <script type="module">
   import * as kento from "../../packages/kento/src/index.mjs";
+  import * as highlights from "./highlights.mjs";
   import { mountPlayground } from "./playground-core.mjs";
 
   // Install command switcher
@@ -1043,10 +1050,12 @@
   // Mount live embedded WASM playground
   const pg = await mountPlayground({
     kento,
+    highlights,
     presetBaseUrl: "./dist/presets/",
     initialPreset: "dtcg",
     elements: {
       editor: document.getElementById("editor"),
+      editorHighlight: document.getElementById("editor-highlight"),
       output: document.getElementById("output"),
       docsFrame: document.getElementById("docs-frame"),
       diagsEl: document.getElementById("diags"),

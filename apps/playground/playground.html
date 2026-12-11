@@ -95,12 +95,21 @@
     color: var(--muted);
   }
   .tabs { display: flex; flex-wrap: wrap; gap: 6px; }
-  textarea, pre {
+  .editor-wrap {
+    position: relative;
     flex: 1;
+    min-height: 0;
+    background: var(--bg);
+    overflow: hidden;
+  }
+  .editor-highlight,
+  .editor-wrap textarea {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
     margin: 0;
     padding: 16px;
-    background: var(--bg);
-    color: var(--fg);
     border: none;
     outline: none;
     resize: none;
@@ -108,6 +117,55 @@
     font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
     font-size: 12.5px;
     line-height: 1.55;
+    tab-size: 2;
+    white-space: pre;
+  }
+  .editor-highlight {
+    pointer-events: none;
+    background: var(--bg);
+    color: var(--fg);
+  }
+  .editor-wrap textarea {
+    background: transparent;
+    color: var(--fg);
+    caret-color: var(--accent);
+  }
+  .editor-wrap textarea.has-highlight {
+    color: transparent;
+    -webkit-text-fill-color: transparent;
+  }
+  .editor-wrap textarea.has-highlight::selection {
+    background: rgba(59, 130, 246, 0.35);
+    color: transparent;
+    -webkit-text-fill-color: transparent;
+  }
+  .code-output {
+    flex: 1;
+    min-height: 0;
+    margin: 0;
+    padding: 16px;
+    background: var(--bg);
+    color: var(--fg);
+    overflow: auto;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: 12.5px;
+    line-height: 1.55;
+    white-space: pre;
+  }
+  .editor-highlight pre.highlights,
+  .code-output pre.highlights {
+    margin: 0 !important;
+    padding: 0 !important;
+    background: transparent !important;
+    font: inherit !important;
+    line-height: inherit !important;
+    white-space: pre !important;
+    overflow: visible !important;
+  }
+  .editor-highlight pre.highlights code,
+  .code-output pre.highlights code {
+    font: inherit !important;
+    line-height: inherit !important;
   }
   iframe {
     flex: 1;
@@ -176,7 +234,10 @@
       <span id="input-label">tokens.json (DTCG 2025.10)</span>
       <span id="token-count">0 tokens</span>
     </div>
-    <textarea id="editor" spellcheck="false"></textarea>
+    <div class="editor-wrap">
+      <div id="editor-highlight" class="editor-highlight" aria-hidden="true"></div>
+      <textarea id="editor" spellcheck="false"></textarea>
+    </div>
     <div id="diags" class="diags">Initializing Kento WebAssembly runtime…</div>
   </section>
 
@@ -194,13 +255,14 @@
       </div>
       <button id="copy-btn" type="button">Copy</button>
     </div>
-    <pre id="output"></pre>
+    <div id="output" class="code-output"></div>
     <iframe id="docs-frame" sandbox="allow-scripts"></iframe>
   </section>
 </div>
 
 <script type="module">
   import * as kento from "../../packages/kento/src/index.mjs";
+  import * as highlights from "./highlights.mjs";
   import { mountPlayground } from "./playground-core.mjs";
 
   const params = new URLSearchParams(window.location.search);
@@ -208,10 +270,12 @@
 
   await mountPlayground({
     kento,
+    highlights,
     presetBaseUrl: "./dist/presets/",
     initialPreset,
     elements: {
       editor: document.getElementById("editor"),
+      editorHighlight: document.getElementById("editor-highlight"),
       output: document.getElementById("output"),
       docsFrame: document.getElementById("docs-frame"),
       diagsEl: document.getElementById("diags"),

@@ -10,6 +10,8 @@ examples/real-world/*/dist
 packages/kento/dist
 packages/kento/node_modules
 apps/playground/dist
+apps/playground/node_modules
+apps/playground/package-lock.json
 benchmarks/node_modules
 benchmarks/package-lock.json
 benchmarks/.tmp

@@ -116,12 +116,14 @@ export const STARTER_PRESETS = {
 
 export async function mountPlayground({
   kento,
+  highlights = null,
   presetBaseUrl,
   initialPreset = "dtcg",
   elements,
 }) {
   const {
     editor,
+    editorHighlight = null,
     output,
     docsFrame,
     diagsEl,
@@ -140,6 +142,29 @@ export async function mountPlayground({
   let activeTarget = "css";
   let lastOutput = "";
   let flashNote = "";
+
+  function syncEditorHighlight() {
+    if (!editorHighlight || !highlights) return;
+    // Append a trailing newline when text ends with '\n' so backdrop scroll height matches textarea.
+    const raw = editor.value.endsWith("\n") ? `${editor.value} ` : editor.value;
+    const html = highlights.highlightToHtml(raw, "json");
+    if (html) {
+      editorHighlight.innerHTML = html;
+      editor.classList.add("has-highlight");
+      editorHighlight.scrollTop = editor.scrollTop;
+      editorHighlight.scrollLeft = editor.scrollLeft;
+    }
+  }
+
+  function renderOutputCode(text, target) {
+    const lang = highlights?.TARGET_TO_LANG?.[target];
+    const html = lang ? highlights.highlightToHtml(text, lang) : null;
+    if (html) {
+      output.innerHTML = html;
+    } else {
+      output.textContent = text;
+    }
+  }
 
   function isDtcgMode() {
     return presetEl.value === "dtcg" || presetEl.value.startsWith("brand:");
@@ -165,6 +190,7 @@ export async function mountPlayground({
   }
 
   function compileNow() {
+    syncEditorHighlight();
     const t0 = performance.now();
     const converted = toDtcgSource();
     if (!converted.ok) {
@@ -249,7 +275,7 @@ export async function mountPlayground({
       } else {
         docsFrame.style.display = "none";
         output.style.display = "block";
-        output.textContent = lastOutput;
+        renderOutputCode(lastOutput, activeTarget);
       }
     }
   }
@@ -336,9 +362,18 @@ export async function mountPlayground({
   });
 
   editor.addEventListener("input", compileNow);
+  if (editorHighlight) {
+    editor.addEventListener("scroll", () => {
+      editorHighlight.scrollTop = editor.scrollTop;
+      editorHighlight.scrollLeft = editor.scrollLeft;
+    });
+  }
 
   try {
-    await kento.init();
+    await Promise.all([
+      kento.init(),
+      highlights ? highlights.initHighlights().catch(() => {}) : Promise.resolve(),
+    ]);
     await loadPreset(initialPreset);
   } catch (err) {
     statusEl.textContent = "WASM load failed";
