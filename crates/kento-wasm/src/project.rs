@@ -5,13 +5,13 @@ use kento_compiler::interop::export_figma_variables_with_base;
 use kento_compiler::{
     CssGenerator, DeprecatedReferenceValidator, DocsGenerator, FigmaGenerator, JsonGenerator,
     KotlinGenerator, ReactNativeGenerator, SwiftGenerator, TailwindGenerator, TestCaseResult,
-    TestReport, TypeScriptGenerator, diff_snapshots, filter_resolved, generate_context_stylesheet,
-    react_native, run_configured_lint_rules, run_default_lints, split_by_top_level_group,
-    split_output_path,
+    TestReport, TypeScriptGenerator, diff_snapshots, evaluate_contrast_assertion, filter_resolved,
+    generate_context_stylesheet, react_native, run_configured_lint_rules, run_default_lints,
+    split_by_top_level_group, split_output_path,
 };
 use kento_core::{
     Config, Diagnostic, DiagnosticCode, Severity, TokenDeprecation, TokenGraph, TokenPath,
-    TokenValue, TypedValue,
+    TokenValue,
 };
 use kento_parser::{merge_token_documents, parse_value_into};
 use kento_plugin::{GenerateContext, GeneratedFile, Generator, Validator};
@@ -971,67 +971,7 @@ fn eval_vfs_contrast(
     label: &str,
     snap: &VirtualProjectOutput,
 ) -> TestCaseResult {
-    let base = assertion
-        .name
-        .clone()
-        .unwrap_or_else(|| format!("{} on {}", assertion.foreground, assertion.background));
-    let name = format!("{base} ({label})");
-    let (Ok(fg_p), Ok(bg_p)) = (
-        TokenPath::parse(&assertion.foreground),
-        TokenPath::parse(&assertion.background),
-    ) else {
-        return TestCaseResult {
-            name,
-            kind: "contrast".to_owned(),
-            context: label.to_owned(),
-            passed: false,
-            message: "invalid token path".to_owned(),
-        };
-    };
-    let (Some(fg), Some(bg)) = (snap.resolved.get(&fg_p), snap.resolved.get(&bg_p)) else {
-        return TestCaseResult {
-            name,
-            kind: "contrast".to_owned(),
-            context: label.to_owned(),
-            passed: false,
-            message: "foreground or background token not found".to_owned(),
-        };
-    };
-    let (Some(TypedValue::Color(fc)), Some(TypedValue::Color(bc))) = (&fg.typed, &bg.typed) else {
-        return TestCaseResult {
-            name,
-            kind: "contrast".to_owned(),
-            context: label.to_owned(),
-            passed: false,
-            message: "tokens must resolve to colors".to_owned(),
-        };
-    };
-    match fc.contrast_ratio(bc) {
-        Ok(ratio) => TestCaseResult {
-            name,
-            kind: "contrast".to_owned(),
-            context: label.to_owned(),
-            passed: ratio >= assertion.min_ratio,
-            message: format!(
-                "{ratio:.2}:1 {} {:.2}:1 ({} vs {})",
-                if ratio >= assertion.min_ratio {
-                    ">="
-                } else {
-                    "< required"
-                },
-                assertion.min_ratio,
-                fc.to_css(),
-                bc.to_css()
-            ),
-        },
-        Err(err) => TestCaseResult {
-            name,
-            kind: "contrast".to_owned(),
-            context: label.to_owned(),
-            passed: false,
-            message: err.to_string(),
-        },
-    }
+    evaluate_contrast_assertion(assertion, label, &snap.resolved)
 }
 
 fn eval_vfs_required(

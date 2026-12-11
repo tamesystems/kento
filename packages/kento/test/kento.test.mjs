@@ -16,6 +16,7 @@ import {
   compileSwift,
   compileTailwind,
   compileTypeScript,
+  compositeColor,
   diffDocuments,
   exportFigma,
   fixDocument,
@@ -133,6 +134,31 @@ test("browser/Figma single-file WASM API compiles CSS, TypeScript, React Native,
   assert.equal(contrast.ok, true);
   assert.equal(contrast.aa_normal, true);
   assert.ok(contrast.ratio > 5.0);
+
+  // Alpha-composited tonal fill over white surface (#1111111a over #ffffff -> #e7e7e7)
+  const composited = compositeColor(
+    { colorSpace: "srgb", components: [17 / 255, 17 / 255, 17 / 255], alpha: 26 / 255 },
+    { colorSpace: "srgb", components: [1, 1, 1] },
+  );
+  assert.equal(composited.ok, true);
+  assert.equal(composited.css, "#e7e7e7");
+
+  const tonalContrast = checkColorContrast(
+    { colorSpace: "srgb", components: [17 / 255, 17 / 255, 17 / 255] },
+    { colorSpace: "srgb", components: [17 / 255, 17 / 255, 17 / 255], alpha: 26 / 255 },
+    { colorSpace: "srgb", components: [1, 1, 1] },
+  );
+  assert.equal(tonalContrast.ok, true);
+  assert.equal(tonalContrast.aa_normal, true);
+  assert.ok(tonalContrast.ratio > 14.0);
+
+  const faintContrast = checkColorContrast(
+    { colorSpace: "srgb", components: [0, 0, 0], alpha: 0.1 },
+    { colorSpace: "srgb", components: [1, 1, 1] },
+  );
+  assert.equal(faintContrast.ok, true);
+  assert.equal(faintContrast.aa_normal, false);
+  assert.ok(faintContrast.ratio < 1.5);
 
   const figma = exportFigma(v1, { preserveReferences: true });
   assert.equal(figma.ok, true);

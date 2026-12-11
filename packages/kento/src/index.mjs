@@ -1,6 +1,7 @@
 import wasmInit, {
   buildProject as wasmBuildProject,
   checkColorContrast as wasmCheckColorContrast,
+  checkColorContrastOver as wasmCheckColorContrastOver,
   checkProject as wasmCheckProject,
   compileCss as wasmCompileCss,
   compileDocs as wasmCompileDocs,
@@ -9,6 +10,7 @@ import wasmInit, {
   compileSwift as wasmCompileSwift,
   compileTailwind as wasmCompileTailwind,
   compileTypeScript as wasmCompileTypeScript,
+  compositeColor as wasmCompositeColor,
   diffDocuments as wasmDiffDocuments,
   diffProjects as wasmDiffProjects,
   exportFigma as wasmExportFigma,
@@ -237,13 +239,38 @@ export function fixDocument(tokens) {
 
 /**
  * Evaluate WCAG 2.1 contrast ratio and AA/AAA compliance between two DTCG color objects.
+ * Translucent foregrounds are automatically alpha-composited onto the background.
+ * When `background` is a translucent fill (e.g. a tonal button wash), pass `over`
+ * to composite `background` onto an opaque surface first.
+ * @param {string | Record<string, unknown>} foreground
+ * @param {string | Record<string, unknown>} background
+ * @param {string | Record<string, unknown>} [over]
+ */
+export function checkColorContrast(foreground, background, over) {
+  ensureInitialized();
+  if (over !== undefined && over !== null) {
+    return JSON.parse(
+      wasmCheckColorContrastOver(
+        toJsonString(foreground),
+        toJsonString(background),
+        toJsonString(over),
+      ),
+    );
+  }
+  return JSON.parse(
+    wasmCheckColorContrast(toJsonString(foreground), toJsonString(background)),
+  );
+}
+
+/**
+ * Alpha-composite a source DTCG color over a backdrop color in sRGB (`source-over`).
  * @param {string | Record<string, unknown>} foreground
  * @param {string | Record<string, unknown>} background
  */
-export function checkColorContrast(foreground, background) {
+export function compositeColor(foreground, background) {
   ensureInitialized();
   return JSON.parse(
-    wasmCheckColorContrast(toJsonString(foreground), toJsonString(background)),
+    wasmCompositeColor(toJsonString(foreground), toJsonString(background)),
   );
 }
 

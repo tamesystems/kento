@@ -232,6 +232,61 @@ impl ColorValue {
         ))
     }
 
+    /// Returns `true` when the color's alpha channel is effectively opaque (`1.0`).
+    #[must_use]
+    pub fn is_opaque(&self) -> bool {
+        (self.alpha - 1.0).abs() < f64::EPSILON
+    }
+
+    /// Alpha-composites `self` (source) over `backdrop` (destination) using standard
+    /// Porter-Duff `source-over` blending in gamut-mapped sRGB, matching how browsers,
+    /// iOS, and Android paint translucent `#RRGGBBAA` / `alpha < 1` fills over surfaces.
+    pub fn composite_over(&self, backdrop: &Self) -> Result<Self, ColorError> {
+        let fg = self.to_srgb_gamut_mapped()?;
+        let bg = backdrop.to_srgb_gamut_mapped()?;
+        let sa = self.alpha.clamp(0.0, 1.0);
+        let da = backdrop.alpha.clamp(0.0, 1.0);
+        let out_a = (sa + da * (1.0 - sa)).clamp(0.0, 1.0);
+
+        if out_a <= f64::EPSILON {
+            return Ok(Self {
+                color_space: ColorSpace::Srgb,
+                components: [
+                    ColorComponent::Number(0.0),
+                    ColorComponent::Number(0.0),
+                    ColorComponent::Number(0.0),
+                ],
+                alpha: 0.0,
+                hex: None,
+            });
+        }
+
+        let r = ((fg[0] * sa + bg[0] * da * (1.0 - sa)) / out_a).clamp(0.0, 1.0);
+        let g = ((fg[1] * sa + bg[1] * da * (1.0 - sa)) / out_a).clamp(0.0, 1.0);
+        let b = ((fg[2] * sa + bg[2] * da * (1.0 - sa)) / out_a).clamp(0.0, 1.0);
+        let hex = if (out_a - 1.0).abs() < f64::EPSILON {
+            Some(format!(
+                "#{:02x}{:02x}{:02x}",
+                float_to_u8(r),
+                float_to_u8(g),
+                float_to_u8(b)
+            ))
+        } else {
+            None
+        };
+
+        Ok(Self {
+            color_space: ColorSpace::Srgb,
+            components: [
+                ColorComponent::Number(r),
+                ColorComponent::Number(g),
+                ColorComponent::Number(b),
+            ],
+            alpha: out_a,
+            hex,
+        })
+    }
+
     /// Computes WCAG 2.1 relative luminance (`0.0` for black .. `1.0` for white).
     pub fn relative_luminance(&self) -> Result<f64, ColorError> {
         let [r, g, b] = self.to_srgb_gamut_mapped()?;
@@ -247,6 +302,18 @@ impl ColorValue {
         let l2 = other.relative_luminance()?;
         let (lighter, darker) = if l1 >= l2 { (l1, l2) } else { (l2, l1) };
         Ok(((lighter + 0.05) / (darker + 0.05)).min(21.0))
+    }
+
+    /// Computes the WCAG 2.1 contrast ratio of `self` (foreground) painted over `background`.
+    ///
+    /// When `self` is translucent (`alpha < 1.0`), it is first alpha-composited onto
+    /// `background` via [`Self::composite_over`] before evaluating luminance contrast.
+    pub fn contrast_ratio_over(&self, background: &Self) -> Result<f64, ColorError> {
+        if self.is_opaque() {
+            return self.contrast_ratio(background);
+        }
+        let composited = self.composite_over(background)?;
+        composited.contrast_ratio(background)
     }
 
     /// Formats the color into a CSS Color 4 representation.

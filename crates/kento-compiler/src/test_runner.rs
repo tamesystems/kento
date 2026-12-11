@@ -8,7 +8,7 @@ use kento_core::{
     Config, ContrastAssertion, Severity, TokenAssertion, TokenDeprecation, TokenPath, TypedValue,
 };
 use kento_plugin::Validator;
-use kento_resolver::ResolverDocument;
+use kento_resolver::{ResolvedToken, ResolverDocument};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -124,7 +124,7 @@ pub fn run_project_tests(
             if !context_matches(ctx_map, &contrast.contexts) {
                 continue;
             }
-            report.push(evaluate_contrast(contrast, label, snap));
+            report.push(evaluate_contrast_assertion(contrast, label, &snap.resolved));
         }
 
         for req in &config.tests.require {
@@ -229,71 +229,132 @@ fn context_matches(active: &BTreeMap<String, String>, filters: &[String]) -> boo
     })
 }
 
-fn evaluate_contrast(
+fn lookup_color_token<'a>(
+    raw_path: &str,
+    role: &str,
+    resolved: &'a BTreeMap<TokenPath, ResolvedToken>,
+) -> Result<&'a kento_color::ColorValue, String> {
+    let path = TokenPath::parse(raw_path)
+        .map_err(|_| format!("invalid {role} token path '{raw_path}'"))?;
+    let tok = resolved
+        .get(&path)
+        .ok_or_else(|| format!("{role} token '{raw_path}' not found"))?;
+    match &tok.typed {
+        Some(TypedValue::Color(color)) => Ok(color),
+        _ => Err(format!(
+            "{role} token '{raw_path}' must resolve to a color token"
+        )),
+    }
+}
+
+fn resolve_effective_surface(
+    background: &kento_color::ColorValue,
+    background_name: &str,
+    over: Option<&str>,
+    resolved: &BTreeMap<TokenPath, ResolvedToken>,
+) -> Result<(kento_color::ColorValue, String), String> {
+    if let Some(over_raw) = over {
+        let backdrop = lookup_color_token(over_raw, "backdrop 'over'", resolved)?;
+        if !backdrop.is_opaque() {
+            return Err(format!(
+                "backdrop 'over' token '{over_raw}' is translucent (alpha={:.3}); WCAG contrast requires an opaque base surface",
+                backdrop.alpha
+            ));
+        }
+        let composited = background
+            .composite_over(backdrop)
+            .map_err(|err| format!("failed to composite background over '{over_raw}': {err}"))?;
+        let desc = if background.is_opaque() {
+            composited.to_css()
+        } else {
+            format!(
+                "{} [{} over {}]",
+                composited.to_css(),
+                background.to_css(),
+                backdrop.to_css()
+            )
+        };
+        Ok((composited, desc))
+    } else if !background.is_opaque() {
+        Err(format!(
+            "background token '{background_name}' is translucent (alpha={:.3}); specify 'over = \"<surface.token>\"' to composite it onto an opaque backdrop",
+            background.alpha
+        ))
+    } else {
+        Ok((background.clone(), background.to_css()))
+    }
+}
+
+/// Evaluates a single WCAG 2.1 contrast assertion against a resolved token map.
+///
+/// Automatically alpha-composites translucent foregrounds (`alpha < 1.0`) over the
+/// effective background. When `assertion.over` is specified, `background` is first
+/// alpha-composited onto the opaque `over` backdrop token.
+#[must_use]
+pub fn evaluate_contrast_assertion(
     assertion: &ContrastAssertion,
     context_label: &str,
-    snap: &CheckOutput,
+    resolved: &BTreeMap<TokenPath, ResolvedToken>,
 ) -> TestCaseResult {
-    let base_name = assertion
-        .name
-        .clone()
-        .unwrap_or_else(|| format!("{} on {}", assertion.foreground, assertion.background));
-    let name = format!("{base_name} ({context_label})");
-
-    let Ok(fg_path) = TokenPath::parse(&assertion.foreground) else {
-        return TestCaseResult {
-            name,
-            kind: "contrast".to_owned(),
-            context: context_label.to_owned(),
-            passed: false,
-            message: format!("invalid foreground token path '{}'", assertion.foreground),
-        };
-    };
-    let Ok(bg_path) = TokenPath::parse(&assertion.background) else {
-        return TestCaseResult {
-            name,
-            kind: "contrast".to_owned(),
-            context: context_label.to_owned(),
-            passed: false,
-            message: format!("invalid background token path '{}'", assertion.background),
-        };
-    };
-
-    let Some(fg_tok) = snap.resolved.get(&fg_path) else {
-        return TestCaseResult {
-            name,
-            kind: "contrast".to_owned(),
-            context: context_label.to_owned(),
-            passed: false,
-            message: format!("foreground token '{}' not found", assertion.foreground),
-        };
-    };
-    let Some(bg_tok) = snap.resolved.get(&bg_path) else {
-        return TestCaseResult {
-            name,
-            kind: "contrast".to_owned(),
-            context: context_label.to_owned(),
-            passed: false,
-            message: format!("background token '{}' not found", assertion.background),
-        };
-    };
-
-    let (Some(TypedValue::Color(fg_color)), Some(TypedValue::Color(bg_color))) =
-        (&fg_tok.typed, &bg_tok.typed)
-    else {
-        return TestCaseResult {
-            name,
-            kind: "contrast".to_owned(),
-            context: context_label.to_owned(),
-            passed: false,
-            message: format!(
-                "both '{}' and '{}' must resolve to color tokens",
+    let base_name = assertion.name.clone().unwrap_or_else(|| {
+        if let Some(over) = &assertion.over {
+            format!(
+                "{} on {} over {over}",
                 assertion.foreground, assertion.background
-            ),
-        };
+            )
+        } else {
+            format!("{} on {}", assertion.foreground, assertion.background)
+        }
+    });
+    let name = format!("{base_name} ({context_label})");
+    let fail = |message: String| TestCaseResult {
+        name: name.clone(),
+        kind: "contrast".to_owned(),
+        context: context_label.to_owned(),
+        passed: false,
+        message,
     };
 
-    match fg_color.contrast_ratio(bg_color) {
+    let ink = match lookup_color_token(&assertion.foreground, "foreground", resolved) {
+        Ok(c) => c,
+        Err(msg) => return fail(msg),
+    };
+    let bg_raw = match lookup_color_token(&assertion.background, "background", resolved) {
+        Ok(c) => c,
+        Err(msg) => return fail(msg),
+    };
+    let (surface, surface_desc) = match resolve_effective_surface(
+        bg_raw,
+        &assertion.background,
+        assertion.over.as_deref(),
+        resolved,
+    ) {
+        Ok(res) => res,
+        Err(msg) => return fail(msg),
+    };
+
+    let (painted_ink, ink_desc) = if ink.is_opaque() {
+        (ink.clone(), ink.to_css())
+    } else {
+        match ink.composite_over(&surface) {
+            Ok(composited) => {
+                let desc = format!(
+                    "{} [{} over {}]",
+                    composited.to_css(),
+                    ink.to_css(),
+                    surface.to_css()
+                );
+                (composited, desc)
+            }
+            Err(err) => {
+                return fail(format!(
+                    "failed to composite foreground over background: {err}"
+                ));
+            }
+        }
+    };
+
+    match painted_ink.contrast_ratio(&surface) {
         Ok(ratio) => {
             let passed = ratio >= assertion.min_ratio;
             TestCaseResult {
@@ -303,28 +364,18 @@ fn evaluate_contrast(
                 passed,
                 message: if passed {
                     format!(
-                        "{ratio:.2}:1 >= {:.2}:1 ({} vs {})",
-                        assertion.min_ratio,
-                        fg_color.to_css(),
-                        bg_color.to_css()
+                        "{ratio:.2}:1 >= {:.2}:1 ({ink_desc} vs {surface_desc})",
+                        assertion.min_ratio
                     )
                 } else {
                     format!(
-                        "{ratio:.2}:1 < required {:.2}:1 ({} vs {})",
-                        assertion.min_ratio,
-                        fg_color.to_css(),
-                        bg_color.to_css()
+                        "{ratio:.2}:1 < required {:.2}:1 ({ink_desc} vs {surface_desc})",
+                        assertion.min_ratio
                     )
                 },
             }
         }
-        Err(err) => TestCaseResult {
-            name,
-            kind: "contrast".to_owned(),
-            context: context_label.to_owned(),
-            passed: false,
-            message: format!("failed to compute contrast ratio: {err}"),
-        },
+        Err(err) => fail(format!("failed to compute contrast ratio: {err}")),
     }
 }
 

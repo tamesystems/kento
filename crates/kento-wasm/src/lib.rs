@@ -443,42 +443,41 @@ fn compile_single_target<G: Generator>(
     .unwrap_or_else(|_| "{\"ok\":false}".to_owned())
 }
 
-/// Evaluates WCAG 2.1 contrast ratio and AA/AAA compliance between two DTCG color objects.
-#[must_use]
-#[wasm_bindgen(js_name = checkColorContrast)]
-pub fn check_color_contrast_json(fg_color_json: &str, bg_color_json: &str) -> String {
-    let fg: ColorValue = match serde_json::from_str(fg_color_json) {
-        Ok(c) => c,
-        Err(err) => {
-            return serde_json::to_string(&ContrastResponse {
-                ok: false,
-                ratio: None,
-                aa_normal: None,
-                aa_large: None,
-                aaa_normal: None,
-                aaa_large: None,
-                error: Some(format!("invalid foreground color: {err}")),
-            })
-            .unwrap_or_default();
+#[derive(Serialize)]
+struct CompositeColorResponse {
+    ok: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    color: Option<ColorValue>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    css: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error: Option<String>,
+}
+
+fn contrast_error_json(msg: String) -> String {
+    serde_json::to_string(&ContrastResponse {
+        ok: false,
+        ratio: None,
+        aa_normal: None,
+        aa_large: None,
+        aaa_normal: None,
+        aaa_large: None,
+        error: Some(msg),
+    })
+    .unwrap_or_default()
+}
+
+fn eval_contrast_colors(fg: &ColorValue, bg: &ColorValue, over: Option<&ColorValue>) -> String {
+    let effective_bg = if let Some(backdrop) = over {
+        match bg.composite_over(backdrop) {
+            Ok(c) => c,
+            Err(err) => return contrast_error_json(err.to_string()),
         }
-    };
-    let bg: ColorValue = match serde_json::from_str(bg_color_json) {
-        Ok(c) => c,
-        Err(err) => {
-            return serde_json::to_string(&ContrastResponse {
-                ok: false,
-                ratio: None,
-                aa_normal: None,
-                aa_large: None,
-                aaa_normal: None,
-                aaa_large: None,
-                error: Some(format!("invalid background color: {err}")),
-            })
-            .unwrap_or_default();
-        }
+    } else {
+        bg.clone()
     };
 
-    let resp = match fg.contrast_ratio(&bg) {
+    let resp = match fg.contrast_ratio_over(&effective_bg) {
         Ok(ratio) => ContrastResponse {
             ok: true,
             ratio: Some(ratio),
@@ -495,6 +494,95 @@ pub fn check_color_contrast_json(fg_color_json: &str, bg_color_json: &str) -> St
             aa_large: None,
             aaa_normal: None,
             aaa_large: None,
+            error: Some(err.to_string()),
+        },
+    };
+    serde_json::to_string(&resp).unwrap_or_default()
+}
+
+/// Evaluates WCAG 2.1 contrast ratio and AA/AAA compliance between two DTCG color objects,
+/// automatically alpha-compositing translucent foregrounds over the background.
+#[must_use]
+#[wasm_bindgen(js_name = checkColorContrast)]
+pub fn check_color_contrast_json(fg_color_json: &str, bg_color_json: &str) -> String {
+    let fg: ColorValue = match serde_json::from_str(fg_color_json) {
+        Ok(c) => c,
+        Err(err) => return contrast_error_json(format!("invalid foreground color: {err}")),
+    };
+    let bg: ColorValue = match serde_json::from_str(bg_color_json) {
+        Ok(c) => c,
+        Err(err) => return contrast_error_json(format!("invalid background color: {err}")),
+    };
+    eval_contrast_colors(&fg, &bg, None)
+}
+
+/// Evaluates WCAG 2.1 contrast ratio of `fg` over a (possibly translucent) `bg` fill
+/// painted onto an opaque `over` backdrop surface.
+#[must_use]
+#[wasm_bindgen(js_name = checkColorContrastOver)]
+pub fn check_color_contrast_over_json(
+    fg_color_json: &str,
+    bg_color_json: &str,
+    over_color_json: &str,
+) -> String {
+    let fg: ColorValue = match serde_json::from_str(fg_color_json) {
+        Ok(c) => c,
+        Err(err) => return contrast_error_json(format!("invalid foreground color: {err}")),
+    };
+    let bg: ColorValue = match serde_json::from_str(bg_color_json) {
+        Ok(c) => c,
+        Err(err) => return contrast_error_json(format!("invalid background color: {err}")),
+    };
+    let over: ColorValue = match serde_json::from_str(over_color_json) {
+        Ok(c) => c,
+        Err(err) => return contrast_error_json(format!("invalid backdrop color: {err}")),
+    };
+    eval_contrast_colors(&fg, &bg, Some(&over))
+}
+
+/// Alpha-composites a source DTCG color over a backdrop color in sRGB (`source-over`).
+#[must_use]
+#[wasm_bindgen(js_name = compositeColor)]
+pub fn composite_color_json(fg_color_json: &str, bg_color_json: &str) -> String {
+    let fg: ColorValue = match serde_json::from_str(fg_color_json) {
+        Ok(c) => c,
+        Err(err) => {
+            return serde_json::to_string(&CompositeColorResponse {
+                ok: false,
+                color: None,
+                css: None,
+                error: Some(format!("invalid foreground color: {err}")),
+            })
+            .unwrap_or_default();
+        }
+    };
+    let bg: ColorValue = match serde_json::from_str(bg_color_json) {
+        Ok(c) => c,
+        Err(err) => {
+            return serde_json::to_string(&CompositeColorResponse {
+                ok: false,
+                color: None,
+                css: None,
+                error: Some(format!("invalid background color: {err}")),
+            })
+            .unwrap_or_default();
+        }
+    };
+
+    let resp = match fg.composite_over(&bg) {
+        Ok(color) => {
+            let css = color.to_css();
+            CompositeColorResponse {
+                ok: true,
+                color: Some(color),
+                css: Some(css),
+                error: None,
+            }
+        }
+        Err(err) => CompositeColorResponse {
+            ok: false,
+            color: None,
+            css: None,
             error: Some(err.to_string()),
         },
     };

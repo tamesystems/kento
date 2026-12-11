@@ -69,6 +69,7 @@ fn kento_test_detects_contrast_failure_and_missing_required_token() {
             name: Some("Impossible contrast".to_owned()),
             foreground: "color.button.primary.foreground".to_owned(),
             background: "color.button.primary.background".to_owned(),
+            over: None,
             min_ratio: 20.5,
             contexts: Vec::new(),
         }],

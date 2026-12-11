@@ -321,6 +321,7 @@ plugin = "tailwind"
 output = "dist/css/theme.css"
 include = ["color.*", "spacing.*"]
 contexts = true
+uniwind = false   # set true for React Native Uniwind @layer theme { :root { @variant ... } }
 
 [targets.react_native]
 plugin = "react-native"
@@ -355,7 +356,15 @@ name = "Primary CTA meets WCAG AA"
 foreground = "color.button.primary.foreground"
 background = "color.button.primary.background"
 min_ratio = 4.5
-contexts = ["theme=light", "theme=dark"]</pre></div>
+contexts = ["theme=light", "theme=dark"]
+
+# Translucent tonal fill composited over an opaque page surface:
+[[tests.contrast]]
+name = "Action text on tonal fill"
+foreground = "color.text.primary"
+background = "color.action.tonal"
+over = "color.surface.page"
+min_ratio = 4.5</pre></div>
     </section>
 
     <section id="fix">
@@ -448,8 +457,8 @@ const contrast = checkColorContrast(
       <table class="ref-table">
         <thead><tr><th>Layer</th><th>Coverage</th></tr></thead>
         <tbody>
-          <tr><td>DTCG 2025.10 conformance</td><td><strong>16 integration suites</strong> (<strong>68 deterministic tests</strong>) covering Format, all 14 Color spaces, Resolver contexts, all 9 output targets, LSP, MCP, interop, and real compiled <code>.wasm</code> plugins</td></tr>
-          <tr><td>Property &amp; adversarial fuzzing</td><td><strong>32 Tear (<code>tear-pbt</code>) property suites</strong> executing <strong>6,250 randomized inputs</strong> per run across gamut-mapping bounds, WCAG contrast symmetry, graph invariants, SemVer diff laws, span indexing, <code>kento fix</code> idempotency, and malformed/deeply nested JSON</td></tr>
+          <tr><td>DTCG 2025.10 conformance</td><td><strong>17 integration suites</strong> (<strong>70 deterministic tests</strong>) covering Format, all 14 Color spaces, alpha-composited WCAG contrast, Resolver contexts, all 9 output targets (including Uniwind <code>@variant</code>), LSP, MCP, interop, and real compiled <code>.wasm</code> plugins</td></tr>
+          <tr><td>Property &amp; adversarial fuzzing</td><td><strong>34 Tear (<code>tear-pbt</code>) property suites</strong> executing <strong>6,650 randomized inputs</strong> per run across gamut-mapping bounds, Porter-Duff alpha compositing, WCAG contrast monotonicity/symmetry, graph invariants, SemVer diff laws, span indexing, <code>kento fix</code> idempotency, and malformed/deeply nested JSON</td></tr>
           <tr><td>Real-world brand corpus</td><td><strong>7 open-source design systems</strong> (<strong>3,981 tokens</strong> across <strong>72 files</strong>: Adobe Spectrum, Apple HIG, Figma SDS, GitHub Primer, IBM Carbon, Microsoft Fluent 2, Shopify Polaris) checked in both strict and <code>--lenient</code> modes</td></tr>
           <tr><td>Cross-target CI gates</td><td><code>cargo fmt --check</code>, native + <code>wasm32-unknown-unknown</code> pedantic <code>clippy -D warnings</code>, full Rust workspace tests, and <code>@tamesystems/kento</code> Node/WASM end-to-end tests</td></tr>
         </tbody>

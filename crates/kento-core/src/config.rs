@@ -349,6 +349,11 @@ pub struct TargetConfig {
     /// plus `@supports (color: ...)` progressive enhancement overrides for wide-gamut colors.
     #[serde(default)]
     pub gamut_fallbacks: bool,
+    /// When true on Tailwind targets with `contexts = true`, emits Uniwind-compatible
+    /// `@layer theme { :root { @variant <context> { ... } } }` blocks for context-varying
+    /// tokens (including the default context) while keeping invariant tokens in `@theme`.
+    #[serde(default)]
+    pub uniwind: bool,
 }
 
 impl Default for TargetConfig {
@@ -368,6 +373,7 @@ impl Default for TargetConfig {
             split_by_group: false,
             mode_selectors: BTreeMap::new(),
             gamut_fallbacks: false,
+            uniwind: false,
         }
     }
 }
@@ -455,12 +461,20 @@ const fn default_true() -> bool {
 }
 
 /// A WCAG 2.1 contrast assertion between two color tokens.
+///
+/// Translucent foreground colors (`alpha < 1.0`) are automatically alpha-composited
+/// over the effective background. When `background` itself is a translucent fill
+/// (such as a tonal button wash `#1111111a`), set `over` to the opaque surface token
+/// beneath it so `background` is alpha-composited onto `over` first.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ContrastAssertion {
     #[serde(default)]
     pub name: Option<String>,
     pub foreground: String,
     pub background: String,
+    /// Optional backdrop token path painted beneath a translucent `background`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub over: Option<String>,
     pub min_ratio: f64,
     /// Optional `key=value` context filters (empty = check across every evaluated context).
     #[serde(default)]

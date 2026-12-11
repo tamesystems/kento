@@ -234,10 +234,23 @@ export function fixDocument(
   tokens: string | Record<string, unknown>,
 ): FixResponse;
 
+export interface CompositeColorResponse {
+  ok: boolean;
+  color?: DtcgColor;
+  css?: string;
+  error?: string;
+}
+
 export function checkColorContrast(
   foreground: string | DtcgColor,
   background: string | DtcgColor,
+  over?: string | DtcgColor,
 ): ContrastResponse;
+
+export function compositeColor(
+  foreground: string | DtcgColor,
+  background: string | DtcgColor,
+): CompositeColorResponse;
 
 export function checkProject(
   manifestToml: string,

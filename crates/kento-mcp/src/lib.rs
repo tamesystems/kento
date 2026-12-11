@@ -343,14 +343,35 @@ impl McpServer {
             return Err(format!("Token '{bg_path}' is not a valid color token"));
         };
 
+        let over_raw = args.get("over").and_then(Value::as_str);
+        let effective_bg = if let Some(over_str) = over_raw {
+            let over_path = TokenPath::parse(over_str).map_err(|e| e.to_string())?;
+            let over_tok = out
+                .resolved
+                .get(&over_path)
+                .ok_or_else(|| format!("Backdrop 'over' token '{over_path}' not found"))?;
+            let Some(TypedValue::Color(over_color)) = &over_tok.typed else {
+                return Err(format!(
+                    "Backdrop 'over' token '{over_path}' is not a valid color token"
+                ));
+            };
+            bg_color
+                .composite_over(over_color)
+                .map_err(|e| e.to_string())?
+        } else {
+            bg_color.clone()
+        };
+
         let ratio = fg_color
-            .contrast_ratio(bg_color)
+            .contrast_ratio_over(&effective_bg)
             .map_err(|e| e.to_string())?;
 
         Ok(json!({
             "activeContexts": out.active_contexts,
             "foreground": fg_path.as_str(),
             "background": bg_path.as_str(),
+            "over": over_raw,
+            "effectiveBackground": effective_bg.to_css(),
             "ratio": (ratio * 100.0).round() / 100.0,
             "wcag": {
                 "aaNormal": ratio >= 4.5,
@@ -447,13 +468,14 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "check_contrast",
-            "description": "Compute WCAG 2.1 contrast ratio and AA/AAA compliance between two color tokens.",
+            "description": "Compute WCAG 2.1 contrast ratio and AA/AAA compliance between two color tokens, alpha-compositing translucent foregrounds or a translucent background over an optional backdrop surface.",
             "inputSchema": {
                 "type": "object",
                 "required": ["foreground", "background"],
                 "properties": {
                     "foreground": { "type": "string", "description": "Foreground color token path" },
                     "background": { "type": "string", "description": "Background color token path" },
+                    "over": { "type": "string", "description": "Optional opaque backdrop surface token path beneath a translucent background" },
                     "context": { "type": "object", "additionalProperties": { "type": "string" } }
                 }
             }
