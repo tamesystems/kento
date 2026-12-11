@@ -5,7 +5,7 @@
   "license": "MIT OR Apache-2.0",
   "repository": {
     "type": "git",
-    "url": "https://github.com/tamesystems/kento.git",
+    "url": "git+https://github.com/tamesystems/kento.git",
     "directory": "packages/kento"
   },
   "homepage": "https://github.com/tamesystems/kento",
@@ -15,7 +15,7 @@
   "type": "module",
   "sideEffects": false,
   "bin": {
-    "kento": "./bin/kento.mjs"
+    "kento": "bin/kento.mjs"
   },
   "exports": {
     ".": {
