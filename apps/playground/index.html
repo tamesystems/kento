@@ -174,7 +174,6 @@
     border-radius: 10px;
     background: var(--surface);
     overflow: hidden;
-    margin-bottom: 42px;
   }
   .install-tabs {
     display: flex;
@@ -206,32 +205,6 @@
   }
   .install-cmd-row code { color: #E2E8F0; white-space: nowrap; overflow-x: auto; }
   .install-cmd-row .prompt { color: var(--vermilion); margin-right: 8px; user-select: none; }
-
-  /* Registration metrics strip */
-  .metrics-strip {
-    position: relative;
-    display: grid;
-    grid-template-columns: repeat(4, 1fr);
-    border: 1px solid var(--border);
-    border-radius: 10px;
-    background: var(--surface);
-    overflow: hidden;
-  }
-  .metric {
-    padding: 20px 22px;
-    border-right: 1px solid var(--border);
-  }
-  .metric:last-child { border-right: none; }
-  .metric-val {
-    font-family: var(--mono);
-    font-size: 26px;
-    font-weight: 700;
-    letter-spacing: -0.03em;
-    color: var(--fg);
-    margin-bottom: 4px;
-  }
-  .metric-val span { color: var(--vermilion); font-size: 14px; font-weight: 600; margin-left: 6px; }
-  .metric-label { font-size: 12.5px; color: var(--muted); }
 
   /* Section chrome */
   section.block {
@@ -794,9 +767,6 @@
   .footer-links a:hover { color: var(--fg); }
 
   @media (max-width: 960px) {
-    .metrics-strip { grid-template-columns: repeat(2, 1fr); }
-    .metric:nth-child(2) { border-right: none; }
-    .metric:nth-child(1), .metric:nth-child(2) { border-bottom: 1px solid var(--border); }
     .pg-workspace { grid-template-columns: 1fr; height: 780px; }
     .pg-pane { border-right: none; border-bottom: 1px solid var(--border); }
     .bench-grid { grid-template-columns: 1fr; }
@@ -864,25 +834,6 @@
           <button class="btn btn-sm" id="install-copy" type="button">Copy</button>
         </div>
       </div>
-
-      <div class="metrics-strip">
-        <div class="metric">
-          <div class="metric-val">2.3ms<span>66.6×</span></div>
-          <div class="metric-label">Shopify Polaris CSS vs. Terrazzo CLI</div>
-        </div>
-        <div class="metric">
-          <div class="metric-val">12.9ms<span>41.5×</span></div>
-          <div class="metric-label">2,500-token stress build vs. Terrazzo</div>
-        </div>
-        <div class="metric">
-          <div class="metric-val">21<span>targets</span></div>
-          <div class="metric-label">CSS, Tailwind v4/v3, Uniwind, Lit, Panda, UnoCSS, SCSS, StyleX, VE, RN, Flutter, Swift, XCAssets, Kotlin, XML, DTCG, Figma, Docs</div>
-        </div>
-        <div class="metric">
-          <div class="metric-val">14<span>spaces</span></div>
-          <div class="metric-label">Full DTCG Color 4, OKLCH gamut mapping &amp; WCAG</div>
-        </div>
-      </div>
     </div>
   </section>
 
@@ -893,7 +844,7 @@
         <div>
           <h2>Try Kento live in your browser</h2>
           <p class="section-sub">
-            100% client-side Rust compiled to WebAssembly. Load real open-source design systems like Figma SDS or Microsoft Fluent 2, inspect strict DTCG 2025.10 diagnostics, and click <strong>Fix DTCG</strong> to watch Kento auto-upgrade them to zero errors.
+            Load real open-source design systems like Figma SDS or Microsoft Fluent 2, inspect strict DTCG 2025.10 diagnostics, and click <strong>Fix DTCG</strong> to watch Kento auto-upgrade them to zero errors.
           </p>
         </div>
         <a class="btn btn-sm" href="./playground.html">Expand Fullscreen ↗</a>
