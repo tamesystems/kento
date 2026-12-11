@@ -1,0 +1,41 @@
+{
+  "name": "Oracle JET Redwood",
+  "description": "Oracle JET Redwood Design System (@oracle/oraclejet 21.1.0, UPL-1.0) \u2014 warm neutral & semantic color scales, data visualization palette, spacing, radii, shadows, motion, typography, and light/dark (.oj-color-invert) themes.",
+  "version": "2025.10",
+  "sets": {
+    "primitives": {
+      "description": "Foundational Redwood color palettes, spacing, border radii, shadows, animation curves, z-index layers, typography scales, and DVT colors.",
+      "sources": [
+        {
+          "$ref": "primitives.tokens.json"
+        }
+      ]
+    }
+  },
+  "modifiers": {
+    "theme": {
+      "description": "Redwood color mode (:root light vs .oj-color-invert dark).",
+      "default": "light",
+      "contexts": {
+        "light": [
+          {
+            "$ref": "light.tokens.json"
+          }
+        ],
+        "dark": [
+          {
+            "$ref": "dark.tokens.json"
+          }
+        ]
+      }
+    }
+  },
+  "resolutionOrder": [
+    {
+      "$ref": "#/sets/primitives"
+    },
+    {
+      "$ref": "#/modifiers/theme"
+    }
+  ]
+}
