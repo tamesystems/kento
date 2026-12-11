@@ -592,7 +592,40 @@ fn dispatch_target(
                 Ok(KotlinGenerator.generate(ctx)?)
             }
         }
-        "docs" | "documentation" | "html" => Ok(DocsGenerator.generate(ctx)?),
+        "docs" | "documentation" | "html" => {
+            let project_name = if config.project.name.trim().is_empty() {
+                "Design Tokens"
+            } else {
+                config.project.name.as_str()
+            };
+            if target.contexts
+                && let Some(resolver_rel) = &config.project.resolver
+            {
+                let resolver_path = base_dir.join(resolver_rel);
+                Ok(generate_multi_context_docs_target(
+                    project_name,
+                    ctx,
+                    &resolver_path,
+                    &check.active_contexts,
+                    config.validation.strict,
+                ))
+            } else {
+                let html = render_html_catalog(
+                    project_name,
+                    ctx.graph,
+                    ctx.resolved,
+                    &check.active_contexts,
+                );
+                let mut out_path = ctx.target.output.clone();
+                if out_path.extension().is_none() {
+                    out_path.push("index.html");
+                }
+                Ok(vec![GeneratedFile {
+                    path: out_path,
+                    contents: html,
+                }])
+            }
+        }
         "figma" | "figma-variables" => {
             if target.contexts
                 && let Some(resolver_rel) = &config.project.resolver
@@ -894,6 +927,72 @@ fn generate_multi_context_kotlin_target(
         path: base_ctx.target.output.clone(),
         contents,
     }])
+}
+
+fn generate_multi_context_docs_target(
+    project_name: &str,
+    base_ctx: &GenerateContext<'_>,
+    resolver_path: &Path,
+    base_contexts: &BTreeMap<String, String>,
+    strict: bool,
+) -> Vec<GeneratedFile> {
+    let mut out_path = base_ctx.target.output.clone();
+    if out_path.extension().is_none() {
+        out_path.push("index.html");
+    }
+
+    let Ok(doc) = ResolverDocument::load(resolver_path) else {
+        let html = render_html_catalog(project_name, base_ctx.graph, base_ctx.resolved, base_contexts);
+        return vec![GeneratedFile {
+            path: out_path,
+            contents: html,
+        }];
+    };
+    let modifiers = doc.modifiers_in_order();
+    let Some((primary_mod_name, primary_mod)) = modifiers.first() else {
+        let html = render_html_catalog(project_name, base_ctx.graph, base_ctx.resolved, base_contexts);
+        return vec![GeneratedFile {
+            path: out_path,
+            contents: html,
+        }];
+    };
+    if primary_mod.contexts.len() <= 1 {
+        let html = render_html_catalog(project_name, base_ctx.graph, base_ctx.resolved, base_contexts);
+        return vec![GeneratedFile {
+            path: out_path,
+            contents: html,
+        }];
+    }
+    let default_name = base_contexts
+        .get(primary_mod_name)
+        .or(primary_mod.default.as_ref())
+        .or_else(|| primary_mod.contexts.keys().next())
+        .cloned()
+        .unwrap_or_else(|| "default".to_owned());
+
+    let mut snapshots = BTreeMap::new();
+    for ctx_name in primary_mod.contexts.keys() {
+        let mut inputs = base_contexts.clone();
+        inputs.insert(primary_mod_name.clone(), ctx_name.clone());
+        let run = resolve_document_file(resolver_path, &inputs, strict);
+        if !run
+            .diagnostics
+            .iter()
+            .any(|d| d.severity == Severity::Error)
+        {
+            let filtered = filter::filter_resolved(&run.resolution.tokens, base_ctx.target);
+            snapshots.insert(ctx_name.clone(), (run.graph, filtered));
+        }
+    }
+    let html = if snapshots.len() > 1 {
+        render_multi_context_html_catalog(project_name, &default_name, &snapshots)
+    } else {
+        render_html_catalog(project_name, base_ctx.graph, base_ctx.resolved, base_contexts)
+    };
+    vec![GeneratedFile {
+        path: out_path,
+        contents: html,
+    }]
 }
 
 #[allow(clippy::too_many_lines)]

@@ -3,7 +3,7 @@
 
 use kento_compiler::interop::export_figma_variables_with_base;
 use kento_compiler::{
-    AndroidXmlGenerator, CssGenerator, DeprecatedReferenceValidator, DocsGenerator,
+    AndroidXmlGenerator, CssGenerator, DeprecatedReferenceValidator,
     DtcgBundleGenerator, FigmaGenerator, FlutterGenerator, JsonGenerator, KotlinGenerator,
     LitGenerator, PandaGenerator, ReactNativeGenerator, ScssGenerator, StylexGenerator,
     SwiftGenerator, TailwindGenerator, TailwindV3Generator, TestCaseResult, TestReport,
@@ -12,9 +12,10 @@ use kento_compiler::{
     filter_resolved, generate_context_stylesheet, generate_multi_context_android_xml,
     generate_multi_context_lit, generate_multi_context_panda, generate_multi_context_scss,
     generate_multi_context_stylex, generate_multi_context_vanilla_extract,
-    generate_multi_context_xcassets, react_native, render_multi_context_flutter,
-    render_multi_context_kotlin, render_multi_context_swift, run_configured_lint_rules,
-    run_default_lints, split_by_top_level_group, split_output_path,
+    generate_multi_context_xcassets, react_native, render_html_catalog,
+    render_multi_context_flutter, render_multi_context_html_catalog, render_multi_context_kotlin,
+    render_multi_context_swift, run_configured_lint_rules, run_default_lints,
+    split_by_top_level_group, split_output_path,
 };
 use kento_core::{
     Config, Diagnostic, DiagnosticCode, Severity, TokenDeprecation, TokenGraph, TokenPath,
@@ -604,7 +605,39 @@ fn generate_virtual_target(
                 KotlinGenerator.generate(ctx)
             }
         }
-        "docs" | "documentation" | "html" => DocsGenerator.generate(ctx),
+        "docs" | "documentation" | "html" => {
+            let project_name = if config.project.name.trim().is_empty() {
+                "Design Tokens"
+            } else {
+                config.project.name.as_str()
+            };
+            if ctx.target.contexts
+                && let Some((resolver_str, _)) = load_vfs_resolver(config, vfs)
+            {
+                Ok(build_multi_context_docs_vfs(
+                    project_name,
+                    ctx,
+                    resolver_str,
+                    vfs,
+                    active_contexts,
+                    config.validation.strict,
+                ))
+            } else {
+                let mut out_path = ctx.target.output.clone();
+                if out_path.extension().is_none() {
+                    out_path.push("index.html");
+                }
+                Ok(vec![GeneratedFile {
+                    path: out_path,
+                    contents: render_html_catalog(
+                        project_name,
+                        ctx.graph,
+                        ctx.resolved,
+                        active_contexts,
+                    ),
+                }])
+            }
+        }
         "figma" | "figma-variables" => {
             if ctx.target.contexts
                 && let Some(resolver_rel) = &config.project.resolver
@@ -798,6 +831,90 @@ fn build_multi_context_kotlin_vfs(
             &themes,
             base_ctx.target.rem_base,
         ),
+    }]
+}
+
+fn build_multi_context_docs_vfs(
+    project_name: &str,
+    base_ctx: &GenerateContext<'_>,
+    resolver_str: &str,
+    vfs: &BTreeMap<String, String>,
+    base_contexts: &BTreeMap<String, String>,
+    strict: bool,
+) -> Vec<GeneratedFile> {
+    let mut out_path = base_ctx.target.output.clone();
+    if out_path.extension().is_none() {
+        out_path.push("index.html");
+    }
+
+    let Ok(doc) = ResolverDocument::parse_str(resolver_str) else {
+        return vec![GeneratedFile {
+            path: out_path,
+            contents: render_html_catalog(
+                project_name,
+                base_ctx.graph,
+                base_ctx.resolved,
+                base_contexts,
+            ),
+        }];
+    };
+    let modifiers = doc.modifiers_in_order();
+    let Some((primary_mod_name, primary_mod)) = modifiers.first() else {
+        return vec![GeneratedFile {
+            path: out_path,
+            contents: render_html_catalog(
+                project_name,
+                base_ctx.graph,
+                base_ctx.resolved,
+                base_contexts,
+            ),
+        }];
+    };
+    if primary_mod.contexts.len() <= 1 {
+        return vec![GeneratedFile {
+            path: out_path,
+            contents: render_html_catalog(
+                project_name,
+                base_ctx.graph,
+                base_ctx.resolved,
+                base_contexts,
+            ),
+        }];
+    }
+    let default_name = base_contexts
+        .get(primary_mod_name)
+        .or(primary_mod.default.as_ref())
+        .or_else(|| primary_mod.contexts.keys().next())
+        .cloned()
+        .unwrap_or_else(|| "default".to_owned());
+
+    let mut snapshots = BTreeMap::new();
+    for ctx_name in primary_mod.contexts.keys() {
+        let mut inputs = base_contexts.clone();
+        inputs.insert(primary_mod_name.clone(), ctx_name.clone());
+        let run = resolve_document_in_memory(resolver_str, vfs, &inputs, strict);
+        if !run
+            .diagnostics
+            .iter()
+            .any(|d| d.severity == Severity::Error)
+        {
+            let filtered = filter_resolved(&run.resolution.tokens, base_ctx.target);
+            snapshots.insert(ctx_name.clone(), (run.graph, filtered));
+        }
+    }
+    let html = if snapshots.len() > 1 {
+        render_multi_context_html_catalog(project_name, &default_name, &snapshots)
+    } else {
+        render_html_catalog(
+            project_name,
+            base_ctx.graph,
+            base_ctx.resolved,
+            base_contexts,
+        )
+    };
+    vec![GeneratedFile {
+        path: out_path,
+        contents: html,
     }]
 }
 

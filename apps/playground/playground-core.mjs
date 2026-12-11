@@ -119,6 +119,7 @@ export async function mountPlayground({
   highlights = null,
   diffView = null,
   presetBaseUrl,
+  catalogBaseUrl = "./dist/catalogs/",
   initialPreset = "dtcg",
   elements,
 }) {
@@ -126,7 +127,6 @@ export async function mountPlayground({
     editor,
     editorHighlight = null,
     output,
-    docsFrame,
     diagsEl,
     statusEl,
     countEl,
@@ -137,12 +137,15 @@ export async function mountPlayground({
     fixBtn,
     formatBtn,
     copyBtn,
+    openDocsBtn = null,
   } = elements;
 
   const brandCache = new Map();
   let activeTarget = "css";
   let lastOutput = "";
   let flashNote = "";
+  let isDirty = false;
+  let lastDocsBlobUrl = null;
 
   function syncEditorHighlight() {
     if (!editorHighlight || !highlights) return;
@@ -230,9 +233,6 @@ export async function mountPlayground({
       case "figma":
         res = kento.exportFigma(converted.dtcg, { preserveReferences: true });
         break;
-      case "docs":
-        res = kento.compileDocs(converted.dtcg);
-        break;
       case "fix-diff":
         res = { ok: true, output: "" };
         break;
@@ -272,8 +272,6 @@ export async function mountPlayground({
 
     if (res && res.ok) {
       if (activeTarget === "fix-diff") {
-        docsFrame.style.display = "none";
-        output.style.display = "block";
         const fixed = kento.fixDocument(converted.dtcg);
         const beforeFormatted = kento.formatDocument(converted.dtcg);
         const beforeText = beforeFormatted.ok && beforeFormatted.formatted
@@ -301,16 +299,43 @@ export async function mountPlayground({
       }
 
       lastOutput = res.output ?? "";
-      if (activeTarget === "docs") {
-        output.style.display = "none";
-        docsFrame.style.display = "block";
-        docsFrame.srcdoc = lastOutput;
-      } else {
-        docsFrame.style.display = "none";
-        output.style.display = "block";
-        renderOutputCode(lastOutput, activeTarget);
-      }
+      renderOutputCode(lastOutput, activeTarget);
     }
+  }
+
+  function syncDocsButtonTitle() {
+    if (!openDocsBtn) return;
+    if (!isDirty && presetEl.value.startsWith("brand:")) {
+      openDocsBtn.title = "Open full multi-context generated docs site in a new tab";
+    } else {
+      openDocsBtn.title = "Compile current tokens into a standalone docs site in a new tab";
+    }
+  }
+
+  function openStandaloneDocs() {
+    if (!isDirty && presetEl.value.startsWith("brand:")) {
+      const brand = presetEl.value.slice("brand:".length);
+      window.open(`${catalogBaseUrl}${brand}/index.html`, "_blank", "noopener");
+      return;
+    }
+    const converted = toDtcgSource();
+    if (!converted.ok) {
+      statusEl.textContent = "Import error";
+      statusEl.className = "status err";
+      diagsEl.textContent = converted.error;
+      return;
+    }
+    const res = kento.compileDocs(converted.dtcg);
+    if (!res?.ok || !res.output) {
+      diagsEl.textContent = res?.error || "Failed to generate standalone docs site.";
+      return;
+    }
+    if (lastDocsBlobUrl) {
+      URL.revokeObjectURL(lastDocsBlobUrl);
+    }
+    const blob = new Blob([res.output], { type: "text/html;charset=utf-8" });
+    lastDocsBlobUrl = URL.createObjectURL(blob);
+    window.open(lastDocsBlobUrl, "_blank");
   }
 
   async function loadPreset(value) {
@@ -338,6 +363,8 @@ export async function mountPlayground({
             ? "figma-variables.json (auto-converted to DTCG 2025.10)"
             : "tokens-studio.json (auto-upgraded to DTCG 2025.10)";
     }
+    isDirty = false;
+    syncDocsButtonTitle();
     compileNow();
   }
 
@@ -366,6 +393,8 @@ export async function mountPlayground({
     const fixed = kento.fixDocument(editor.value);
     if (fixed.ok && fixed.changed && fixed.formatted) {
       editor.value = fixed.formatted;
+      isDirty = true;
+      syncDocsButtonTitle();
       flashNote = `✓ kento fix applied ${fixed.changes.length} DTCG 2025.10 upgrade(s)`;
       compileNow();
     } else if (fixed.ok) {
@@ -379,9 +408,15 @@ export async function mountPlayground({
     const fmt = kento.formatDocument(editor.value);
     if (fmt.ok && fmt.formatted) {
       editor.value = fmt.formatted;
+      isDirty = true;
+      syncDocsButtonTitle();
       compileNow();
     }
   });
+
+  if (openDocsBtn) {
+    openDocsBtn.addEventListener("click", openStandaloneDocs);
+  }
 
   copyBtn.addEventListener("click", () => {
     if (navigator.clipboard) {
@@ -394,7 +429,11 @@ export async function mountPlayground({
     }
   });
 
-  editor.addEventListener("input", compileNow);
+  editor.addEventListener("input", () => {
+    isDirty = true;
+    syncDocsButtonTitle();
+    compileNow();
+  });
   if (editorHighlight) {
     editor.addEventListener("scroll", () => {
       editorHighlight.scrollTop = editor.scrollTop;

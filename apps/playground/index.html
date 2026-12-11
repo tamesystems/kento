@@ -505,11 +505,111 @@
     font-size: 11.5px;
     border-top: 1px solid var(--border);
   }
-  .pg-pane iframe {
+  .pg-output-actions { display: flex; align-items: center; gap: 6px; }
+  .pg-bar button.docs-launch {
+    border-color: rgba(240, 82, 73, 0.45);
+    color: #FDA4AF;
+    background: rgba(240, 82, 73, 0.1);
+    font-weight: 600;
+    padding: 4px 9px;
+    font-size: 11.5px;
+  }
+  .pg-bar button.docs-launch:hover {
+    border-color: var(--vermilion);
+    background: rgba(240, 82, 73, 0.2);
+    color: #fff;
+  }
+  .catalog-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 16px;
+  }
+  .catalog-card {
+    display: flex;
+    flex-direction: column;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    overflow: hidden;
+    transition: border-color 0.15s, transform 0.15s;
+  }
+  .catalog-card:hover {
+    border-color: var(--border-strong);
+    transform: translateY(-2px);
+  }
+  .swatch-strip {
+    display: grid;
+    grid-template-columns: repeat(6, 1fr);
+    height: 9px;
+    background: var(--surface-2);
+    border-bottom: 1px solid var(--border);
+  }
+  .swatch { display: block; height: 100%; }
+  .catalog-body {
+    padding: 16px 18px 18px;
+    display: flex;
+    flex-direction: column;
     flex: 1;
-    border: none;
-    background: #ffffff;
-    display: none;
+    gap: 10px;
+  }
+  .catalog-top {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .catalog-top h3 {
+    margin: 0;
+    font-size: 15.5px;
+    letter-spacing: -0.02em;
+    line-height: 1.3;
+  }
+  .catalog-top h3 a { text-decoration: none; }
+  .catalog-top h3 a:hover { color: var(--vermilion); }
+  .catalog-desc {
+    margin: 0;
+    font-size: 13px;
+    color: var(--muted);
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    flex: 1;
+  }
+  .catalog-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 10px;
+    font-size: 12px;
+    color: var(--subtle);
+    padding-top: 8px;
+    border-top: 1px solid var(--border);
+  }
+  .catalog-meta strong { color: var(--fg); font-family: var(--mono); }
+  .pill-ctx {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 7px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-family: var(--mono);
+    background: rgba(59, 130, 246, 0.12);
+    color: #93C5FD;
+    border: 1px solid rgba(59, 130, 246, 0.28);
+  }
+  .catalog-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 2px;
+  }
+  .corpus-actions {
+    display: inline-flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 6px;
+    white-space: nowrap;
   }
   .pg-diags {
     border-top: 1px solid var(--border);
@@ -701,6 +801,7 @@
     .pg-pane { border-right: none; border-bottom: 1px solid var(--border); }
     .bench-grid { grid-template-columns: 1fr; }
     .features-grid { grid-template-columns: 1fr; }
+    .catalog-grid { grid-template-columns: 1fr; }
     .nav-links { display: none; }
   }
 </style>
@@ -721,6 +822,7 @@
     </a>
     <div class="nav-links">
       <a href="#playground">Playground</a>
+      <a href="./catalogs.html">Catalogs</a>
       <a href="#dtcg">DTCG 2025.10</a>
       <a href="#benchmarks">Benchmarks</a>
       <a href="#features">Capabilities</a>
@@ -746,7 +848,7 @@
 
       <div class="hero-cta">
         <a class="btn btn-primary" href="#playground">Launch Live Playground ↓</a>
-        <a class="btn" href="#benchmarks">See Benchmarks</a>
+        <a class="btn" href="./catalogs.html">Browse 25 Token Catalogs →</a>
         <a class="btn" href="https://github.com/tamesystems/kento" target="_blank" rel="noreferrer">Star on GitHub ↗</a>
       </div>
 
@@ -887,16 +989,33 @@
                 <button data-target="swift">Swift</button>
                 <button data-target="kotlin">Kotlin</button>
                 <button data-target="figma">Figma</button>
-                <button data-target="docs">Docs</button>
                 <button data-target="fix-diff">Diff</button>
               </div>
-              <button id="copy-btn" type="button" style="padding:4px 8px;font-size:11.5px">Copy</button>
+              <div class="pg-output-actions">
+                <button id="open-docs-btn" class="docs-launch" type="button" title="Open generated token catalog as its own full-page site">Docs Site ↗</button>
+                <button id="copy-btn" type="button" style="padding:4px 8px;font-size:11.5px">Copy</button>
+              </div>
             </div>
             <div id="output" class="code-output"><!--PRE_HIGHLIGHT_OUTPUT--></div>
-            <iframe id="docs-frame" sandbox="allow-scripts" title="Generated HTML Token Catalog"></iframe>
           </div>
         </div>
       </div>
+    </div>
+  </section>
+
+  <!-- STANDALONE GENERATED TOKEN CATALOGS -->
+  <section id="catalogs" class="block">
+    <div class="container">
+      <div class="section-head">
+        <div>
+          <h2>Standalone token documentation sites</h2>
+          <p class="section-sub">
+            <code>kento docs</code> compiles any DTCG 2025.10 project into its own self-contained, zero-dependency HTML site — complete with live multi-theme switching, <code>⌘K</code> search, WCAG 2.1 contrast badges, animated motion previews, and copyable platform snippets. Explore real-world catalogs live as standalone sites:
+          </p>
+        </div>
+        <a class="btn btn-sm" href="./catalogs.html">Browse all 25 Catalogs →</a>
+      </div>
+      <div class="catalog-grid"><!--FEATURED_CATALOGS--></div>
     </div>
   </section>
 
@@ -1112,7 +1231,7 @@
               <td class="num">114</td>
               <td><span class="pill-ok">0 errors</span></td>
               <td>Native OKLCH P3 + sRGB fallbacks · light &amp; dark</td>
-              <td class="num"><button class="btn btn-sm load-brand" data-brand="brand:vercel-geist">Try ↑</button></td>
+              <td class="num"><div class="corpus-actions"><a class="btn btn-sm" href="./dist/catalogs/vercel-geist/index.html" target="_blank" rel="noreferrer">Catalog ↗</a><button class="btn btn-sm load-brand" data-brand="brand:vercel-geist">Try ↑</button></div></td>
             </tr>
             <tr>
               <td><strong>Porsche Design System v3</strong></td>
@@ -1120,7 +1239,7 @@
               <td class="num">58</td>
               <td><span class="pill-ok">0 errors</span></td>
               <td>Light &amp; dark themes, spacing, shadows &amp; motion</td>
-              <td class="num"><button class="btn btn-sm load-brand" data-brand="brand:porsche-v3">Try ↑</button></td>
+              <td class="num"><div class="corpus-actions"><a class="btn btn-sm" href="./dist/catalogs/porsche-v3/index.html" target="_blank" rel="noreferrer">Catalog ↗</a><button class="btn btn-sm load-brand" data-brand="brand:porsche-v3">Try ↑</button></div></td>
             </tr>
             <tr>
               <td><strong>Red Hat Design System</strong></td>
@@ -1128,7 +1247,7 @@
               <td class="num">266</td>
               <td><span class="pill-ok">0 errors</span></td>
               <td>Full palette + <code>on-light</code>/<code>on-dark</code> semantic aliases</td>
-              <td class="num"><button class="btn btn-sm load-brand" data-brand="brand:redhat-ux">Try ↑</button></td>
+              <td class="num"><div class="corpus-actions"><a class="btn btn-sm" href="./dist/catalogs/redhat-ux/index.html" target="_blank" rel="noreferrer">Catalog ↗</a><button class="btn btn-sm load-brand" data-brand="brand:redhat-ux">Try ↑</button></div></td>
             </tr>
             <tr>
               <td><strong>Visa Product Design System</strong></td>
@@ -1136,7 +1255,7 @@
               <td class="num">120</td>
               <td><span class="pill-ok">0 errors</span></td>
               <td><code>visa-light</code>, <code>visa-dark</code> &amp; <code>visa-hybrid</code> + elevation</td>
-              <td class="num"><button class="btn btn-sm load-brand" data-brand="brand:visa-nova">Try ↑</button></td>
+              <td class="num"><div class="corpus-actions"><a class="btn btn-sm" href="./dist/catalogs/visa-nova/index.html" target="_blank" rel="noreferrer">Catalog ↗</a><button class="btn btn-sm load-brand" data-brand="brand:visa-nova">Try ↑</button></div></td>
             </tr>
             <tr>
               <td><strong>Palantir Blueprint v5</strong></td>
@@ -1144,7 +1263,7 @@
               <td class="num">145</td>
               <td><span class="pill-ok">0 errors</span></td>
               <td>87-color palette + light/dark semantic &amp; multi-layer shadows</td>
-              <td class="num"><button class="btn btn-sm load-brand" data-brand="brand:palantir-blueprint">Try ↑</button></td>
+              <td class="num"><div class="corpus-actions"><a class="btn btn-sm" href="./dist/catalogs/palantir-blueprint/index.html" target="_blank" rel="noreferrer">Catalog ↗</a><button class="btn btn-sm load-brand" data-brand="brand:palantir-blueprint">Try ↑</button></div></td>
             </tr>
             <tr>
               <td><strong>Cisco Momentum Design</strong></td>
@@ -1152,7 +1271,7 @@
               <td class="num">694</td>
               <td><span class="pill-ok">0 errors</span></td>
               <td>Core scales + 4 Webex themes (<code>light</code>, <code>dark</code>, <code>hc-light</code>, <code>hc-dark</code>)</td>
-              <td class="num"><button class="btn btn-sm load-brand" data-brand="brand:cisco-momentum">Try ↑</button></td>
+              <td class="num"><div class="corpus-actions"><a class="btn btn-sm" href="./dist/catalogs/cisco-momentum/index.html" target="_blank" rel="noreferrer">Catalog ↗</a><button class="btn btn-sm load-brand" data-brand="brand:cisco-momentum">Try ↑</button></div></td>
             </tr>
             <tr>
               <td><strong>eBay Evo</strong></td>
@@ -1160,7 +1279,7 @@
               <td class="num">337</td>
               <td><span class="pill-ok">0 errors</span></td>
               <td>Core palette, semantic aliases, DTCG gradients &amp; descriptions</td>
-              <td class="num"><button class="btn btn-sm load-brand" data-brand="brand:ebay-evo">Try ↑</button></td>
+              <td class="num"><div class="corpus-actions"><a class="btn btn-sm" href="./dist/catalogs/ebay-evo/index.html" target="_blank" rel="noreferrer">Catalog ↗</a><button class="btn btn-sm load-brand" data-brand="brand:ebay-evo">Try ↑</button></div></td>
             </tr>
             <tr>
               <td><strong>Clarity Design System</strong></td>
@@ -1168,7 +1287,7 @@
               <td class="num">553</td>
               <td><span class="pill-ok">0 errors</span></td>
               <td>Global HSL palette + light &amp; dark semantic aliases</td>
-              <td class="num"><button class="btn btn-sm load-brand" data-brand="brand:clarity-design">Try ↑</button></td>
+              <td class="num"><div class="corpus-actions"><a class="btn btn-sm" href="./dist/catalogs/clarity-design/index.html" target="_blank" rel="noreferrer">Catalog ↗</a><button class="btn btn-sm load-brand" data-brand="brand:clarity-design">Try ↑</button></div></td>
             </tr>
             <tr>
               <td><strong>HashiCorp Helios</strong></td>
@@ -1176,7 +1295,7 @@
               <td class="num">216</td>
               <td><span class="pill-ok">0 errors</span></td>
               <td>Core + product colors · <code>light</code>, <code>dark</code> &amp; <code>darkest</code></td>
-              <td class="num"><button class="btn btn-sm load-brand" data-brand="brand:hashicorp-helios">Try ↑</button></td>
+              <td class="num"><div class="corpus-actions"><a class="btn btn-sm" href="./dist/catalogs/hashicorp-helios/index.html" target="_blank" rel="noreferrer">Catalog ↗</a><button class="btn btn-sm load-brand" data-brand="brand:hashicorp-helios">Try ↑</button></div></td>
             </tr>
             <tr>
               <td><strong>Workday Canvas</strong></td>
@@ -1184,7 +1303,7 @@
               <td class="num">686</td>
               <td><span class="pill-ok">0 errors</span></td>
               <td>Native OKLCH scales + light/dark brand &amp; system aliases</td>
-              <td class="num"><button class="btn btn-sm load-brand" data-brand="brand:workday-canvas">Try ↑</button></td>
+              <td class="num"><div class="corpus-actions"><a class="btn btn-sm" href="./dist/catalogs/workday-canvas/index.html" target="_blank" rel="noreferrer">Catalog ↗</a><button class="btn btn-sm load-brand" data-brand="brand:workday-canvas">Try ↑</button></div></td>
             </tr>
             <tr>
               <td><strong>Adobe Spectrum 2</strong></td>
@@ -1192,7 +1311,7 @@
               <td class="num">881</td>
               <td><span class="pill-ok">0 errors</span></td>
               <td><code>light</code>, <code>dark</code> &amp; <code>wireframe</code> themes, layout &amp; typography</td>
-              <td class="num"><button class="btn btn-sm load-brand" data-brand="brand:adobe-spectrum-2">Try ↑</button></td>
+              <td class="num"><div class="corpus-actions"><a class="btn btn-sm" href="./dist/catalogs/adobe-spectrum-2/index.html" target="_blank" rel="noreferrer">Catalog ↗</a><button class="btn btn-sm load-brand" data-brand="brand:adobe-spectrum-2">Try ↑</button></div></td>
             </tr>
             <tr>
               <td><strong>Dell Design System</strong></td>
@@ -1200,7 +1319,7 @@
               <td class="num">305</td>
               <td><span class="pill-ok">0 errors</span></td>
               <td>Core palette, sizes, radii &amp; light/dark semantic aliases</td>
-              <td class="num"><button class="btn btn-sm load-brand" data-brand="brand:dell-dds">Try ↑</button></td>
+              <td class="num"><div class="corpus-actions"><a class="btn btn-sm" href="./dist/catalogs/dell-dds/index.html" target="_blank" rel="noreferrer">Catalog ↗</a><button class="btn btn-sm load-brand" data-brand="brand:dell-dds">Try ↑</button></div></td>
             </tr>
             <tr>
               <td><strong>JSTOR Pharos</strong></td>
@@ -1208,7 +1327,7 @@
               <td class="num">100</td>
               <td><span class="pill-ok">0 errors</span></td>
               <td>Editorial palette, 5-level elevation shadows, typography &amp; motion</td>
-              <td class="num"><button class="btn btn-sm load-brand" data-brand="brand:jstor-pharos">Try ↑</button></td>
+              <td class="num"><div class="corpus-actions"><a class="btn btn-sm" href="./dist/catalogs/jstor-pharos/index.html" target="_blank" rel="noreferrer">Catalog ↗</a><button class="btn btn-sm load-brand" data-brand="brand:jstor-pharos">Try ↑</button></div></td>
             </tr>
             <tr>
               <td><strong>Instructure UI</strong></td>
@@ -1216,7 +1335,7 @@
               <td class="num">103</td>
               <td><span class="pill-ok">0 errors</span></td>
               <td><code>light</code>, <code>dark</code>, <code>canvas</code> &amp; <code>high-contrast</code> themes + elevation</td>
-              <td class="num"><button class="btn btn-sm load-brand" data-brand="brand:instructure-ui">Try ↑</button></td>
+              <td class="num"><div class="corpus-actions"><a class="btn btn-sm" href="./dist/catalogs/instructure-ui/index.html" target="_blank" rel="noreferrer">Catalog ↗</a><button class="btn btn-sm load-brand" data-brand="brand:instructure-ui">Try ↑</button></div></td>
             </tr>
             <tr>
               <td><strong>U.S. Web Design System (USWDS)</strong></td>
@@ -1224,7 +1343,7 @@
               <td class="num">596</td>
               <td><span class="pill-ok">0 errors</span></td>
               <td>24 color families + vivid scales, theme aliases, 8px spacing &amp; type</td>
-              <td class="num"><button class="btn btn-sm load-brand" data-brand="brand:uswds">Try ↑</button></td>
+              <td class="num"><div class="corpus-actions"><a class="btn btn-sm" href="./dist/catalogs/uswds/index.html" target="_blank" rel="noreferrer">Catalog ↗</a><button class="btn btn-sm load-brand" data-brand="brand:uswds">Try ↑</button></div></td>
             </tr>
             <tr>
               <td><strong>Salesforce Lightning (SLDS)</strong></td>
@@ -1232,7 +1351,7 @@
               <td class="num">370</td>
               <td><span class="pill-ok">0 errors</span></td>
               <td>Official <code>--slds-g-*</code> global hooks: palettes, shadows, durations &amp; radii</td>
-              <td class="num"><button class="btn btn-sm load-brand" data-brand="brand:salesforce-lightning">Try ↑</button></td>
+              <td class="num"><div class="corpus-actions"><a class="btn btn-sm" href="./dist/catalogs/salesforce-lightning/index.html" target="_blank" rel="noreferrer">Catalog ↗</a><button class="btn btn-sm load-brand" data-brand="brand:salesforce-lightning">Try ↑</button></div></td>
             </tr>
             <tr>
               <td><strong>GOV.UK Design System</strong></td>
@@ -1240,7 +1359,7 @@
               <td class="num">120</td>
               <td><span class="pill-ok">0 errors</span></td>
               <td>Refreshed brand palette, 20 functional aliases, spacing &amp; GDS Transport</td>
-              <td class="num"><button class="btn btn-sm load-brand" data-brand="brand:govuk">Try ↑</button></td>
+              <td class="num"><div class="corpus-actions"><a class="btn btn-sm" href="./dist/catalogs/govuk/index.html" target="_blank" rel="noreferrer">Catalog ↗</a><button class="btn btn-sm load-brand" data-brand="brand:govuk">Try ↑</button></div></td>
             </tr>
             <tr>
               <td><strong>Oracle JET Redwood</strong></td>
@@ -1248,7 +1367,7 @@
               <td class="num">307</td>
               <td><span class="pill-ok">0 errors</span></td>
               <td>Warm neutrals, teal-to-gold <code>.oj-color-invert</code> dark theme, DVT &amp; type</td>
-              <td class="num"><button class="btn btn-sm load-brand" data-brand="brand:oracle-redwood">Try ↑</button></td>
+              <td class="num"><div class="corpus-actions"><a class="btn btn-sm" href="./dist/catalogs/oracle-redwood/index.html" target="_blank" rel="noreferrer">Catalog ↗</a><button class="btn btn-sm load-brand" data-brand="brand:oracle-redwood">Try ↑</button></div></td>
             </tr>
             <tr>
               <td><strong>SAP Design System (Horizon)</strong></td>
@@ -1256,7 +1375,7 @@
               <td class="num">329</td>
               <td><span class="pill-ok">0 errors</span></td>
               <td>Morning, Evening, HCB &amp; HCW themes, <code>72</code> type, elevation &amp; Joule AI</td>
-              <td class="num"><button class="btn btn-sm load-brand" data-brand="brand:sap-horizon">Try ↑</button></td>
+              <td class="num"><div class="corpus-actions"><a class="btn btn-sm" href="./dist/catalogs/sap-horizon/index.html" target="_blank" rel="noreferrer">Catalog ↗</a><button class="btn btn-sm load-brand" data-brand="brand:sap-horizon">Try ↑</button></div></td>
             </tr>
             <tr>
               <td><strong>Shopify Polaris</strong></td>
@@ -1264,7 +1383,7 @@
               <td class="num">67</td>
               <td><span class="pill-ok">0 errors</span></td>
               <td>100% strict DTCG 2025.10 out of the box</td>
-              <td class="num"><button class="btn btn-sm load-brand" data-brand="brand:shopify-polaris">Try ↑</button></td>
+              <td class="num"><div class="corpus-actions"><a class="btn btn-sm" href="./dist/catalogs/shopify-polaris/index.html" target="_blank" rel="noreferrer">Catalog ↗</a><button class="btn btn-sm load-brand" data-brand="brand:shopify-polaris">Try ↑</button></div></td>
             </tr>
             <tr>
               <td><strong>Figma SDS</strong></td>
@@ -1272,7 +1391,7 @@
               <td class="num">298</td>
               <td><span class="pill-warn">19 errors</span></td>
               <td><span class="pill-ok">0 errors</span> after <code>kento fix</code></td>
-              <td class="num"><button class="btn btn-sm load-brand" data-brand="brand:figma-sds">Try ↑</button></td>
+              <td class="num"><div class="corpus-actions"><a class="btn btn-sm" href="./dist/catalogs/figma-sds/index.html" target="_blank" rel="noreferrer">Catalog ↗</a><button class="btn btn-sm load-brand" data-brand="brand:figma-sds">Try ↑</button></div></td>
             </tr>
             <tr>
               <td><strong>Microsoft Fluent 2</strong></td>
@@ -1280,7 +1399,7 @@
               <td class="num">179</td>
               <td><span class="pill-warn">32 errors</span></td>
               <td><span class="pill-ok">0 errors</span> after <code>kento fix</code></td>
-              <td class="num"><button class="btn btn-sm load-brand" data-brand="brand:microsoft-fluent">Try ↑</button></td>
+              <td class="num"><div class="corpus-actions"><a class="btn btn-sm" href="./dist/catalogs/microsoft-fluent/index.html" target="_blank" rel="noreferrer">Catalog ↗</a><button class="btn btn-sm load-brand" data-brand="brand:microsoft-fluent">Try ↑</button></div></td>
             </tr>
             <tr>
               <td><strong>IBM Carbon</strong></td>
@@ -1288,7 +1407,7 @@
               <td class="num">356</td>
               <td><span class="pill-warn">68 errors</span></td>
               <td>3 viewport <code>vw</code> units remain · 0 errors lenient</td>
-              <td class="num"><button class="btn btn-sm load-brand" data-brand="brand:ibm-carbon">Try ↑</button></td>
+              <td class="num"><div class="corpus-actions"><a class="btn btn-sm" href="./dist/catalogs/ibm-carbon/index.html" target="_blank" rel="noreferrer">Catalog ↗</a><button class="btn btn-sm load-brand" data-brand="brand:ibm-carbon">Try ↑</button></div></td>
             </tr>
             <tr>
               <td><strong>GitHub Primer</strong></td>
@@ -1296,7 +1415,7 @@
               <td class="num">1,473</td>
               <td><span class="pill-warn">5 errors</span></td>
               <td><span class="pill-ok">0 errors</span> lenient · 6 contexts compiled</td>
-              <td class="num"><button class="btn btn-sm load-brand" data-brand="brand:github-primer">Try ↑</button></td>
+              <td class="num"><div class="corpus-actions"><a class="btn btn-sm" href="./dist/catalogs/github-primer/index.html" target="_blank" rel="noreferrer">Catalog ↗</a><button class="btn btn-sm load-brand" data-brand="brand:github-primer">Try ↑</button></div></td>
             </tr>
             <tr>
               <td><strong>Adobe Spectrum</strong></td>
@@ -1304,7 +1423,7 @@
               <td class="num">1,579</td>
               <td><span class="pill-warn">177 errors</span></td>
               <td><span class="pill-ok">0 errors</span> lenient · 2,419 CSS lines</td>
-              <td class="num"><button class="btn btn-sm load-brand" data-brand="brand:adobe-spectrum">Try ↑</button></td>
+              <td class="num"><div class="corpus-actions"><a class="btn btn-sm" href="./dist/catalogs/adobe-spectrum/index.html" target="_blank" rel="noreferrer">Catalog ↗</a><button class="btn btn-sm load-brand" data-brand="brand:adobe-spectrum">Try ↑</button></div></td>
             </tr>
             <tr>
               <td><strong>Apple HIG</strong></td>
@@ -1336,6 +1455,7 @@
     <div class="footer-links">
       <a href="https://github.com/tamesystems/kento" target="_blank" rel="noreferrer">GitHub</a>
       <a href="https://www.designtokens.org/TR/2025.10/" target="_blank" rel="noreferrer">DTCG 2025.10 Spec ↗</a>
+      <a href="./catalogs.html">Token Catalogs</a>
       <a href="./docs.html">Docs</a>
       <a href="./playground.html">Fullscreen Playground</a>
       <a href="#benchmarks">Benchmarks</a>
@@ -1375,12 +1495,12 @@
     highlights,
     diffView,
     presetBaseUrl: "./dist/presets/",
+    catalogBaseUrl: "./dist/catalogs/",
     initialPreset: "dtcg",
     elements: {
       editor: document.getElementById("editor"),
       editorHighlight: document.getElementById("editor-highlight"),
       output: document.getElementById("output"),
-      docsFrame: document.getElementById("docs-frame"),
       diagsEl: document.getElementById("diags"),
       statusEl: document.getElementById("status"),
       countEl: document.getElementById("token-count"),
@@ -1391,6 +1511,7 @@
       fixBtn: document.getElementById("fix-btn"),
       formatBtn: document.getElementById("format-btn"),
       copyBtn: document.getElementById("copy-btn"),
+      openDocsBtn: document.getElementById("open-docs-btn"),
     },
   });
 

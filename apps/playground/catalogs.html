@@ -1,0 +1,556 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Kento Token Catalogs — 25 Standalone Design System Docs Sites</title>
+<meta name="description" content="Explore 25 real-world design systems compiled by Kento into self-contained, multi-context HTML token catalogs with live theme switching, WCAG contrast badges, and copyable platform snippets." />
+<meta property="og:type" content="website" />
+<meta property="og:url" content="https://tamesystems.github.io/kento/catalogs.html" />
+<meta property="og:title" content="Kento Token Catalogs — 25 Standalone Design System Docs Sites" />
+<meta property="og:description" content="Self-contained multi-context HTML documentation portals generated from DTCG 2025.10 tokens by kento docs." />
+<meta property="og:image" content="https://tamesystems.github.io/kento/assets/kento-og.png" />
+<meta name="twitter:card" content="summary_large_image" />
+<meta name="twitter:image" content="https://tamesystems.github.io/kento/assets/kento-og.png" />
+<link rel="icon" type="image/svg+xml" href="./assets/kento-icon.svg" />
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #0B0D12;
+    --surface: #11141C;
+    --surface-2: #161A24;
+    --border: #1E2433;
+    --border-strong: #2C3448;
+    --fg: #F8FAFC;
+    --muted: #94A3B8;
+    --subtle: #64748B;
+    --vermilion: #F05249;
+    --vermilion-soft: rgba(240, 82, 73, 0.14);
+    --blue: #3B82F6;
+    --ok: #22C55E;
+    --warn: #F59E0B;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    --sans: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--fg);
+    font-family: var(--sans);
+    line-height: 1.6;
+    -webkit-font-smoothing: antialiased;
+  }
+  a { color: inherit; }
+  .container { max-width: 1180px; margin: 0 auto; padding: 0 24px; }
+
+  nav.top-nav {
+    position: sticky;
+    top: 0;
+    z-index: 40;
+    background: rgba(11, 13, 18, 0.88);
+    backdrop-filter: blur(12px);
+    border-bottom: 1px solid var(--border);
+  }
+  .nav-inner {
+    max-width: 1180px;
+    margin: 0 auto;
+    padding: 0 24px;
+    height: 62px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+  }
+  .nav-brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    text-decoration: none;
+    font-weight: 700;
+    font-size: 18px;
+    letter-spacing: -0.04em;
+  }
+  .nav-links {
+    display: flex;
+    align-items: center;
+    gap: 22px;
+    font-size: 13.5px;
+    color: var(--muted);
+  }
+  .nav-links a { text-decoration: none; }
+  .nav-links a:hover, .nav-links a.active { color: var(--fg); }
+  .nav-actions { display: flex; align-items: center; gap: 8px; }
+
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 8px 14px;
+    border-radius: 7px;
+    font-size: 13px;
+    font-weight: 600;
+    text-decoration: none;
+    border: 1px solid var(--border-strong);
+    background: var(--surface);
+    color: var(--fg);
+    cursor: pointer;
+    transition: border-color 0.15s, background 0.15s;
+  }
+  .btn:hover { border-color: #475569; background: var(--surface-2); }
+  .btn-sm { padding: 6px 11px; font-size: 12px; }
+  .btn-primary { background: var(--vermilion); border-color: var(--vermilion); color: #fff; }
+  .btn-primary:hover { background: #dc443b; border-color: #dc443b; }
+
+  .hero {
+    padding: 56px 0 36px;
+    border-bottom: 1px solid var(--border);
+    background-image:
+      linear-gradient(to right, rgba(148, 163, 184, 0.045) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(148, 163, 184, 0.045) 1px, transparent 1px);
+    background-size: 40px 40px;
+  }
+  .eyebrow {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 4px 10px;
+    border-radius: 999px;
+    border: 1px solid rgba(240, 82, 73, 0.35);
+    background: var(--vermilion-soft);
+    color: #FDA4AF;
+    font-family: var(--mono);
+    font-size: 11.5px;
+    margin-bottom: 14px;
+  }
+  .hero h1 {
+    margin: 0 0 12px;
+    font-size: clamp(30px, 4.5vw, 46px);
+    letter-spacing: -0.04em;
+    line-height: 1.08;
+  }
+  .hero p {
+    margin: 0 0 22px;
+    max-width: 720px;
+    color: var(--muted);
+    font-size: 16px;
+  }
+  .hero-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px;
+  }
+  .cli-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 7px 12px;
+    border-radius: 7px;
+    border: 1px solid var(--border-strong);
+    background: var(--surface);
+    font-family: var(--mono);
+    font-size: 12.5px;
+    color: var(--fg);
+  }
+  .cli-pill .prompt { color: var(--vermilion); user-select: none; }
+
+  .controls-bar {
+    position: sticky;
+    top: 62px;
+    z-index: 30;
+    background: rgba(11, 13, 18, 0.92);
+    backdrop-filter: blur(10px);
+    border-bottom: 1px solid var(--border);
+    padding: 14px 0;
+  }
+  .controls-inner {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .search-wrap {
+    flex: 1 1 260px;
+    max-width: 380px;
+    position: relative;
+  }
+  .search-wrap input {
+    width: 100%;
+    padding: 8px 12px 8px 34px;
+    border-radius: 7px;
+    border: 1px solid var(--border-strong);
+    background: var(--surface);
+    color: var(--fg);
+    font-size: 13px;
+    outline: none;
+  }
+  .search-wrap input:focus { border-color: var(--vermilion); }
+  .search-wrap svg {
+    position: absolute;
+    left: 11px;
+    top: 50%;
+    transform: translateY(-50%);
+    color: var(--subtle);
+    pointer-events: none;
+  }
+  .filter-pills {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+  }
+  .filter-pills button {
+    padding: 6px 11px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--muted);
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+  }
+  .filter-pills button:hover { color: var(--fg); border-color: var(--border-strong); }
+  .filter-pills button.active {
+    background: var(--fg);
+    color: var(--bg);
+    border-color: var(--fg);
+    font-weight: 600;
+  }
+  .count-meta {
+    font-family: var(--mono);
+    font-size: 12px;
+    color: var(--muted);
+  }
+
+  .catalog-section { padding: 32px 0 80px; }
+  .catalog-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 18px;
+  }
+  .catalog-card {
+    display: flex;
+    flex-direction: column;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    overflow: hidden;
+    transition: border-color 0.15s, transform 0.15s;
+  }
+  .catalog-card:hover {
+    border-color: var(--border-strong);
+    transform: translateY(-2px);
+  }
+  .catalog-card.hidden { display: none; }
+  .swatch-strip {
+    display: grid;
+    grid-template-columns: repeat(6, 1fr);
+    height: 10px;
+    background: var(--surface-2);
+    border-bottom: 1px solid var(--border);
+  }
+  .swatch { display: block; height: 100%; }
+  .catalog-body {
+    padding: 16px 18px 18px;
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    gap: 10px;
+  }
+  .catalog-top {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .catalog-top h3 {
+    margin: 0;
+    font-size: 15.5px;
+    letter-spacing: -0.02em;
+    line-height: 1.3;
+  }
+  .catalog-top h3 a { text-decoration: none; }
+  .catalog-top h3 a:hover { color: var(--vermilion); }
+  .pill-ok, .pill-warn, .pill-ctx {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 7px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 600;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+  .pill-ok {
+    background: rgba(34, 197, 94, 0.12);
+    color: #4ADE80;
+    border: 1px solid rgba(34, 197, 94, 0.3);
+  }
+  .pill-warn {
+    background: rgba(245, 158, 11, 0.12);
+    color: #FBBF24;
+    border: 1px solid rgba(245, 158, 11, 0.3);
+  }
+  .pill-ctx {
+    background: rgba(59, 130, 246, 0.12);
+    color: #93C5FD;
+    border: 1px solid rgba(59, 130, 246, 0.28);
+    font-family: var(--mono);
+    font-weight: 500;
+    white-space: normal;
+  }
+  .catalog-desc {
+    margin: 0;
+    font-size: 13px;
+    color: var(--muted);
+    display: -webkit-box;
+    -webkit-line-clamp: 3;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    flex: 1;
+  }
+  .catalog-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 12px;
+    font-size: 12px;
+    color: var(--subtle);
+    padding-top: 6px;
+    border-top: 1px solid var(--border);
+  }
+  .catalog-meta strong { color: var(--fg); font-family: var(--mono); }
+  .catalog-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 4px;
+  }
+  .empty-state {
+    display: none;
+    text-align: center;
+    padding: 48px 20px;
+    border: 1px dashed var(--border-strong);
+    border-radius: 12px;
+    color: var(--muted);
+    font-size: 14px;
+  }
+
+  footer {
+    border-top: 1px solid var(--border);
+    padding: 28px 0;
+    color: var(--subtle);
+    font-size: 13px;
+  }
+  .footer-inner {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+  }
+  .footer-links { display: flex; flex-wrap: wrap; gap: 18px; }
+  .footer-links a { text-decoration: none; color: var(--muted); }
+  .footer-links a:hover { color: var(--fg); }
+
+  @media (max-width: 1024px) {
+    .catalog-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  @media (max-width: 680px) {
+    .catalog-grid { grid-template-columns: 1fr; }
+    .nav-links { display: none; }
+  }
+</style>
+</head>
+<body>
+<nav class="top-nav">
+  <div class="nav-inner">
+    <a class="nav-brand" href="./index.html">
+      <svg width="26" height="26" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+        <rect x="11" y="10" width="10" height="15" rx="1.5" fill="#F8FAFC"/>
+        <rect x="11" y="28" width="10" height="8" rx="1.5" fill="#F05249"/>
+        <rect x="11" y="39" width="10" height="15" rx="1.5" fill="#F8FAFC"/>
+        <path d="M25 30L42 10H53L36 30H25Z" fill="#F8FAFC"/>
+        <path d="M25 34H36L53 54H42L25 34Z" fill="#F8FAFC"/>
+      </svg>
+      <span>kento</span>
+    </a>
+    <div class="nav-links">
+      <a href="./index.html#playground">Playground</a>
+      <a href="./catalogs.html" class="active">Catalogs</a>
+      <a href="./index.html#benchmarks">Benchmarks</a>
+      <a href="./docs.html">Docs</a>
+      <a href="./playground.html">Fullscreen</a>
+    </div>
+    <div class="nav-actions">
+      <a class="btn btn-sm" href="https://github.com/tamesystems/kento" target="_blank" rel="noreferrer">GitHub ↗</a>
+      <a class="btn btn-primary btn-sm" href="./playground.html">Try Live</a>
+    </div>
+  </div>
+</nav>
+
+<section class="hero">
+  <div class="container">
+    <div class="eyebrow">kento docs · Standalone Sites</div>
+    <h1>Generated Token Catalogs</h1>
+    <p>
+      Every catalog below is its own self-contained, zero-dependency HTML site generated directly from DTCG 2025.10 tokens and <code>.resolver.json</code> modifiers — with live multi-theme switching, <code>⌘K</code> command search, WCAG 2.1 contrast badges, animated motion previews, and copyable platform snippets.
+    </p>
+    <div class="hero-row">
+      <div class="cli-pill"><span class="prompt">$</span><span>kento docs -o dist/docs/index.html</span></div>
+      <a class="btn btn-primary" href="./playground.html">Build Your Own in Playground →</a>
+      <a class="btn" href="./docs.html#cli">CLI Reference</a>
+    </div>
+  </div>
+</section>
+
+<div class="controls-bar">
+  <div class="container controls-inner">
+    <div class="search-wrap">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+      <input id="catalog-search" type="search" placeholder="Filter by design system, theme, or token type…" aria-label="Filter catalogs" />
+    </div>
+    <div class="filter-pills" id="catalog-filters" role="group" aria-label="Filter catalogs by category">
+      <button type="button" class="active" data-filter="all">All</button>
+      <button type="button" data-filter="strict">Strict DTCG Ports</button>
+      <button type="button" data-filter="multi">Multi-Theme</button>
+      <button type="button" data-filter="audit">Audit Corpus</button>
+    </div>
+    <div class="count-meta" id="catalog-count">25 catalogs</div>
+  </div>
+</div>
+
+<main class="catalog-section">
+  <div class="container">
+    <div class="catalog-grid" id="catalog-grid"><!--CATALOG_CARDS--></div>
+    <div class="empty-state" id="catalog-empty">
+      No design system catalogs match your search. Try clearing the query or switching filters.
+    </div>
+  </div>
+</main>
+
+<footer>
+  <div class="container footer-inner">
+    <div style="display:flex;align-items:center;gap:12px">
+      <svg width="22" height="22" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+        <rect x="11" y="10" width="10" height="15" rx="1.5" fill="#F8FAFC"/>
+        <rect x="11" y="28" width="10" height="8" rx="1.5" fill="#F05249"/>
+        <rect x="11" y="39" width="10" height="15" rx="1.5" fill="#F8FAFC"/>
+        <path d="M25 30L42 10H53L36 30H25Z" fill="#F8FAFC"/>
+        <path d="M25 34H36L53 54H42L25 34Z" fill="#F8FAFC"/>
+      </svg>
+      <span><strong>kento</strong> · Specification-first DTCG 2025.10 compiler · MIT / Apache-2.0</span>
+    </div>
+    <div class="footer-links">
+      <a href="./index.html">Home</a>
+      <a href="./catalogs.html">Catalogs</a>
+      <a href="./playground.html">Fullscreen Playground</a>
+      <a href="./docs.html">Docs</a>
+      <a href="https://github.com/tamesystems/kento" target="_blank" rel="noreferrer">GitHub ↗</a>
+    </div>
+  </div>
+</footer>
+
+<script type="module">
+  const grid = document.getElementById("catalog-grid");
+  const searchEl = document.getElementById("catalog-search");
+  const filterBtns = Array.from(document.querySelectorAll("#catalog-filters button"));
+  const countEl = document.getElementById("catalog-count");
+  const emptyEl = document.getElementById("catalog-empty");
+  let activeFilter = "all";
+
+  function escapeHtml(s) {
+    return String(s)
+      .replaceAll("&", "&amp;")
+      .replaceAll("<", "&lt;")
+      .replaceAll(">", "&gt;")
+      .replaceAll('"', "&quot;");
+  }
+
+  // Fallback client-side load when opening source catalogs.html directly before build substitution
+  if (grid.children.length === 0) {
+    try {
+      const resp = await fetch("./dist/catalogs/manifest.json");
+      if (resp.ok) {
+        const entries = await resp.json();
+        grid.innerHTML = entries
+          .map((item) => {
+            const href = item.href.replace("./catalogs/", "./dist/catalogs/");
+            const swatches = (item.swatches || [])
+              .map((hex) => `<span class="swatch" style="background:${escapeHtml(hex)}" title="${escapeHtml(hex)}"></span>`)
+              .join("");
+            const badge = item.strict
+              ? '<span class="pill-ok">Strict DTCG</span>'
+              : '<span class="pill-warn">Audit Corpus</span>';
+            const ctx =
+              item.contexts.length > 1
+                ? `<span class="pill-ctx">${item.contexts.length} themes: ${escapeHtml(item.contexts.join(", "))}</span>`
+                : '<span class="pill-ctx">1 context</span>';
+            const blob = escapeHtml(
+              `${item.name} ${item.slug} ${item.description} ${item.contexts.join(" ")} ${(item.types || []).join(" ")}`.toLowerCase(),
+            );
+            return `<article class="catalog-card" data-strict="${item.strict}" data-multi="${item.contexts.length > 1}" data-search="${blob}">
+              <div class="swatch-strip" aria-hidden="true">${swatches}</div>
+              <div class="catalog-body">
+                <div class="catalog-top">
+                  <h3><a href="${escapeHtml(href)}" target="_blank" rel="noreferrer">${escapeHtml(item.name)}</a></h3>
+                  ${badge}
+                </div>
+                <p class="catalog-desc">${escapeHtml(item.description)}</p>
+                <div class="catalog-meta">
+                  <span><strong>${item.tokenCount.toLocaleString()}</strong> tokens</span>
+                  <span><strong>${item.groupCount}</strong> groups</span>
+                  ${item.aliasCount > 0 ? `<span><strong>${item.aliasCount.toLocaleString()}</strong> aliases</span>` : ""}
+                  ${ctx}
+                </div>
+                <div class="catalog-actions">
+                  <a class="btn btn-primary btn-sm" href="${escapeHtml(href)}" target="_blank" rel="noreferrer">Open Catalog ↗</a>
+                  <a class="btn btn-sm" href="./playground.html?preset=brand:${escapeHtml(item.slug)}">Edit in Playground</a>
+                </div>
+              </div>
+            </article>`;
+          })
+          .join("");
+      }
+    } catch {
+      // Static build injects cards directly.
+    }
+  }
+
+  function applyFilters() {
+    const q = searchEl.value.trim().toLowerCase();
+    const cards = Array.from(grid.querySelectorAll(".catalog-card"));
+    let visible = 0;
+    for (const card of cards) {
+      const isStrict = card.dataset.strict === "true";
+      const isMulti = card.dataset.multi === "true";
+      const matchFilter =
+        activeFilter === "all" ||
+        (activeFilter === "strict" && isStrict) ||
+        (activeFilter === "multi" && isMulti) ||
+        (activeFilter === "audit" && !isStrict);
+      const matchQuery = !q || (card.dataset.search || "").includes(q);
+      const show = matchFilter && matchQuery;
+      card.classList.toggle("hidden", !show);
+      if (show) visible += 1;
+    }
+    countEl.textContent = `${visible} ${visible === 1 ? "catalog" : "catalogs"}`;
+    emptyEl.style.display = visible === 0 ? "block" : "none";
+  }
+
+  for (const btn of filterBtns) {
+    btn.addEventListener("click", () => {
+      activeFilter = btn.dataset.filter;
+      for (const b of filterBtns) b.classList.toggle("active", b === btn);
+      applyFilters();
+    });
+  }
+  searchEl.addEventListener("input", applyFilters);
+  applyFilters();
+</script>
+</body>
+</html>

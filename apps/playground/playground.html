@@ -232,11 +232,17 @@
   .diff-empty { white-space: normal; font-family: Inter, sans-serif; padding: 18px 6px; color: var(--muted); font-size: 13px; }
   .diff-empty strong { color: var(--ok); display: block; margin-bottom: 6px; }
   .diff-more { padding: 10px 12px; color: var(--muted); font-size: 11.5px; border-top: 1px solid var(--border); }
-  iframe {
-    flex: 1;
-    border: none;
-    background: #ffffff;
-    display: none;
+  .pane-actions { display: flex; align-items: center; gap: 6px; }
+  button.docs-launch {
+    border-color: rgba(240, 82, 73, 0.45);
+    color: #FDA4AF;
+    background: rgba(240, 82, 73, 0.1);
+    font-weight: 600;
+  }
+  button.docs-launch:hover {
+    border-color: var(--accent);
+    background: rgba(240, 82, 73, 0.18);
+    color: #fff;
   }
   .diags {
     border-top: 1px solid var(--border);
@@ -269,6 +275,7 @@
   </a>
   <div class="toolbar">
     <a class="btn" href="./index.html">← Overview</a>
+    <a class="btn" href="./catalogs.html">Catalogs</a>
     <a class="btn" href="./docs.html">Docs</a>
     <select id="preset" aria-label="Token preset">
       <optgroup label="Starter & Imports">
@@ -339,13 +346,14 @@
         <button data-target="swift">SwiftUI</button>
         <button data-target="kotlin">Kotlin</button>
         <button data-target="figma">Figma JSON</button>
-        <button data-target="docs">HTML Docs</button>
         <button data-target="fix-diff">Fix Diff</button>
       </div>
-      <button id="copy-btn" type="button">Copy</button>
+      <div class="pane-actions">
+        <button id="open-docs-btn" class="docs-launch" type="button" title="Open generated token catalog as its own full-page site">Open Docs Site ↗</button>
+        <button id="copy-btn" type="button">Copy</button>
+      </div>
     </div>
     <div id="output" class="code-output"></div>
-    <iframe id="docs-frame" sandbox="allow-scripts"></iframe>
   </section>
 </div>
 
@@ -363,12 +371,12 @@
     highlights,
     diffView,
     presetBaseUrl: "./dist/presets/",
+    catalogBaseUrl: "./dist/catalogs/",
     initialPreset,
     elements: {
       editor: document.getElementById("editor"),
       editorHighlight: document.getElementById("editor-highlight"),
       output: document.getElementById("output"),
-      docsFrame: document.getElementById("docs-frame"),
       diagsEl: document.getElementById("diags"),
       statusEl: document.getElementById("status"),
       countEl: document.getElementById("token-count"),
@@ -379,6 +387,7 @@
       fixBtn: document.getElementById("fix-btn"),
       formatBtn: document.getElementById("format-btn"),
       copyBtn: document.getElementById("copy-btn"),
+      openDocsBtn: document.getElementById("open-docs-btn"),
     },
   });
 </script>
