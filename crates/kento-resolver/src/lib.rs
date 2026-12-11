@@ -36,6 +36,8 @@ pub struct ResolvedToken {
     pub deprecated: Option<TokenDeprecation>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub extensions: BTreeMap<String, Value>,
 }
 
 /// Result of resolving an entire [`TokenGraph`].
@@ -119,6 +121,15 @@ pub fn resolve_graph(graph: &TokenGraph, strict_types: bool) -> ResolutionResult
             None
         };
 
+        let mut extensions = node.extensions.clone();
+        for alias_target in &alias_chain {
+            if let Some(target_node) = graph.get(alias_target) {
+                for (k, v) in &target_node.extensions {
+                    extensions.entry(k.clone()).or_insert_with(|| v.clone());
+                }
+            }
+        }
+
         result.tokens.insert(
             path.clone(),
             ResolvedToken {
@@ -130,6 +141,7 @@ pub fn resolve_graph(graph: &TokenGraph, strict_types: bool) -> ResolutionResult
                 description: node.description.clone(),
                 deprecated: node.deprecated.clone(),
                 source: node.source.clone(),
+                extensions,
             },
         );
     }

@@ -230,12 +230,37 @@ export function exportTokensStudio(
   options?: { preserveReferences?: boolean },
 ): CompileTextResponse;
 
+export function compileLit(
+  tokens: string | Record<string, unknown>,
+  options?: { preserveReferences?: boolean },
+): CompileTextResponse;
+
+export function compileDtcgBundle(
+  tokens: string | Record<string, unknown>,
+  options?: { preserveReferences?: boolean },
+): CompileTextResponse;
+
+export function compilePanda(
+  tokens: string | Record<string, unknown>,
+): CompileTextResponse;
+
+export function compileUnoCss(
+  tokens: string | Record<string, unknown>,
+  options?: { preserveReferences?: boolean },
+): CompileTextResponse;
+
 export function importFigma(
   figmaPayload: string | Record<string, unknown>,
 ): ImportResponse;
 
 export function importTokensStudio(
   tokensStudioPayload: string | Record<string, unknown>,
+): ImportResponse;
+
+export function importCss(rawCss: string): ImportResponse;
+
+export function importStyleDictionary(
+  sdPayload: string | Record<string, unknown>,
 ): ImportResponse;
 
 export function diffDocuments(

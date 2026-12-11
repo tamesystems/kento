@@ -37,6 +37,24 @@ pub(crate) fn render_tailwind(ctx: &GenerateContext<'_>) -> String {
             write_supports_wide_gamut_block(&mut buf, ":root", &wide);
         }
     }
+    if ctx.target.forced_colors {
+        let forced: Vec<(String, String)> = ctx
+            .resolved
+            .iter()
+            .filter_map(|(path, resolved)| {
+                let sys = crate::fluid::forced_color_for_token(resolved)?;
+                let var = to_tailwind_var_for_target(path, resolved.token_type, ctx.target);
+                Some((var, sys.to_owned()))
+            })
+            .collect();
+        if !forced.is_empty() {
+            buf.push_str("\n@media (forced-colors: active) {\n  :root {\n");
+            for (var_name, sys) in forced {
+                let _ = writeln!(buf, "    {var_name}: {sys};");
+            }
+            buf.push_str("  }\n}\n");
+        }
+    }
     buf
 }
 
@@ -142,6 +160,9 @@ pub fn render_tailwind_entries(ctx: &GenerateContext<'_>) -> BTreeMap<String, St
             && is_wide_gamut_color(c)
         {
             format_srgb_fallback(c)
+        } else if let Some(clamp) = crate::fluid::format_fluid_clamp(resolved, ctx.target.rem_base)
+        {
+            clamp
         } else {
             format_css_value(resolved)
         };

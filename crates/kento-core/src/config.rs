@@ -354,6 +354,24 @@ pub struct TargetConfig {
     /// tokens (including the default context) while keeping invariant tokens in `@theme`.
     #[serde(default)]
     pub uniwind: bool,
+    /// Optional base CSS selector for CSS / Lit targets (defaults to `":root"`, or `":host, :root"` for `lit`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_selector: Option<String>,
+    /// When true on CSS targets with `contexts = true` and both `light` and `dark` contexts,
+    /// emits `color-scheme: light dark;` and CSS Color 5 `light-dark(<light>, <dark>)` declarations.
+    #[serde(default)]
+    pub light_dark: bool,
+    /// When true on CSS targets, emits typed `@property --<token>` rules for color, dimension,
+    /// number, and duration tokens so custom properties can transition smoothly.
+    #[serde(default)]
+    pub register_properties: bool,
+    /// When true on SCSS targets, emits `@mixin <context>` CSS custom property blocks for each theme.
+    #[serde(default)]
+    pub mixins: bool,
+    /// When true (default), emits `@media (forced-colors: active)` overrides for tokens carrying
+    /// `$extensions["org.kento.forcedColors"]` CSS System Color keywords.
+    #[serde(default = "default_true")]
+    pub forced_colors: bool,
 }
 
 impl Default for TargetConfig {
@@ -374,6 +392,11 @@ impl Default for TargetConfig {
             mode_selectors: BTreeMap::new(),
             gamut_fallbacks: false,
             uniwind: false,
+            base_selector: None,
+            light_dark: false,
+            register_properties: false,
+            mixins: false,
+            forced_colors: true,
         }
     }
 }

@@ -109,15 +109,16 @@ fn build_xcassets_files(
         })];
 
         for (ctx_name, ctx_tokens) in appearances {
-            let Some(appearance_clause) = appearance_for_context(ctx_name) else {
+            let clauses = appearances_for_context(ctx_name);
+            if clauses.is_empty() {
                 continue;
-            };
+            }
             if let Some(TypedValue::Color(ctx_color)) =
                 ctx_tokens.get(path).and_then(|t| t.typed.as_ref())
                 && ctx_color != default_color
             {
                 color_entries.push(json!({
-                    "appearances": [appearance_clause],
+                    "appearances": clauses,
                     "color": xcassets_color_object(ctx_color),
                     "idiom": "universal"
                 }));
@@ -146,21 +147,31 @@ fn build_xcassets_files(
     files
 }
 
-fn appearance_for_context(ctx_name: &str) -> Option<Value> {
+fn appearances_for_context(ctx_name: &str) -> Vec<Value> {
     let lower = ctx_name.to_ascii_lowercase();
-    if lower == "dark" || lower.contains("dark") {
-        Some(json!({
+    let mut clauses = Vec::new();
+    let is_dark =
+        lower == "dark" || lower.contains("dark") || lower.ends_with("-night") || lower == "night";
+    let is_high_contrast = lower.contains("high-contrast")
+        || lower.contains("high_contrast")
+        || lower == "hc"
+        || lower.starts_with("hc-")
+        || lower.ends_with("-hc")
+        || lower.contains("-hc-");
+
+    if is_dark {
+        clauses.push(json!({
             "appearance": "luminosity",
             "value": "dark"
-        }))
-    } else if lower == "high-contrast" || lower == "high_contrast" || lower == "hc" {
-        Some(json!({
+        }));
+    }
+    if is_high_contrast {
+        clauses.push(json!({
             "appearance": "contrast",
             "value": "high"
-        }))
-    } else {
-        None
+        }));
     }
+    clauses
 }
 
 fn xcassets_color_object(color: &ColorValue) -> Value {

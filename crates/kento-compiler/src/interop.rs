@@ -28,6 +28,10 @@ pub enum InteropError {
     InvalidFigma(String),
     #[error("invalid Tokens Studio payload: {0}")]
     InvalidTokensStudio(String),
+    #[error("invalid CSS token stylesheet: {0}")]
+    InvalidCss(String),
+    #[error("invalid Style Dictionary JSON payload: {0}")]
+    InvalidStyleDictionary(String),
 }
 
 /// Output of importing an external design tool payload into a canonical Kento project.

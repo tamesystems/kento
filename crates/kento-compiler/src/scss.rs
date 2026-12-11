@@ -83,6 +83,15 @@ pub fn render_scss(ctx: &GenerateContext<'_>) -> String {
         let _ = writeln!(buf, "  '{name}': ${name},");
     }
     buf.push_str(") !default;\n");
+
+    if ctx.target.mixins {
+        buf.push_str("\n@mixin kento-tokens {\n");
+        for (name, val) in &entries {
+            let _ = writeln!(buf, "  --{name}: {val};");
+        }
+        buf.push_str("}\n");
+    }
+
     buf
 }
 
@@ -135,10 +144,39 @@ pub fn generate_multi_context_scss(
             buf.push_str("  ),");
         }
         buf.push_str(") !default;\n");
+
+        if base_ctx.target.mixins {
+            for (theme_key, entries) in &theme_maps {
+                let mixin_name = sanitize_mixin_name(theme_key);
+                let _ = writeln!(buf, "\n@mixin {mixin_name} {{");
+                for (name, val) in entries {
+                    let _ = writeln!(buf, "  --{name}: {val};");
+                }
+                buf.push_str("}\n");
+            }
+        }
     }
 
     GeneratedFile {
         path: base_ctx.target.output.clone(),
         contents: buf,
+    }
+}
+
+fn sanitize_mixin_name(raw: &str) -> String {
+    let cleaned: String = raw
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c.to_ascii_lowercase()
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    if cleaned.is_empty() || cleaned.starts_with(|c: char| c.is_ascii_digit()) {
+        format!("theme-{cleaned}")
+    } else {
+        cleaned
     }
 }

@@ -12,8 +12,11 @@ import {
   compileAndroidXml,
   compileCss,
   compileDocs,
+  compileDtcgBundle,
   compileFlutter,
   compileKotlin,
+  compileLit,
+  compilePanda,
   compileReactNative,
   compileScss,
   compileStylex,
@@ -21,6 +24,7 @@ import {
   compileTailwind,
   compileTailwindV3,
   compileTypeScript,
+  compileUnoCss,
   compileVanillaExtract,
   compositeColor,
   diffDocuments,
@@ -28,7 +32,9 @@ import {
   exportTokensStudio,
   fixDocument,
   formatDocument,
+  importCss,
   importFigma,
+  importStyleDictionary,
   importTokensStudio,
   parseAndResolve,
   renderDiffMarkdown,
@@ -359,4 +365,37 @@ test("npx kento CLI runs check, inspect, diff, lint, format --check, and init + 
   } finally {
     rmSync(zeroDir, { recursive: true, force: true });
   }
+});
+
+test("v0.3 WASM importers (CSS, Style Dictionary) and targets (Lit, DTCG bundle, Panda, UnoCSS)", () => {
+  const importedCss = importCss(
+    ":root { --color-brand: #0968f6; --spacing-md: 16px; }\n.dark { --color-brand: #4d93fc; }",
+  );
+  assert.equal(importedCss.ok, true);
+  assert.equal(importedCss.modes_imported, 2);
+  assert.ok(importedCss.files["system.resolver.json"]);
+
+  const importedSd = importStyleDictionary({
+    color: { primary: { value: "#e8453c", type: "color" } },
+    spacing: { md: { value: "16px", type: "spacing" } },
+  });
+  assert.equal(importedSd.ok, true);
+  assert.equal(importedSd.token_count, 2);
+
+  const sampleDoc = importedSd.files["tokens/primitives.tokens.json"];
+  const lit = compileLit(sampleDoc);
+  assert.equal(lit.ok, true);
+  assert.match(lit.output, /new CSSStyleSheet\(\)/);
+
+  const bundle = compileDtcgBundle(sampleDoc);
+  assert.equal(bundle.ok, true);
+  assert.equal(parseAndResolve(bundle.output, { strict: true }).ok, true);
+
+  const panda = compilePanda(sampleDoc);
+  assert.equal(panda.ok, true);
+  assert.match(panda.output, /kentoPandaPreset/);
+
+  const uno = compileUnoCss(sampleDoc);
+  assert.equal(uno.ok, true);
+  assert.match(uno.output, /presetKento/);
 });

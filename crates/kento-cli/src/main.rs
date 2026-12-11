@@ -2,10 +2,10 @@ use clap::{Parser, Subcommand, ValueEnum};
 use kento_compiler::{
     CheckOutput, FixChange, TokenChangeKind, WatchEngine, check_project, collect_watch_paths,
     diff_snapshots, discover_project_json_files, export_figma_variables, export_tokens_studio,
-    fix_dtcg_str, format_dtcg_str, generate_targets, import_figma_variables, import_tokens_studio,
-    load_snapshot, render_diff_markdown, render_html_catalog, render_lint_markdown,
-    render_multi_context_html_catalog, render_test_markdown, run_project_lints, run_project_tests,
-    snapshot_files, write_outputs,
+    fix_dtcg_str, format_dtcg_str, generate_targets, import_css_variables, import_figma_variables,
+    import_style_dictionary, import_tokens_studio, load_snapshot, render_diff_markdown,
+    render_html_catalog, render_lint_markdown, render_multi_context_html_catalog,
+    render_test_markdown, run_project_lints, run_project_tests, snapshot_files, write_outputs,
 };
 use kento_core::{Config, Severity, TokenPath};
 use kento_lsp::LspServer;
@@ -40,6 +40,8 @@ enum OutputFormat {
 enum ImportSource {
     Figma,
     TokensStudio,
+    Css,
+    StyleDictionary,
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -253,12 +255,12 @@ enum Command {
         #[arg(short, long, value_enum, default_value = "text")]
         format: OutputFormat,
     },
-    /// Import Figma Variables or Tokens Studio JSON into canonical DTCG 2025.10 files.
+    /// Import Figma Variables, Tokens Studio, CSS custom properties, or Style Dictionary into DTCG 2025.10 files.
     Import {
-        /// Source format (`figma` or `tokens-studio`).
+        /// Source format (`figma`, `tokens-studio`, `css`, or `style-dictionary`).
         #[arg(value_enum)]
         source: ImportSource,
-        /// Path to the exported Figma Variables or Tokens Studio JSON file.
+        /// Path to the input JSON/CSS file (or `-` for stdin).
         input: PathBuf,
         /// Destination directory where `kento.toml`, `system.resolver.json`, and `tokens/` will be written.
         #[arg(short, long, default_value = ".")]
@@ -1391,6 +1393,8 @@ fn run_import(source: ImportSource, input: &Path, out_dir: &Path) -> ExitCode {
     let imported = match source {
         ImportSource::Figma => import_figma_variables(&raw),
         ImportSource::TokensStudio => import_tokens_studio(&raw),
+        ImportSource::Css => import_css_variables(&raw),
+        ImportSource::StyleDictionary => import_style_dictionary(&raw),
     };
 
     let imported = match imported {

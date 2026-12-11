@@ -6,8 +6,11 @@ import wasmInit, {
   compileAndroidXml as wasmCompileAndroidXml,
   compileCss as wasmCompileCss,
   compileDocs as wasmCompileDocs,
+  compileDtcgBundle as wasmCompileDtcgBundle,
   compileFlutter as wasmCompileFlutter,
   compileKotlin as wasmCompileKotlin,
+  compileLit as wasmCompileLit,
+  compilePanda as wasmCompilePanda,
   compileReactNative as wasmCompileReactNative,
   compileScss as wasmCompileScss,
   compileStylex as wasmCompileStylex,
@@ -15,6 +18,7 @@ import wasmInit, {
   compileTailwind as wasmCompileTailwind,
   compileTailwindV3 as wasmCompileTailwindV3,
   compileTypeScript as wasmCompileTypeScript,
+  compileUnoCss as wasmCompileUnoCss,
   compileVanillaExtract as wasmCompileVanillaExtract,
   compositeColor as wasmCompositeColor,
   diffDocuments as wasmDiffDocuments,
@@ -23,7 +27,9 @@ import wasmInit, {
   exportTokensStudio as wasmExportTokensStudio,
   fixDocument as wasmFixDocument,
   formatDocument as wasmFormatDocument,
+  importCss as wasmImportCss,
   importFigma as wasmImportFigma,
+  importStyleDictionary as wasmImportStyleDictionary,
   importTokensStudio as wasmImportTokensStudio,
   initSync,
   inspectProjectToken as wasmInspectProjectToken,
@@ -277,6 +283,54 @@ export function exportTokensStudio(tokens, options = {}) {
 }
 
 /**
+ * Compile DTCG 2025.10 tokens to a Web Components / Lit Constructable `CSSStyleSheet` ES module.
+ * @param {string | Record<string, unknown>} tokens
+ * @param {{ preserveReferences?: boolean }} [options]
+ */
+export function compileLit(tokens, options = {}) {
+  ensureInitialized();
+  return JSON.parse(
+    wasmCompileLit(toJsonString(tokens), Boolean(options.preserveReferences ?? true)),
+  );
+}
+
+/**
+ * Compile DTCG 2025.10 tokens into a canonical standalone DTCG 2025.10 single-file bundle.
+ * @param {string | Record<string, unknown>} tokens
+ * @param {{ preserveReferences?: boolean }} [options]
+ */
+export function compileDtcgBundle(tokens, options = {}) {
+  ensureInitialized();
+  return JSON.parse(
+    wasmCompileDtcgBundle(
+      toJsonString(tokens),
+      Boolean(options.preserveReferences ?? true),
+    ),
+  );
+}
+
+/**
+ * Compile DTCG 2025.10 tokens to a Panda CSS `tokens` + `semanticTokens` preset.
+ * @param {string | Record<string, unknown>} tokens
+ */
+export function compilePanda(tokens) {
+  ensureInitialized();
+  return JSON.parse(wasmCompilePanda(toJsonString(tokens)));
+}
+
+/**
+ * Compile DTCG 2025.10 tokens to a typed UnoCSS preset.
+ * @param {string | Record<string, unknown>} tokens
+ * @param {{ preserveReferences?: boolean }} [options]
+ */
+export function compileUnoCss(tokens, options = {}) {
+  ensureInitialized();
+  return JSON.parse(
+    wasmCompileUnoCss(toJsonString(tokens), Boolean(options.preserveReferences)),
+  );
+}
+
+/**
  * Import a Figma Variables REST API JSON export into canonical DTCG 2025.10 virtual project files.
  * @param {string | Record<string, unknown>} figmaPayload
  */
@@ -292,6 +346,24 @@ export function importFigma(figmaPayload) {
 export function importTokensStudio(tokensStudioPayload) {
   ensureInitialized();
   return JSON.parse(wasmImportTokensStudio(toJsonString(tokensStudioPayload)));
+}
+
+/**
+ * Import CSS custom properties (`--*`) into canonical DTCG 2025.10 virtual project files.
+ * @param {string} rawCss
+ */
+export function importCss(rawCss) {
+  ensureInitialized();
+  return JSON.parse(wasmImportCss(String(rawCss)));
+}
+
+/**
+ * Import a Style Dictionary v3/v4 JSON document into canonical DTCG 2025.10 virtual project files.
+ * @param {string | Record<string, unknown>} sdPayload
+ */
+export function importStyleDictionary(sdPayload) {
+  ensureInitialized();
+  return JSON.parse(wasmImportStyleDictionary(toJsonString(sdPayload)));
 }
 
 /**

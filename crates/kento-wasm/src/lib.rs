@@ -10,11 +10,13 @@ pub use project::{
 
 use kento_color::ColorValue;
 use kento_compiler::{
-    AndroidXmlGenerator, CssGenerator, DocsGenerator, FigmaGenerator, FixChange, FlutterGenerator,
-    KotlinGenerator, ReactNativeGenerator, ScssGenerator, StylexGenerator, SwiftGenerator,
-    TailwindGenerator, TailwindV3Generator, TokensStudioGenerator, TypeScriptGenerator,
-    VanillaExtractGenerator, diff_snapshots, fix_dtcg_str, format_dtcg_str, import_figma_variables,
-    import_tokens_studio, render_diff_markdown, render_lint_markdown, render_test_markdown,
+    AndroidXmlGenerator, CssGenerator, DocsGenerator, DtcgBundleGenerator, FigmaGenerator,
+    FixChange, FlutterGenerator, KotlinGenerator, LitGenerator, PandaGenerator,
+    ReactNativeGenerator, ScssGenerator, StylexGenerator, SwiftGenerator, TailwindGenerator,
+    TailwindV3Generator, TokensStudioGenerator, TypeScriptGenerator, UnoCssGenerator,
+    VanillaExtractGenerator, diff_snapshots, fix_dtcg_str, format_dtcg_str, import_css_variables,
+    import_figma_variables, import_style_dictionary, import_tokens_studio, render_diff_markdown,
+    render_lint_markdown, render_test_markdown,
 };
 use kento_core::{Diagnostic, Severity, TargetConfig, TokenPath};
 use kento_parser::parse_str;
@@ -416,6 +418,58 @@ pub fn export_tokens_studio_json(tokens_json: &str, preserve_references: bool) -
     )
 }
 
+/// Compiles a DTCG JSON string to a Web Components / Lit Constructable `CSSStyleSheet` ES module.
+#[must_use]
+#[wasm_bindgen(js_name = compileLit)]
+pub fn compile_lit_json(tokens_json: &str, preserve_references: bool) -> String {
+    compile_single_target(
+        tokens_json,
+        "lit",
+        "tokens.sheet.js",
+        preserve_references,
+        &LitGenerator,
+    )
+}
+
+/// Compiles a DTCG JSON string into a canonical standalone DTCG 2025.10 single-file bundle.
+#[must_use]
+#[wasm_bindgen(js_name = compileDtcgBundle)]
+pub fn compile_dtcg_bundle_json(tokens_json: &str, preserve_references: bool) -> String {
+    compile_single_target(
+        tokens_json,
+        "dtcg-bundle",
+        "tokens.bundle.json",
+        preserve_references,
+        &DtcgBundleGenerator,
+    )
+}
+
+/// Compiles a DTCG JSON string to a Panda CSS `tokens` + `semanticTokens` preset module.
+#[must_use]
+#[wasm_bindgen(js_name = compilePanda)]
+pub fn compile_panda_json(tokens_json: &str) -> String {
+    compile_single_target(
+        tokens_json,
+        "panda",
+        "tokens.panda.ts",
+        false,
+        &PandaGenerator,
+    )
+}
+
+/// Compiles a DTCG JSON string to a typed `UnoCSS` preset module.
+#[must_use]
+#[wasm_bindgen(js_name = compileUnoCss)]
+pub fn compile_unocss_json(tokens_json: &str, preserve_references: bool) -> String {
+    compile_single_target(
+        tokens_json,
+        "unocss",
+        "unocss.preset.ts",
+        preserve_references,
+        &UnoCssGenerator,
+    )
+}
+
 #[derive(Serialize)]
 struct ImportResponse {
     ok: bool,
@@ -461,7 +515,27 @@ pub fn import_figma_json(figma_json: &str) -> String {
 #[must_use]
 #[wasm_bindgen(js_name = importTokensStudio)]
 pub fn import_tokens_studio_json(tokens_studio_json: &str) -> String {
-    match import_tokens_studio(tokens_studio_json) {
+    encode_import_result(import_tokens_studio(tokens_studio_json))
+}
+
+/// Imports CSS custom properties (`--*`) into canonical DTCG 2025.10 virtual project files.
+#[must_use]
+#[wasm_bindgen(js_name = importCss)]
+pub fn import_css_json(raw_css: &str) -> String {
+    encode_import_result(import_css_variables(raw_css))
+}
+
+/// Imports a Style Dictionary v3/v4 JSON document into canonical DTCG 2025.10 virtual project files.
+#[must_use]
+#[wasm_bindgen(js_name = importStyleDictionary)]
+pub fn import_style_dictionary_json(sd_json: &str) -> String {
+    encode_import_result(import_style_dictionary(sd_json))
+}
+
+fn encode_import_result(
+    res: Result<kento_compiler::ImportedProject, kento_compiler::InteropError>,
+) -> String {
+    match res {
         Ok(imported) => serde_json::to_string(&ImportResponse {
             ok: true,
             token_count: imported.token_count,

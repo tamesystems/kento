@@ -5,13 +5,19 @@ pub mod android_xml;
 pub mod css_in_js;
 pub mod diff;
 pub mod docs;
+pub mod dtcg_bundle;
 pub mod filter;
 pub mod fix;
+pub mod fluid;
 pub mod flutter;
 pub mod format;
+pub mod import_css;
+pub mod import_sd;
 pub mod interop;
 pub mod kotlin;
 pub mod lint;
+pub mod lit;
+pub mod panda;
 pub mod react_native;
 pub mod report;
 pub mod scss;
@@ -20,6 +26,7 @@ pub mod tailwind;
 pub mod tailwind_v3;
 pub mod test_runner;
 pub mod typescript;
+pub mod unocss;
 pub mod watch;
 pub mod xcassets;
 
@@ -35,30 +42,37 @@ pub use diff::{
 pub use docs::{
     DocsGenerator, html_escape, render_html_catalog, render_multi_context_html_catalog,
 };
+pub use dtcg_bundle::{DtcgBundleGenerator, render_dtcg_bundle};
 pub use filter::{
     filter_resolved, glob_match, matches_target_filters, split_by_top_level_group,
     split_output_path, transform_token_path_str,
 };
 pub use fix::{FixChange, FixDocumentResult, fix_dtcg_str};
+pub use fluid::{FLUID_EXT_KEY, FORCED_COLORS_EXT_KEY, forced_color_for_token, format_fluid_clamp};
 pub use flutter::{FlutterGenerator, render_multi_context_flutter};
 pub use format::{canonicalize_json, format_dtcg_str};
+pub use import_css::{CSS_SYSTEM_COLORS, canonical_system_color, import_css_variables};
+pub use import_sd::import_style_dictionary;
 pub use interop::{
     FigmaGenerator, ImportedProject, InteropError, TokensStudioGenerator, export_figma_variables,
     export_tokens_studio, import_figma_variables, import_tokens_studio, parse_legacy_hex_to_dtcg,
 };
-pub use kotlin::KotlinGenerator;
+pub use kotlin::{KotlinGenerator, render_multi_context_kotlin};
 pub use lint::{
     DeprecatedReferenceValidator, UnusedPrimitiveValidator, run_configured_lint_rules,
     run_default_lints, run_project_lints,
 };
+pub use lit::{LitGenerator, generate_multi_context_lit};
+pub use panda::{PandaGenerator, generate_multi_context_panda};
 pub use react_native::ReactNativeGenerator;
 pub use report::{render_diff_markdown, render_lint_markdown, render_test_markdown};
 pub use scss::{ScssGenerator, generate_multi_context_scss};
-pub use swift::SwiftGenerator;
+pub use swift::{SwiftGenerator, render_multi_context_swift};
 pub use tailwind::TailwindGenerator;
 pub use tailwind_v3::TailwindV3Generator;
 pub use test_runner::{TestCaseResult, TestReport, evaluate_contrast_assertion, run_project_tests};
 pub use typescript::TypeScriptGenerator;
+pub use unocss::{UnoCssGenerator, render_unocss};
 pub use watch::{WatchDiff, WatchEngine, collect_watch_paths, fnv1a_64, snapshot_files};
 pub use xcassets::{XcassetsGenerator, generate_multi_context_xcassets};
 
@@ -349,13 +363,18 @@ fn fallback_ext_for_plugin(plugin: &str) -> &'static str {
     match plugin {
         "css" | "tailwind" | "tailwindcss" => "css",
         "scss" | "sass" => "scss",
+        "lit" | "css-sheet" | "constructable-css" => "js",
         "typescript"
         | "react-native"
         | "react-native-stylesheet"
         | "tailwind-v3"
         | "tailwindcss-v3"
         | "stylex"
-        | "vanilla-extract" => "ts",
+        | "vanilla-extract"
+        | "panda"
+        | "pandacss"
+        | "unocss"
+        | "uno" => "ts",
         "flutter" | "dart" => "dart",
         "swift" | "swiftui" => "swift",
         "kotlin" | "compose" => "kt",
@@ -509,8 +528,70 @@ fn dispatch_target(
                 Ok(TokensStudioGenerator.generate(ctx)?)
             }
         }
-        "swift" | "swiftui" => Ok(SwiftGenerator.generate(ctx)?),
-        "kotlin" | "compose" => Ok(KotlinGenerator.generate(ctx)?),
+        "lit" | "css-sheet" | "constructable-css" => {
+            if target.contexts
+                && let Some((resolver_path, doc)) = load_target_resolver(config, base_dir)
+            {
+                Ok(vec![generate_multi_context_lit(
+                    ctx,
+                    &doc,
+                    &check.active_contexts,
+                    |inputs| {
+                        resolve_document_file(&resolver_path, inputs, config.validation.strict)
+                    },
+                )])
+            } else {
+                Ok(LitGenerator.generate(ctx)?)
+            }
+        }
+        "dtcg-bundle" | "dtcg" => Ok(DtcgBundleGenerator.generate(ctx)?),
+        "panda" | "pandacss" => {
+            if target.contexts
+                && let Some((resolver_path, doc)) = load_target_resolver(config, base_dir)
+            {
+                Ok(vec![generate_multi_context_panda(
+                    ctx,
+                    &doc,
+                    &check.active_contexts,
+                    |inputs| {
+                        resolve_document_file(&resolver_path, inputs, config.validation.strict)
+                    },
+                )])
+            } else {
+                Ok(PandaGenerator.generate(ctx)?)
+            }
+        }
+        "unocss" | "uno" => Ok(UnoCssGenerator.generate(ctx)?),
+        "swift" | "swiftui" => {
+            if target.contexts
+                && let Some(resolver_rel) = &config.project.resolver
+            {
+                let resolver_path = base_dir.join(resolver_rel);
+                generate_multi_context_swift_target(
+                    ctx,
+                    &resolver_path,
+                    &check.active_contexts,
+                    config.validation.strict,
+                )
+            } else {
+                Ok(SwiftGenerator.generate(ctx)?)
+            }
+        }
+        "kotlin" | "compose" => {
+            if target.contexts
+                && let Some(resolver_rel) = &config.project.resolver
+            {
+                let resolver_path = base_dir.join(resolver_rel);
+                generate_multi_context_kotlin_target(
+                    ctx,
+                    &resolver_path,
+                    &check.active_contexts,
+                    config.validation.strict,
+                )
+            } else {
+                Ok(KotlinGenerator.generate(ctx)?)
+            }
+        }
         "docs" | "documentation" | "html" => Ok(DocsGenerator.generate(ctx)?),
         "figma" | "figma-variables" => {
             if target.contexts
@@ -589,6 +670,7 @@ fn generate_external_or_err(
 
 /// Generates CSS or Tailwind for a resolver project, including modifier overrides.
 #[must_use]
+#[allow(clippy::too_many_lines)]
 pub fn generate_context_stylesheet(
     base_ctx: &GenerateContext<'_>,
     doc: &ResolverDocument,
@@ -600,6 +682,14 @@ pub fn generate_context_stylesheet(
             base_ctx,
             generate_uniwind_stylesheet(base_ctx, doc, base_contexts, resolve),
         );
+    }
+
+    if base_ctx.target.light_dark
+        && base_ctx.target.plugin == "css"
+        && let Some(ld_css) =
+            try_generate_light_dark_stylesheet(base_ctx, doc, base_contexts, &resolve)
+    {
+        return stylesheet_file(base_ctx, ld_css);
     }
 
     let (mut contents, entries) = if base_ctx.target.plugin == "css" {
@@ -717,6 +807,232 @@ fn generate_multi_context_flutter_target(
         path: base_ctx.target.output.clone(),
         contents,
     }])
+}
+
+fn generate_multi_context_swift_target(
+    base_ctx: &GenerateContext<'_>,
+    resolver_path: &Path,
+    base_contexts: &BTreeMap<String, String>,
+    strict: bool,
+) -> Result<Vec<GeneratedFile>, CompileError> {
+    let Ok(doc) = ResolverDocument::load(resolver_path) else {
+        return Ok(SwiftGenerator.generate(base_ctx)?);
+    };
+    let modifiers = doc.modifiers_in_order();
+    let Some((primary_mod_name, primary_mod)) = modifiers.first() else {
+        return Ok(SwiftGenerator.generate(base_ctx)?);
+    };
+
+    let mut themes = BTreeMap::new();
+    for ctx_name in primary_mod.contexts.keys() {
+        let mut inputs = base_contexts.clone();
+        inputs.insert(primary_mod_name.clone(), ctx_name.clone());
+        let run = resolve_document_file(resolver_path, &inputs, strict);
+        if !run
+            .diagnostics
+            .iter()
+            .any(|d| d.severity == Severity::Error)
+        {
+            let filtered = filter::filter_resolved(&run.resolution.tokens, base_ctx.target);
+            themes.insert(ctx_name.clone(), filtered);
+        }
+    }
+    if themes.is_empty() {
+        return Ok(SwiftGenerator.generate(base_ctx)?);
+    }
+    let contents = render_multi_context_swift(base_ctx.resolved, &themes, base_ctx.target.rem_base);
+    Ok(vec![GeneratedFile {
+        path: base_ctx.target.output.clone(),
+        contents,
+    }])
+}
+
+fn generate_multi_context_kotlin_target(
+    base_ctx: &GenerateContext<'_>,
+    resolver_path: &Path,
+    base_contexts: &BTreeMap<String, String>,
+    strict: bool,
+) -> Result<Vec<GeneratedFile>, CompileError> {
+    let Ok(doc) = ResolverDocument::load(resolver_path) else {
+        return Ok(KotlinGenerator.generate(base_ctx)?);
+    };
+    let modifiers = doc.modifiers_in_order();
+    let Some((primary_mod_name, primary_mod)) = modifiers.first() else {
+        return Ok(KotlinGenerator.generate(base_ctx)?);
+    };
+    let default_name = base_contexts
+        .get(primary_mod_name)
+        .or(primary_mod.default.as_ref())
+        .or_else(|| primary_mod.contexts.keys().next())
+        .cloned()
+        .unwrap_or_else(|| "light".to_owned());
+
+    let mut themes = BTreeMap::new();
+    for ctx_name in primary_mod.contexts.keys() {
+        let mut inputs = base_contexts.clone();
+        inputs.insert(primary_mod_name.clone(), ctx_name.clone());
+        let run = resolve_document_file(resolver_path, &inputs, strict);
+        if !run
+            .diagnostics
+            .iter()
+            .any(|d| d.severity == Severity::Error)
+        {
+            let filtered = filter::filter_resolved(&run.resolution.tokens, base_ctx.target);
+            themes.insert(ctx_name.clone(), filtered);
+        }
+    }
+    if themes.is_empty() {
+        return Ok(KotlinGenerator.generate(base_ctx)?);
+    }
+    let contents = render_multi_context_kotlin(
+        &default_name,
+        base_ctx.resolved,
+        &themes,
+        base_ctx.target.rem_base,
+    );
+    Ok(vec![GeneratedFile {
+        path: base_ctx.target.output.clone(),
+        contents,
+    }])
+}
+
+#[allow(clippy::too_many_lines)]
+fn try_generate_light_dark_stylesheet(
+    base_ctx: &GenerateContext<'_>,
+    doc: &ResolverDocument,
+    base_contexts: &BTreeMap<String, String>,
+    resolve: &impl Fn(&BTreeMap<String, String>) -> ResolverRunOutput,
+) -> Option<String> {
+    // Find a modifier with both `light` and `dark` contexts.
+    let (theme_mod_name, theme_mod) = doc
+        .modifiers_in_order()
+        .into_iter()
+        .find(|(_, m)| m.contexts.contains_key("light") && m.contexts.contains_key("dark"))?;
+
+    let mut light_in = base_contexts.clone();
+    light_in.insert(theme_mod_name.clone(), "light".to_owned());
+    let light_run = resolve(&light_in);
+    if light_run
+        .diagnostics
+        .iter()
+        .any(|d| d.severity == Severity::Error)
+    {
+        return None;
+    }
+
+    let mut dark_in = base_contexts.clone();
+    dark_in.insert(theme_mod_name.clone(), "dark".to_owned());
+    let dark_run = resolve(&dark_in);
+    if dark_run
+        .diagnostics
+        .iter()
+        .any(|d| d.severity == Severity::Error)
+    {
+        return None;
+    }
+
+    let light_filtered = filter::filter_resolved(&light_run.resolution.tokens, base_ctx.target);
+    let dark_filtered = filter::filter_resolved(&dark_run.resolution.tokens, base_ctx.target);
+    let light_ctx = GenerateContext {
+        graph: &light_run.graph,
+        resolved: &light_filtered,
+        target: base_ctx.target,
+    };
+    let dark_ctx = GenerateContext {
+        graph: &dark_run.graph,
+        resolved: &dark_filtered,
+        target: base_ctx.target,
+    };
+
+    let light_entries = render_css_entries(&light_ctx);
+    let dark_entries = render_css_entries(&dark_ctx);
+
+    // Track which CSS vars are color tokens so we only wrap colors in `light-dark(...)`.
+    let color_vars: BTreeSet<String> = light_filtered
+        .iter()
+        .filter(|(_, t)| matches!(t.typed, Some(TypedValue::Color(_))))
+        .map(|(p, _)| to_css_var_for_target(p, base_ctx.target))
+        .collect();
+
+    let selector = base_ctx.target.base_selector.as_deref().unwrap_or(":root");
+    let mut buf = String::from("/* Generated by Kento — do not edit manually */\n");
+    if base_ctx.target.register_properties {
+        write_css_property_registrations(&mut buf, &light_ctx);
+    }
+    let _ = writeln!(buf, "{selector} {{");
+    buf.push_str("  color-scheme: light dark;\n");
+
+    let mut paired_in_light_dark: BTreeSet<String> = BTreeSet::new();
+    for (var_name, light_val) in &light_entries {
+        if color_vars.contains(var_name)
+            && let Some(dark_val) = dark_entries.get(var_name)
+            && dark_val != light_val
+        {
+            let _ = writeln!(buf, "  {var_name}: light-dark({light_val}, {dark_val});");
+            paired_in_light_dark.insert(var_name.clone());
+        } else {
+            let _ = writeln!(buf, "  {var_name}: {light_val};");
+        }
+    }
+    buf.push_str("}\n");
+
+    // Emit any non-color dark overrides (e.g. shadows) under the dark selector.
+    let remaining_dark_diffs: Vec<(&String, &String)> = dark_entries
+        .iter()
+        .filter(|(k, v)| !paired_in_light_dark.contains(*k) && light_entries.get(*k) != Some(*v))
+        .collect();
+    if !remaining_dark_diffs.is_empty() {
+        let dark_sel = resolve_mode_selector(base_ctx.target, &theme_mod_name, "dark");
+        write_selector_block(&mut buf, &dark_sel, &remaining_dark_diffs);
+    }
+
+    // Emit any additional non-light/non-dark contexts (e.g. high-contrast, hybrid) as selector blocks.
+    for (mod_name, modifier) in doc.modifiers_in_order() {
+        let active_default = base_contexts
+            .get(&mod_name)
+            .or(modifier.default.as_ref())
+            .cloned();
+        for ctx_name in modifier.contexts.keys() {
+            if mod_name == theme_mod_name && (ctx_name == "light" || ctx_name == "dark") {
+                continue;
+            }
+            if active_default.as_deref() == Some(ctx_name.as_str()) {
+                continue;
+            }
+            let mut override_inputs = base_contexts.clone();
+            override_inputs.insert(mod_name.clone(), ctx_name.clone());
+            let run = resolve(&override_inputs);
+            if run
+                .diagnostics
+                .iter()
+                .any(|d| d.severity == Severity::Error)
+            {
+                continue;
+            }
+            let filtered = filter::filter_resolved(&run.resolution.tokens, base_ctx.target);
+            let ctx = GenerateContext {
+                graph: &run.graph,
+                resolved: &filtered,
+                target: base_ctx.target,
+            };
+            let override_entries = render_css_entries(&ctx);
+            let diffs: Vec<(&String, &String)> = override_entries
+                .iter()
+                .filter(|(k, v)| light_entries.get(*k) != Some(*v))
+                .collect();
+            if !diffs.is_empty() {
+                let sel = resolve_mode_selector(base_ctx.target, &mod_name, ctx_name);
+                write_selector_block(&mut buf, &sel, &diffs);
+            }
+        }
+    }
+    let _ = theme_mod;
+
+    if base_ctx.target.forced_colors {
+        write_forced_colors_block(&mut buf, &light_ctx, selector);
+    }
+
+    Some(buf)
 }
 
 fn generate_multi_context_tokens_studio(
@@ -1108,22 +1424,93 @@ impl Generator for CssGenerator {
 }
 
 fn render_css(ctx: &GenerateContext<'_>) -> String {
-    let mut buf = String::from("/* Generated by Kento — do not edit manually */\n:root {\n");
+    let selector = ctx.target.base_selector.as_deref().unwrap_or(":root");
+    render_css_with_selector(ctx, selector)
+}
 
+/// Renders single-context CSS scoped to an explicit `base_selector` (e.g. `":root"` or `":host, :root"`),
+/// including optional `@property` registrations, wide-gamut `@supports`, and `@media (forced-colors: active)`.
+#[must_use]
+pub fn render_css_with_selector(ctx: &GenerateContext<'_>, base_selector: &str) -> String {
+    let mut buf = String::from("/* Generated by Kento — do not edit manually */\n");
+
+    if ctx.target.register_properties {
+        write_css_property_registrations(&mut buf, ctx);
+    }
+
+    let _ = writeln!(buf, "{base_selector} {{");
     for (var_name, css_val) in render_css_entries(ctx) {
         let _ = writeln!(buf, "  {var_name}: {css_val};");
     }
-
     buf.push_str("}\n");
 
     if ctx.target.gamut_fallbacks {
         let wide = collect_wide_gamut_entries(ctx);
         if !wide.is_empty() {
-            write_supports_wide_gamut_block(&mut buf, ":root", &wide);
+            write_supports_wide_gamut_block(&mut buf, base_selector, &wide);
         }
     }
 
+    if ctx.target.forced_colors {
+        write_forced_colors_block(&mut buf, ctx, base_selector);
+    }
+
     buf
+}
+
+fn write_css_property_registrations(buf: &mut String, ctx: &GenerateContext<'_>) {
+    let mut emitted = false;
+    for (path, resolved) in ctx.resolved {
+        let Some(typed) = &resolved.typed else {
+            continue;
+        };
+        let (syntax, initial) = match typed {
+            TypedValue::Color(c) => (
+                "<color>",
+                if ctx.target.gamut_fallbacks && is_wide_gamut_color(c) {
+                    format_srgb_fallback(c)
+                } else {
+                    c.to_css()
+                },
+            ),
+            TypedValue::Dimension(d) => ("<length>", d.to_string()),
+            TypedValue::Duration(d) => ("<time>", d.to_string()),
+            TypedValue::Number(n) => ("<number>", n.to_string()),
+            _ => continue,
+        };
+        let var_name = to_css_var_for_target(path, ctx.target);
+        let _ = writeln!(
+            buf,
+            "@property {var_name} {{\n  syntax: \"{syntax}\";\n  inherits: true;\n  initial-value: {initial};\n}}"
+        );
+        emitted = true;
+    }
+    if emitted {
+        buf.push('\n');
+    }
+}
+
+fn write_forced_colors_block(buf: &mut String, ctx: &GenerateContext<'_>, base_selector: &str) {
+    let entries: Vec<(String, &'static str)> = ctx
+        .resolved
+        .iter()
+        .filter_map(|(path, resolved)| {
+            let sys = fluid::forced_color_for_token(resolved)?;
+            let var_name = to_css_var_for_target(path, ctx.target);
+            Some((var_name, sys))
+        })
+        .collect();
+    if entries.is_empty() {
+        return;
+    }
+    let _ = writeln!(
+        buf,
+        "\n@media (forced-colors: active) {{\n  {base_selector} {{"
+    );
+    for (var_name, sys) in entries {
+        let _ = writeln!(buf, "    {var_name}: {sys};");
+    }
+    buf.push_str("  }\n}\n");
 }
 
 fn resolve_mode_selector(
@@ -1277,6 +1664,8 @@ fn render_css_entries(ctx: &GenerateContext<'_>) -> BTreeMap<String, String> {
             && is_wide_gamut_color(c)
         {
             format_srgb_fallback(c)
+        } else if let Some(clamp) = fluid::format_fluid_clamp(resolved, ctx.target.rem_base) {
+            clamp
         } else {
             format_css_value(resolved)
         };

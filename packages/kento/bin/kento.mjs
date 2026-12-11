@@ -16,7 +16,9 @@ import {
   exportFigma,
   exportTokensStudio,
   formatDocument,
+  importCss,
   importFigma,
+  importStyleDictionary,
   importTokensStudio,
   inspectProjectToken,
   lintProject,
@@ -555,9 +557,15 @@ function main() {
         ? importFigma(raw)
         : source === "tokens-studio"
           ? importTokensStudio(raw)
-          : (() => {
-              throw new Error(`Unsupported import source '${source}' (expected 'figma' or 'tokens-studio')`);
-            })();
+          : source === "css"
+            ? importCss(raw)
+            : source === "style-dictionary"
+              ? importStyleDictionary(raw)
+              : (() => {
+                  throw new Error(
+                    `Unsupported import source '${source}' (expected 'figma', 'tokens-studio', 'css', or 'style-dictionary')`,
+                  );
+                })();
     if (!imported.ok) {
       console.error(`error: ${imported.error}`);
       process.exit(1);
