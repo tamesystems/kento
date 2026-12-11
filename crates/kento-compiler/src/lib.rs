@@ -942,7 +942,12 @@ fn generate_multi_context_docs_target(
     }
 
     let Ok(doc) = ResolverDocument::load(resolver_path) else {
-        let html = render_html_catalog(project_name, base_ctx.graph, base_ctx.resolved, base_contexts);
+        let html = render_html_catalog(
+            project_name,
+            base_ctx.graph,
+            base_ctx.resolved,
+            base_contexts,
+        );
         return vec![GeneratedFile {
             path: out_path,
             contents: html,
@@ -950,14 +955,24 @@ fn generate_multi_context_docs_target(
     };
     let modifiers = doc.modifiers_in_order();
     let Some((primary_mod_name, primary_mod)) = modifiers.first() else {
-        let html = render_html_catalog(project_name, base_ctx.graph, base_ctx.resolved, base_contexts);
+        let html = render_html_catalog(
+            project_name,
+            base_ctx.graph,
+            base_ctx.resolved,
+            base_contexts,
+        );
         return vec![GeneratedFile {
             path: out_path,
             contents: html,
         }];
     };
     if primary_mod.contexts.len() <= 1 {
-        let html = render_html_catalog(project_name, base_ctx.graph, base_ctx.resolved, base_contexts);
+        let html = render_html_catalog(
+            project_name,
+            base_ctx.graph,
+            base_ctx.resolved,
+            base_contexts,
+        );
         return vec![GeneratedFile {
             path: out_path,
             contents: html,
@@ -987,7 +1002,12 @@ fn generate_multi_context_docs_target(
     let html = if snapshots.len() > 1 {
         render_multi_context_html_catalog(project_name, &default_name, &snapshots)
     } else {
-        render_html_catalog(project_name, base_ctx.graph, base_ctx.resolved, base_contexts)
+        render_html_catalog(
+            project_name,
+            base_ctx.graph,
+            base_ctx.resolved,
+            base_contexts,
+        )
     };
     vec![GeneratedFile {
         path: out_path,
