@@ -1,5 +1,5 @@
 //! Phase 2 toolchain tests & Tear (`tear-pbt`) property tests:
-//! - WCAG 2.1 contrast ratio mathematical invariants
+//! - WCAG contrast ratio mathematical invariants
 //! - Semantic diff reflexivity, add/remove duality, `SemVer` soundness, and blast radius
 //! - Canonical DTCG JSON formatter idempotence and semantic preservation
 //! - Multi-context CSS layering (`:root` + `[data-theme="dark"]`) and TypeScript generation

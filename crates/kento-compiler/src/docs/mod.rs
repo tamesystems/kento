@@ -2,7 +2,7 @@
 //!
 //! Renders a zero-dependency, self-contained 3-column interactive documentation portal
 //! combining left group/type navigation, visual color & motion previews, `⌘K` command
-//! search, multi-context switching, alpha-composited WCAG 2.1 contrast badges, and a
+//! search, multi-context switching, alpha-composited WCAG contrast badges, and a
 //! sticky Token Inspector with multi-platform copyable code snippets and clickable lineage.
 
 mod script;

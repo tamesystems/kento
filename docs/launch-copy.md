@@ -28,7 +28,7 @@ Most existing token pipelines treat tokens as untyped JSON maps in Node.js, slow
    - Figma SDS (298 tokens): **3.2ms** vs Terrazzo (`193.2ms`, 60×) and Style Dictionary (`125.6ms`, 39×)
    - 2,500-token stress corpus: **12.9ms** vs Terrazzo (`536.8ms`, 41.5×) and Style Dictionary (`210.1ms`, 16.3×)
    - Multi-context 52-file GitHub Primer (6 contexts → CSS): **104.2ms**
-5. **Governance & extensibility:** Declarative WCAG 2.1 contrast & context-parity assertions (`kento test`), SemVer blast-radius diffs (`kento diff --fail-on-breaking --format markdown`), sandboxed fuel-metered `.wasm` plugins (`wasmi` + SHA-256 pinning), an LSP server + VS Code extension, an offline Figma plugin, and an MCP server (`kento mcp`) so coding agents query your real tokens instead of guessing hex codes.
+5. **Governance & extensibility:** Declarative WCAG contrast & context-parity assertions (`kento test`), SemVer blast-radius diffs (`kento diff --fail-on-breaking --format markdown`), sandboxed fuel-metered `.wasm` plugins (`wasmi` + SHA-256 pinning), an LSP server + VS Code extension, an offline Figma plugin, and an MCP server (`kento mcp`) so coding agents query your real tokens instead of guessing hex codes.
 
 Testing-wise, every commit runs 16 conformance suites (68 deterministic tests + 32 Tear property/fuzz tests executing 6,250 randomized runs) plus all 7 real-world brands.
 
@@ -42,7 +42,7 @@ Would love feedback on the DTCG 2025.10 edge cases, the `kento fix` migration wo
 Introducing **Kento** (`v0.1.0`) — an open-source DTCG 2025.10 design token compiler in Rust & WebAssembly.
 
 - 41–66× faster than Terrazzo, 16–48× faster than Style Dictionary (2.3ms Polaris, 12.9ms for 2,500 tokens)
-- All 14 DTCG Color spaces + OKLCH gamut mapping + WCAG 2.1 contrast tests
+- All 14 DTCG Color spaces + OKLCH gamut mapping + WCAG contrast tests
 - 9 native targets (CSS, Tailwind v4, TS, React Native, SwiftUI, Kotlin, Figma, Docs, JSON)
 - `kento fix` autofixer + sandboxed `.wasm` plugins + MCP & LSP
 

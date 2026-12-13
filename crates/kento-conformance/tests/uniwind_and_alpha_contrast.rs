@@ -1,6 +1,6 @@
 //! Tests and Tear (`tear-pbt`) properties for:
 //! 1. Uniwind Tailwind v4 `@layer theme { :root { @variant <ctx> { ... } } }` generation
-//! 2. Alpha-composited WCAG 2.1 contrast (`composite_over`, `contrast_ratio_over`, `[[tests.contrast]] over`)
+//! 2. Alpha-composited WCAG contrast (`composite_over`, `contrast_ratio_over`, `[[tests.contrast]] over`)
 
 use kento_color::{ColorComponent, ColorSpace, ColorValue};
 use kento_compiler::{check_project, generate_targets, run_project_tests};

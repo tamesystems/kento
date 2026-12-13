@@ -468,7 +468,7 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "check_contrast",
-            "description": "Compute WCAG 2.1 contrast ratio and AA/AAA compliance between two color tokens, alpha-compositing translucent foregrounds or a translucent background over an optional backdrop surface.",
+            "description": "Compute WCAG contrast ratio and AA/AAA compliance between two color tokens, alpha-compositing translucent foregrounds or a translucent background over an optional backdrop surface.",
             "inputSchema": {
                 "type": "object",
                 "required": ["foreground", "background"],

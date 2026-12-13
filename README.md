@@ -18,7 +18,7 @@ Written in Rust. Ships as a native CLI and a zero-dependency WebAssembly package
 - **Fast at enterprise scale.** On Apple Silicon (release build), Kento parses 2,520 tokens in **14.5 ms**, resolves the graph in **3.2 ms**, computes a full semantic diff in **1.8 ms**, and compiles 6 platforms (CSS with `@supports` wide-gamut fallbacks, Tailwind v4, TypeScript, React Native, SwiftUI, and Kotlin Compose) in **24.4 ms**.
 - **Typed dependency graph, not flat JSON.** Every alias (`{color.blue}` and `{ "$ref": "#/..." }`) is tracked in a graph, so you can inspect lineage, measure blast radius before removing a primitive, and compute exact SemVer bumps.
 - **21 built-in platform targets with full production control.** Compile to CSS (`light-dark()`, `@property`, `base_selector`, `forced-colors`, fluid `clamp()`), Tailwind v4 (+ Uniwind `@variant`), Tailwind v3, SCSS (+ `@mixin`), Web Components / Lit (`CSSStyleSheet`), Panda CSS, UnoCSS, StyleX, vanilla-extract, TypeScript, JSON, DTCG single-file bundle, React Native, Flutter/Dart (`ThemeExtension`), SwiftUI (multi-context `KentoTheme` + `adaptiveColor`), iOS `.xcassets` (`display-p3` + dark/high-contrast appearances), Jetpack Compose (`LocalKentoTheme`), Android XML (`values/` + `values-night/`), Figma Variables, Tokens Studio, and HTML docs — with `include`/`exclude` globs, `prefix`/`strip_prefix`, `split_by_group`, custom `mode_selectors`, `@layer`, and progressive `@supports` wide-gamut fallbacks.
-- **Declarative tests & configurable lints.** Assert WCAG 2.1 contrast ratios and theme parity with `kento test`, and enforce `require_description`, `naming_case`, `no_raw_values_in`, `allowed_color_spaces`, and `max_alias_depth` right from `kento.toml`.
+- **Declarative tests & configurable lints.** Assert WCAG contrast ratios and theme parity with `kento test`, and enforce `require_description`, `naming_case`, `no_raw_values_in`, `allowed_color_spaces`, and `max_alias_depth` right from `kento.toml`.
 - **Semantic diffs & PR impact comments.** Catch breaking removals and type changes before merge, compute suggested SemVer bumps, and post deduplicated Markdown PR reports with the bundled GitHub Action.
 - **Bidirectional Figma & Tokens Studio interop.** Import Figma Variables or legacy Tokens Studio exports into canonical DTCG 2025.10 in one command, or export multi-mode tokens straight back to Figma.
 - **Sandboxed `.wasm` plugins.** Extend Kento with custom generators or lint validators written in Rust (`kento-plugin-sdk`, zero `unsafe`) or any language targeting `wasm32-unknown-unknown`—executed with zero filesystem/network access, fuel metering, and optional SHA-256 pinning.
@@ -288,7 +288,7 @@ Building from source, running the Tear property-based conformance suite, and wor
 | Crate | Responsibility |
 | :--- | :--- |
 | [`kento-core`](crates/kento-core) | Canonical token model, typed dependency graph, diagnostics, and `kento.toml` config |
-| [`kento-color`](crates/kento-color) | All 14 DTCG Color spaces, CSS Color 4 gamut mapping, and WCAG 2.1 contrast |
+| [`kento-color`](crates/kento-color) | All 14 DTCG Color spaces, CSS Color 4 gamut mapping, and WCAG contrast |
 | [`kento-parser`](crates/kento-parser) | DTCG 2025.10 Format parser (`$value`, `$type` inheritance, `$extends`, `$root`) |
 | [`kento-resolver`](crates/kento-resolver) | DTCG 2025.10 Resolver (`sets`, `modifiers`, `contexts`) and alias resolution |
 | [`kento-plugin`](crates/kento-plugin) | Generator/validator traits and `kento_plugin_v1` WASM ABI wire types |
