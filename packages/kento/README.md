@@ -12,11 +12,43 @@ npm install -D @tamesystems/kento
 npx kento init
 npx kento check
 npx kento build
-npx kento resolve -c theme=dark
+npx kento build --check
+npx kento audit --unused
+npx kento audit --format sarif
+npx kento audit --write-baseline kento-baseline.json
+npx kento resolve -c theme=dark -c density=hmi
 npx kento inspect color.button.primary.background
 npx kento diff kento.toml kento.toml --base-context theme=light --head-context theme=dark
 npx kento lint
+npx kento test
 npx kento format --check
+```
+
+## Oxlint / ESLint Plugin (`@tamesystems/kento/lint`)
+
+Enforce Kento tokens in JS/TS/JSX with zero external dependencies using the same resolved token manifest:
+
+```js
+import { createKentoLintPlugin } from "@tamesystems/kento/lint";
+
+const kento = createKentoLintPlugin({ kentoConfig: "./kento.toml" });
+
+// ESLint flat config (or Oxlint JS plugin)
+export default [kento.configs.recommended];
+```
+
+Rules: `kento/no-raw-color`, `kento/no-raw-font-size`, `kento/no-raw-z-index`, `kento/no-invalid-css-var`.
+
+## Node.js CI Drift & Audit API (`@tamesystems/kento/node`)
+
+```ts
+import { checkBuild, auditDirectory } from "@tamesystems/kento/node";
+
+const drift = checkBuild();
+if (!drift.ok) process.exit(1);
+
+const audit = auditDirectory({ reportUnused: true });
+if (!audit.ok) process.exit(1);
 ```
 
 ## JavaScript / TypeScript / Browser / Figma Plugin API

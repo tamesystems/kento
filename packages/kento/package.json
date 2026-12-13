@@ -1,6 +1,6 @@
 {
   "name": "@tamesystems/kento",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Specification-first DTCG 2025.10 design token compiler (WebAssembly + CLI) — zero Rust install required.",
   "license": "MIT OR Apache-2.0",
   "repository": {
@@ -25,6 +25,10 @@
     "./node": {
       "types": "./src/index.d.ts",
       "import": "./src/node.mjs"
+    },
+    "./lint": {
+      "types": "./src/lint.d.ts",
+      "import": "./src/lint.mjs"
     },
     "./wasm": {
       "types": "./dist/wasm/kento_wasm.d.ts",

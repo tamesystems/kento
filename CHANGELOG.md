@@ -4,6 +4,28 @@ All notable changes to Kento are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0] - 2026-12-12
+
+### Added
+
+- **Unified Multi-Axis Resolved IR (`MultiAxisIR`)**:
+  - Shared multi-context / multi-axis intermediate representation across all built-in targets, `kento test`, `kento audit`, and WebAssembly (`kento-wasm`), resolving single-axis slices once per build and automatically detecting invariant tokens and non-orthogonal compound interactions.
+  - Eliminated duplicated multi-context dispatch and test-runner code between native CLI and WebAssembly builds.
+- **First-Class Multi-Context & Multi-Axis Codegen for TypeScript, React Native, and CSS**:
+  - **TypeScript (`contexts = true`, `css_vars = true`)**: emits strongly-typed `tokens`, `invariantTokens`, `themes`, per-axis `axes`, `defaultTheme`, `defaultContexts`, `compoundOverrides`, `resolveTokens(selection)`, `contextAttributes(selection)`, union types, and prefix-aware `cssVarNames`, `cssVars` (`var(--<prefix>-...)`), and `cssVar(token)` helpers.
+  - **React Native (`contexts = true`)**: emits `tokens`, `invariantTokens`, `themes`, per-axis `axes`, `defaultContexts`, `compoundOverrides`, `resolveTokens(selection)`, and `createStyles(themeOrContexts)` with full RN lowering (gamut-mapped `#rrggbb` / `rgba(...)` colors, configurable `rem_base` numeric dp, numeric durations & `zIndex`, and RN shadow objects with accurate zero-elevation handling).
+  - **Multi-Axis CSS / Tailwind**: emits independent orthogonal per-axis selectors without combinatorial explosion, and automatically emits compound selector blocks (supporting explicit compound `mode_selectors` like `"theme=dark,density=hmi"`, composed selectors, and nested `@media` rules) only when axes interact non-orthogonally.
+  - **Multi-Axis `kento test` Filters**: supports single-axis filters (e.g. `contexts = ["theme=high-contrast"]` for WCAG AAA `7.0:1`) and compound conjunction filters (`contexts = ["theme=high-contrast,density=hmi"]`) on both `[[tests.contrast]]` and `[[tests.require]]`.
+- **Codebase-to-Token Enforcement (`kento audit` & `@tamesystems/kento/lint`)**:
+  - New `kento audit` CLI command (native & `npx kento`), `[audit]` configuration in `kento.toml`, and `auditProject` / `auditDirectory` / `exportAuditManifest` APIs.
+  - Flags raw color literals (`#hex`, `rgb()`, `rgba()`, `hsl()`, `oklch()`, etc.) with perceptual `OKLab` (`ΔE_OK`) closest-token suggestions, raw/off-scale `fontSize` literals, raw `zIndex` numbers, and broken or deprecated `var(--<prefix>-...)` references across `.ts`, `.tsx`, `.js`, `.jsx`, `.css`, and `.scss` (including top-level SCSS `$var` declarations), while automatically ignoring Kento-generated outputs, test files, SVG/data URIs, URLs, CSS ID selectors, allowlists, and `kento-audit-ignore` directives.
+  - Supports `--unused` (with transitive alias closure), `--write-baseline` / `--baseline` incremental ratchet mode, and `text`, `json`, `sarif` (SARIF 2.1.0), and `markdown` output formats.
+  - Added zero-dependency `@tamesystems/kento/lint` plugin (`createKentoLintPlugin`, `kentoLintPlugin`, `rules`, `configs.recommended`) compatible with both Oxlint JS plugins and ESLint flat config (`no-raw-color`, `no-raw-font-size`, `no-raw-z-index`, `no-invalid-css-var`).
+- **Built-In CI Drift Gate (`kento build --check` & `checkBuild`)**:
+  - Compares freshly generated target outputs against existing files on disk (or in memory) without mutating disk, reporting `up_to_date`, `stale`, and `missing` files clearly and exiting non-zero on drift.
+- **Color Perceptual Distance & CSS Color Literal Parser (`kento-color`)**:
+  - Added `ColorValue::to_oklab`, `ColorValue::delta_e_ok`, `ColorValue::perceptual_distance`, and `ColorValue::parse_css`.
+
 ## [0.3.0] - 2026-12-10
 
 ### Added
