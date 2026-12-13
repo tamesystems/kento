@@ -8,8 +8,8 @@ pub mod token;
 pub mod typed;
 
 pub use config::{
-    Config, ContrastAssertion, LintRulesConfig, NamingCase, ProjectConfig, TargetConfig,
-    TestsConfig, TokenAssertion, ValidationConfig,
+    AuditConfig, Config, ContrastAssertion, LintRulesConfig, NamingCase, ProjectConfig,
+    TargetConfig, TestsConfig, TokenAssertion, ValidationConfig,
 };
 pub use diagnostic::{Diagnostic, DiagnosticCode, Severity, SourceSpan};
 pub use graph::TokenGraph;

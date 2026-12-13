@@ -4,19 +4,21 @@
 pub mod project;
 
 pub use project::{
-    build_project_json, check_project_json, diff_projects_json, inspect_project_token_json,
-    lint_project_json, resolve_project_json,
+    audit_project_json, build_project_json, check_build_project_json, check_project_json,
+    diff_projects_json, export_audit_manifest_json, inspect_project_token_json, lint_project_json,
+    resolve_project_json, test_project_json,
 };
 
 use kento_color::ColorValue;
 use kento_compiler::{
-    AndroidXmlGenerator, CssGenerator, DocsGenerator, DtcgBundleGenerator, FigmaGenerator,
-    FixChange, FlutterGenerator, KotlinGenerator, LitGenerator, PandaGenerator,
+    AndroidXmlGenerator, AuditReport, CssGenerator, DocsGenerator, DtcgBundleGenerator,
+    FigmaGenerator, FixChange, FlutterGenerator, KotlinGenerator, LitGenerator, PandaGenerator,
     ReactNativeGenerator, ScssGenerator, StylexGenerator, SwiftGenerator, TailwindGenerator,
     TailwindV3Generator, TokensStudioGenerator, TypeScriptGenerator, UnoCssGenerator,
     VanillaExtractGenerator, diff_snapshots, fix_dtcg_str, format_dtcg_str, import_css_variables,
-    import_figma_variables, import_style_dictionary, import_tokens_studio, render_diff_markdown,
-    render_lint_markdown, render_test_markdown,
+    import_figma_variables, import_style_dictionary, import_tokens_studio, render_audit_markdown,
+    render_audit_sarif, render_audit_text, render_diff_markdown, render_lint_markdown,
+    render_test_markdown,
 };
 use kento_core::{Diagnostic, Severity, TargetConfig, TokenPath};
 use kento_parser::parse_str;
@@ -666,7 +668,7 @@ fn eval_contrast_colors(fg: &ColorValue, bg: &ColorValue, over: Option<&ColorVal
     serde_json::to_string(&resp).unwrap_or_default()
 }
 
-/// Evaluates WCAG 2.1 contrast ratio and AA/AAA compliance between two DTCG color objects,
+/// Evaluates WCAG contrast ratio and AA/AAA compliance between two DTCG color objects,
 /// automatically alpha-compositing translucent foregrounds over the background.
 #[must_use]
 #[wasm_bindgen(js_name = checkColorContrast)]
@@ -682,7 +684,7 @@ pub fn check_color_contrast_json(fg_color_json: &str, bg_color_json: &str) -> St
     eval_contrast_colors(&fg, &bg, None)
 }
 
-/// Evaluates WCAG 2.1 contrast ratio of `fg` over a (possibly translucent) `bg` fill
+/// Evaluates WCAG contrast ratio of `fg` over a (possibly translucent) `bg` fill
 /// painted onto an opaque `over` backdrop surface.
 #[must_use]
 #[wasm_bindgen(js_name = checkColorContrastOver)]
@@ -850,5 +852,80 @@ pub fn render_lint_markdown_wasm(diagnostics_json: &str) -> String {
     serde_json::from_str::<Vec<Diagnostic>>(diagnostics_json).map_or_else(
         |e| format!("<!-- invalid diagnostics JSON: {e} -->"),
         |d| render_lint_markdown(&d),
+    )
+}
+
+/// Checks generated outputs against an existing virtual file map without mutating anything.
+#[must_use]
+#[wasm_bindgen(js_name = checkBuildProject)]
+pub fn check_build_project_wasm(
+    manifest_toml: &str,
+    files_json: &str,
+    existing_outputs_json: &str,
+    contexts_json: &str,
+) -> String {
+    project::check_build_project_json(
+        manifest_toml,
+        files_json,
+        existing_outputs_json,
+        contexts_json,
+    )
+}
+
+/// Exports the resolved `AuditManifest` JSON for a virtual Kento project.
+#[must_use]
+#[wasm_bindgen(js_name = exportAuditManifest)]
+pub fn export_audit_manifest_wasm(
+    manifest_toml: &str,
+    files_json: &str,
+    contexts_json: &str,
+) -> String {
+    project::export_audit_manifest_json(manifest_toml, files_json, contexts_json)
+}
+
+/// Audits a virtual map of source files against a virtual Kento project.
+#[must_use]
+#[wasm_bindgen(js_name = auditProject)]
+pub fn audit_project_wasm(
+    manifest_toml: &str,
+    files_json: &str,
+    source_files_json: &str,
+    options_json: &str,
+) -> String {
+    project::audit_project_json(manifest_toml, files_json, source_files_json, options_json)
+}
+
+/// Renders an `AuditReport` JSON payload as human-readable text.
+#[must_use]
+#[wasm_bindgen(js_name = renderAuditText)]
+pub fn render_audit_text_wasm(report_json: &str) -> String {
+    serde_json::from_str::<AuditReport>(report_json).map_or_else(
+        |e| format!("invalid audit report JSON: {e}"),
+        |r| render_audit_text(&r),
+    )
+}
+
+/// Renders an `AuditReport` JSON payload as a GitHub-Flavored Markdown table.
+#[must_use]
+#[wasm_bindgen(js_name = renderAuditMarkdown)]
+pub fn render_audit_markdown_wasm(report_json: &str) -> String {
+    serde_json::from_str::<AuditReport>(report_json).map_or_else(
+        |e| format!("<!-- invalid audit report JSON: {e} -->"),
+        |r| render_audit_markdown(&r),
+    )
+}
+
+/// Renders an `AuditReport` JSON payload as SARIF 2.1.0 JSON.
+#[must_use]
+#[wasm_bindgen(js_name = renderAuditSarif)]
+pub fn render_audit_sarif_wasm(report_json: &str) -> String {
+    serde_json::from_str::<AuditReport>(report_json).map_or_else(
+        |e| {
+            format!(
+                "{{\"error\":{}}}",
+                serde_json::to_string(&e.to_string()).unwrap_or_default()
+            )
+        },
+        |r| serde_json::to_string_pretty(&render_audit_sarif(&r)).unwrap_or_default(),
     )
 }

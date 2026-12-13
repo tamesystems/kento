@@ -163,6 +163,7 @@ fn executes_real_compiled_scss_wasm_plugin_through_kento_compiler() {
             ..ValidationConfig::default()
         },
         tests: TestsConfig::default(),
+        audit: kento_core::AuditConfig::default(),
     };
 
     let check = check_project(&config, &example_dir, &BTreeMap::new()).unwrap();
@@ -218,6 +219,7 @@ fn executes_real_compiled_naming_policy_wasm_validator_through_project_lints() {
             ..ValidationConfig::default()
         },
         tests: TestsConfig::default(),
+        audit: kento_core::AuditConfig::default(),
     };
 
     let check = check_project(&config, &example_dir, &BTreeMap::new()).unwrap();

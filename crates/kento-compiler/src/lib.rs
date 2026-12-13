@@ -2,9 +2,12 @@
 //! and built-in target generators.
 
 pub mod android_xml;
+pub mod audit;
+pub mod context_ir;
 pub mod css_in_js;
 pub mod diff;
 pub mod docs;
+pub mod drift;
 pub mod dtcg_bundle;
 pub mod filter;
 pub mod fix;
@@ -31,6 +34,16 @@ pub mod watch;
 pub mod xcassets;
 
 pub use android_xml::{AndroidXmlGenerator, generate_multi_context_android_xml};
+pub use audit::{
+    AuditBaseline, AuditColorEntry, AuditCssVarEntry, AuditFinding, AuditFontSizeEntry,
+    AuditManifest, AuditOptions, AuditReport, AuditRule, AuditSeverity, AuditZIndexEntry,
+    TokenSuggestion, UnusedToken, audit_sources, discover_audit_sources, path_glob_match,
+    render_audit_markdown, render_audit_sarif, render_audit_text, should_ignore_source_file,
+};
+pub use context_ir::{
+    CompoundOverride, ContextSnapshot, ModifierAxis, MultiAxisIR, context_matches_filters,
+    discover_context_matrix, format_context_key,
+};
 pub use css_in_js::{
     StylexGenerator, VanillaExtractGenerator, generate_multi_context_stylex,
     generate_multi_context_vanilla_extract,
@@ -41,6 +54,9 @@ pub use diff::{
 };
 pub use docs::{
     DocsGenerator, html_escape, render_html_catalog, render_multi_context_html_catalog,
+};
+pub use drift::{
+    BuildCheckReport, DriftStatus, FileDrift, check_outputs_in_memory, check_outputs_on_disk,
 };
 pub use dtcg_bundle::{DtcgBundleGenerator, render_dtcg_bundle};
 pub use filter::{
@@ -64,14 +80,17 @@ pub use lint::{
 };
 pub use lit::{LitGenerator, generate_multi_context_lit};
 pub use panda::{PandaGenerator, generate_multi_context_panda};
-pub use react_native::ReactNativeGenerator;
+pub use react_native::{ReactNativeGenerator, render_multi_axis_rn};
 pub use report::{render_diff_markdown, render_lint_markdown, render_test_markdown};
 pub use scss::{ScssGenerator, generate_multi_context_scss};
 pub use swift::{SwiftGenerator, render_multi_context_swift};
 pub use tailwind::TailwindGenerator;
 pub use tailwind_v3::TailwindV3Generator;
-pub use test_runner::{TestCaseResult, TestReport, evaluate_contrast_assertion, run_project_tests};
-pub use typescript::TypeScriptGenerator;
+pub use test_runner::{
+    TestCaseResult, TestReport, evaluate_contrast_assertion, run_project_tests,
+    run_project_tests_with_resolver,
+};
+pub use typescript::{TypeScriptGenerator, render_multi_axis_typescript};
 pub use unocss::{UnoCssGenerator, render_unocss};
 pub use watch::{WatchDiff, WatchEngine, collect_watch_paths, fnv1a_64, snapshot_files};
 pub use xcassets::{XcassetsGenerator, generate_multi_context_xcassets};
@@ -319,19 +338,97 @@ pub fn discover_project_json_files(config: &Config, base_dir: &Path) -> Vec<Path
     files
 }
 
+/// Builds a full [`AuditManifest`] for a filesystem-backed Kento project, indexing all
+/// resolver contexts/axes when a `.resolver.json` is configured.
+#[must_use]
+pub fn build_audit_manifest(
+    config: &Config,
+    check: &CheckOutput,
+    base_dir: &Path,
+) -> AuditManifest {
+    let resolver_pair = load_target_resolver(config, base_dir);
+    let resolver_doc = resolver_pair.as_ref().map(|(_, doc)| doc);
+    build_audit_manifest_with_resolver(config, check, resolver_doc, |inputs| match &resolver_pair {
+        Some((path, _)) => resolve_document_file(path, inputs, config.validation.strict),
+        None => ResolverRunOutput::default(),
+    })
+}
+
+/// Builds a full [`AuditManifest`] using an abstract resolver closure (shared between
+/// filesystem CLI and in-memory WASM / VFS).
+#[must_use]
+pub fn build_audit_manifest_with_resolver(
+    config: &Config,
+    check: &CheckOutput,
+    resolver_doc: Option<&ResolverDocument>,
+    resolve: impl Fn(&BTreeMap<String, String>) -> ResolverRunOutput,
+) -> AuditManifest {
+    let multi_ir = resolver_doc.and_then(|doc| {
+        let baseline = ContextSnapshot {
+            inputs: check.active_contexts.clone(),
+            graph: check.graph.clone(),
+            resolved: check.resolved.clone(),
+        };
+        let ir = MultiAxisIR::build(doc, &check.active_contexts, baseline, &resolve);
+        if ir.axes.is_empty() { None } else { Some(ir) }
+    });
+    AuditManifest::from_project(config, &check.graph, &check.resolved, multi_ir.as_ref())
+}
+
 /// Runs all configured target generators and returns the generated artifacts.
 pub fn generate_targets(
     config: &Config,
     check: &CheckOutput,
     base_dir: &Path,
 ) -> Result<Vec<GeneratedFile>, CompileError> {
+    let resolver_pair = load_target_resolver(config, base_dir);
+    let resolver_doc = resolver_pair.as_ref().map(|(_, doc)| doc);
+    generate_targets_with_resolver(config, check, Some(base_dir), resolver_doc, |inputs| {
+        match &resolver_pair {
+            Some((path, _)) => resolve_document_file(path, inputs, config.validation.strict),
+            None => ResolverRunOutput::default(),
+        }
+    })
+}
+
+/// Runs all configured target generators using an abstract resolver closure (shared between
+/// filesystem builds and in-memory WASM / VFS builds).
+///
+/// When any target enables `contexts = true` and a [`ResolverDocument`] is present, builds the
+/// unified [`MultiAxisIR`] **once** and shares it across all targets.
+pub fn generate_targets_with_resolver(
+    config: &Config,
+    check: &CheckOutput,
+    base_dir: Option<&Path>,
+    resolver_doc: Option<&ResolverDocument>,
+    resolve: impl Fn(&BTreeMap<String, String>) -> ResolverRunOutput,
+) -> Result<Vec<GeneratedFile>, CompileError> {
+    let needs_contexts = config.targets.values().any(|t| t.contexts);
+    let shared_ir = if needs_contexts && let Some(doc) = resolver_doc {
+        let baseline = ContextSnapshot {
+            inputs: check.active_contexts.clone(),
+            graph: check.graph.clone(),
+            resolved: check.resolved.clone(),
+        };
+        let ir = MultiAxisIR::build(doc, &check.active_contexts, baseline, &resolve);
+        if ir.axes.is_empty() { None } else { Some(ir) }
+    } else {
+        None
+    };
+
     let mut outputs = Vec::new();
 
     for target in config.targets.values() {
         let mut resolved_target = target.clone();
-        resolved_target.output = base_dir.join(&target.output);
+        if let Some(dir) = base_dir {
+            resolved_target.output = dir.join(&target.output);
+        }
 
         let filtered = filter::filter_resolved(&check.resolved, &resolved_target);
+        let target_ir = shared_ir
+            .as_ref()
+            .filter(|_| resolved_target.contexts)
+            .map(|ir| ir.filter_for_target(&resolved_target));
 
         if resolved_target.split_by_group {
             let ext = fallback_ext_for_plugin(&resolved_target.plugin);
@@ -339,12 +436,22 @@ pub fn generate_targets(
                 let mut group_target = resolved_target.clone();
                 group_target.output =
                     filter::split_output_path(&resolved_target.output, &group, ext);
+                let group_keys: BTreeSet<TokenPath> = group_tokens.keys().cloned().collect();
+                let group_ir = target_ir.as_ref().map(|ir| ir.restrict_paths(&group_keys));
                 let ctx = GenerateContext {
                     graph: &check.graph,
                     resolved: &group_tokens,
                     target: &group_target,
                 };
-                outputs.extend(dispatch_target(config, check, base_dir, &ctx)?);
+                outputs.extend(dispatch_target(
+                    config,
+                    check,
+                    base_dir,
+                    &ctx,
+                    resolver_doc,
+                    group_ir.as_ref(),
+                    &resolve,
+                )?);
             }
         } else {
             let ctx = GenerateContext {
@@ -352,7 +459,15 @@ pub fn generate_targets(
                 resolved: &filtered,
                 target: &resolved_target,
             };
-            outputs.extend(dispatch_target(config, check, base_dir, &ctx)?);
+            outputs.extend(dispatch_target(
+                config,
+                check,
+                base_dir,
+                &ctx,
+                resolver_doc,
+                target_ir.as_ref(),
+                &resolve,
+            )?);
         }
     }
 
@@ -388,27 +503,17 @@ fn fallback_ext_for_plugin(plugin: &str) -> &'static str {
 fn dispatch_target(
     config: &Config,
     check: &CheckOutput,
-    base_dir: &Path,
+    base_dir: Option<&Path>,
     ctx: &GenerateContext<'_>,
+    resolver_doc: Option<&ResolverDocument>,
+    multi_ir: Option<&MultiAxisIR>,
+    resolve: &impl Fn(&BTreeMap<String, String>) -> ResolverRunOutput,
 ) -> Result<Vec<GeneratedFile>, CompileError> {
     let target = ctx.target;
     match target.plugin.as_str() {
         "css" | "tailwind" | "tailwindcss" => {
-            if target.contexts
-                && let Some((resolver_path, doc)) =
-                    config.project.resolver.as_ref().and_then(|rel| {
-                        let path = base_dir.join(rel);
-                        ResolverDocument::load(&path).ok().map(|doc| (path, doc))
-                    })
-            {
-                Ok(vec![generate_context_stylesheet(
-                    ctx,
-                    &doc,
-                    &check.active_contexts,
-                    |inputs| {
-                        resolve_document_file(&resolver_path, inputs, config.validation.strict)
-                    },
-                )])
+            if let Some(ir) = multi_ir {
+                Ok(vec![generate_context_stylesheet_from_ir(ctx, ir)])
             } else if target.plugin == "css" {
                 Ok(CssGenerator.generate(ctx)?)
             } else {
@@ -416,19 +521,26 @@ fn dispatch_target(
             }
         }
         "json" => Ok(JsonGenerator.generate(ctx)?),
-        "typescript" => Ok(TypeScriptGenerator.generate(ctx)?),
+        "typescript" => {
+            if let Some(ir) = multi_ir {
+                Ok(vec![GeneratedFile {
+                    path: target.output.clone(),
+                    contents: render_multi_axis_typescript(ir, target),
+                }])
+            } else {
+                Ok(TypeScriptGenerator.generate(ctx)?)
+            }
+        }
         "tailwind-v3" | "tailwindcss-v3" => Ok(TailwindV3Generator.generate(ctx)?),
         "scss" | "sass" => {
             if target.contexts
-                && let Some((resolver_path, doc)) = load_target_resolver(config, base_dir)
+                && let Some(doc) = resolver_doc
             {
                 Ok(vec![generate_multi_context_scss(
                     ctx,
-                    &doc,
+                    doc,
                     &check.active_contexts,
-                    |inputs| {
-                        resolve_document_file(&resolver_path, inputs, config.validation.strict)
-                    },
+                    resolve,
                 )])
             } else {
                 Ok(ScssGenerator.generate(ctx)?)
@@ -436,15 +548,13 @@ fn dispatch_target(
         }
         "stylex" => {
             if target.contexts
-                && let Some((resolver_path, doc)) = load_target_resolver(config, base_dir)
+                && let Some(doc) = resolver_doc
             {
                 Ok(vec![generate_multi_context_stylex(
                     ctx,
-                    &doc,
+                    doc,
                     &check.active_contexts,
-                    |inputs| {
-                        resolve_document_file(&resolver_path, inputs, config.validation.strict)
-                    },
+                    resolve,
                 )?])
             } else {
                 Ok(StylexGenerator.generate(ctx)?)
@@ -452,46 +562,43 @@ fn dispatch_target(
         }
         "vanilla-extract" => {
             if target.contexts
-                && let Some((resolver_path, doc)) = load_target_resolver(config, base_dir)
+                && let Some(doc) = resolver_doc
             {
                 Ok(vec![generate_multi_context_vanilla_extract(
                     ctx,
-                    &doc,
+                    doc,
                     &check.active_contexts,
-                    |inputs| {
-                        resolve_document_file(&resolver_path, inputs, config.validation.strict)
-                    },
+                    resolve,
                 )?])
             } else {
                 Ok(VanillaExtractGenerator.generate(ctx)?)
             }
         }
         "flutter" | "dart" => {
-            if target.contexts
-                && let Some(resolver_rel) = &config.project.resolver
-            {
-                let resolver_path = base_dir.join(resolver_rel);
-                generate_multi_context_flutter_target(
-                    ctx,
-                    &resolver_path,
-                    &check.active_contexts,
-                    config.validation.strict,
-                )
-            } else {
-                Ok(FlutterGenerator.generate(ctx)?)
+            if let Some(ir) = multi_ir {
+                let themes = ir.primary_axis_tokens();
+                if !themes.is_empty() {
+                    return Ok(vec![GeneratedFile {
+                        path: target.output.clone(),
+                        contents: render_multi_context_flutter(
+                            ctx.resolved,
+                            &themes,
+                            target.rem_base,
+                        ),
+                    }]);
+                }
             }
+            Ok(FlutterGenerator.generate(ctx)?)
         }
         "android-xml" | "xml" => {
             if target.contexts
-                && let Some((resolver_path, doc)) = load_target_resolver(config, base_dir)
+                && let Some(doc) = resolver_doc
             {
                 Ok(generate_multi_context_android_xml(
                     ctx,
-                    &doc,
+                    doc,
                     &check.active_contexts,
-                    |inputs| {
-                        resolve_document_file(&resolver_path, inputs, config.validation.strict)
-                    },
+                    resolve,
                 ))
             } else {
                 Ok(AndroidXmlGenerator.generate(ctx)?)
@@ -499,46 +606,54 @@ fn dispatch_target(
         }
         "xcassets" | "ios-xcassets" => {
             if target.contexts
-                && let Some((resolver_path, doc)) = load_target_resolver(config, base_dir)
+                && let Some(doc) = resolver_doc
             {
                 Ok(generate_multi_context_xcassets(
                     ctx,
-                    &doc,
+                    doc,
                     &check.active_contexts,
-                    |inputs| {
-                        resolve_document_file(&resolver_path, inputs, config.validation.strict)
-                    },
+                    resolve,
                 ))
             } else {
                 Ok(XcassetsGenerator.generate(ctx)?)
             }
         }
         "tokens-studio" => {
-            if target.contexts
-                && let Some(resolver_rel) = &config.project.resolver
-            {
-                let resolver_path = base_dir.join(resolver_rel);
-                generate_multi_context_tokens_studio(
-                    ctx,
-                    &resolver_path,
-                    &check.active_contexts,
-                    config.validation.strict,
-                )
-            } else {
-                Ok(TokensStudioGenerator.generate(ctx)?)
+            if let Some(ir) = multi_ir {
+                let sets = ir.primary_axis_tokens();
+                if !sets.is_empty() {
+                    let default_name = ir
+                        .primary_axis()
+                        .map_or("global", |a| a.default_value.as_str());
+                    let payload = export_tokens_studio(
+                        ctx.graph,
+                        default_name,
+                        &sets,
+                        target.preserve_references,
+                    );
+                    let contents = serde_json::to_string_pretty(&payload).map_err(|err| {
+                        PluginError::Generation {
+                            plugin: "tokens-studio".to_owned(),
+                            message: err.to_string(),
+                        }
+                    })?;
+                    return Ok(vec![GeneratedFile {
+                        path: target.output.clone(),
+                        contents: format!("{contents}\n"),
+                    }]);
+                }
             }
+            Ok(TokensStudioGenerator.generate(ctx)?)
         }
         "lit" | "css-sheet" | "constructable-css" => {
             if target.contexts
-                && let Some((resolver_path, doc)) = load_target_resolver(config, base_dir)
+                && let Some(doc) = resolver_doc
             {
                 Ok(vec![generate_multi_context_lit(
                     ctx,
-                    &doc,
+                    doc,
                     &check.active_contexts,
-                    |inputs| {
-                        resolve_document_file(&resolver_path, inputs, config.validation.strict)
-                    },
+                    resolve,
                 )])
             } else {
                 Ok(LitGenerator.generate(ctx)?)
@@ -547,15 +662,13 @@ fn dispatch_target(
         "dtcg-bundle" | "dtcg" => Ok(DtcgBundleGenerator.generate(ctx)?),
         "panda" | "pandacss" => {
             if target.contexts
-                && let Some((resolver_path, doc)) = load_target_resolver(config, base_dir)
+                && let Some(doc) = resolver_doc
             {
                 Ok(vec![generate_multi_context_panda(
                     ctx,
-                    &doc,
+                    doc,
                     &check.active_contexts,
-                    |inputs| {
-                        resolve_document_file(&resolver_path, inputs, config.validation.strict)
-                    },
+                    resolve,
                 )])
             } else {
                 Ok(PandaGenerator.generate(ctx)?)
@@ -563,34 +676,40 @@ fn dispatch_target(
         }
         "unocss" | "uno" => Ok(UnoCssGenerator.generate(ctx)?),
         "swift" | "swiftui" => {
-            if target.contexts
-                && let Some(resolver_rel) = &config.project.resolver
-            {
-                let resolver_path = base_dir.join(resolver_rel);
-                generate_multi_context_swift_target(
-                    ctx,
-                    &resolver_path,
-                    &check.active_contexts,
-                    config.validation.strict,
-                )
-            } else {
-                Ok(SwiftGenerator.generate(ctx)?)
+            if let Some(ir) = multi_ir {
+                let themes = ir.primary_axis_tokens();
+                if !themes.is_empty() {
+                    return Ok(vec![GeneratedFile {
+                        path: target.output.clone(),
+                        contents: render_multi_context_swift(
+                            ctx.resolved,
+                            &themes,
+                            target.rem_base,
+                        ),
+                    }]);
+                }
             }
+            Ok(SwiftGenerator.generate(ctx)?)
         }
         "kotlin" | "compose" => {
-            if target.contexts
-                && let Some(resolver_rel) = &config.project.resolver
-            {
-                let resolver_path = base_dir.join(resolver_rel);
-                generate_multi_context_kotlin_target(
-                    ctx,
-                    &resolver_path,
-                    &check.active_contexts,
-                    config.validation.strict,
-                )
-            } else {
-                Ok(KotlinGenerator.generate(ctx)?)
+            if let Some(ir) = multi_ir {
+                let themes = ir.primary_axis_tokens();
+                if !themes.is_empty() {
+                    let default_name = ir
+                        .primary_axis()
+                        .map_or("light", |a| a.default_value.as_str());
+                    return Ok(vec![GeneratedFile {
+                        path: target.output.clone(),
+                        contents: render_multi_context_kotlin(
+                            default_name,
+                            ctx.resolved,
+                            &themes,
+                            target.rem_base,
+                        ),
+                    }]);
+                }
             }
+            Ok(KotlinGenerator.generate(ctx)?)
         }
         "docs" | "documentation" | "html" => {
             let project_name = if config.project.name.trim().is_empty() {
@@ -598,65 +717,80 @@ fn dispatch_target(
             } else {
                 config.project.name.as_str()
             };
-            if target.contexts
-                && let Some(resolver_rel) = &config.project.resolver
-            {
-                let resolver_path = base_dir.join(resolver_rel);
-                Ok(generate_multi_context_docs_target(
-                    project_name,
-                    ctx,
-                    &resolver_path,
-                    &check.active_contexts,
-                    config.validation.strict,
-                ))
+            let mut out_path = target.output.clone();
+            if out_path.extension().is_none() {
+                out_path.push("index.html");
+            }
+            let html = if let Some(ir) = multi_ir {
+                let snapshots = ir.primary_axis_snapshots();
+                if snapshots.len() > 1 {
+                    let default_name = ir
+                        .primary_axis()
+                        .map_or("default", |a| a.default_value.as_str());
+                    render_multi_context_html_catalog(project_name, default_name, &snapshots)
+                } else {
+                    render_html_catalog(
+                        project_name,
+                        ctx.graph,
+                        ctx.resolved,
+                        &check.active_contexts,
+                    )
+                }
             } else {
-                let html = render_html_catalog(
+                render_html_catalog(
                     project_name,
                     ctx.graph,
                     ctx.resolved,
                     &check.active_contexts,
-                );
-                let mut out_path = ctx.target.output.clone();
-                if out_path.extension().is_none() {
-                    out_path.push("index.html");
-                }
-                Ok(vec![GeneratedFile {
-                    path: out_path,
-                    contents: html,
-                }])
-            }
+                )
+            };
+            Ok(vec![GeneratedFile {
+                path: out_path,
+                contents: html,
+            }])
         }
         "figma" | "figma-variables" => {
-            if target.contexts
-                && let Some(resolver_rel) = &config.project.resolver
-            {
-                let resolver_path = base_dir.join(resolver_rel);
-                generate_multi_context_figma(
-                    ctx,
-                    &resolver_path,
-                    &check.active_contexts,
-                    config.validation.strict,
-                )
-            } else {
-                Ok(FigmaGenerator.generate(ctx)?)
+            if let Some(ir) = multi_ir {
+                let modes = ir.primary_axis_tokens();
+                if !modes.is_empty() {
+                    let default_name = ir
+                        .primary_axis()
+                        .map_or("default", |a| a.default_value.as_str());
+                    let payload = interop::export_figma_variables_with_base(
+                        ctx.graph,
+                        default_name,
+                        &modes,
+                        target.preserve_references,
+                        target.rem_base,
+                    );
+                    let contents = serde_json::to_string_pretty(&payload).map_err(|err| {
+                        PluginError::Generation {
+                            plugin: "figma".to_owned(),
+                            message: err.to_string(),
+                        }
+                    })?;
+                    return Ok(vec![GeneratedFile {
+                        path: target.output.clone(),
+                        contents: format!("{contents}\n"),
+                    }]);
+                }
             }
+            Ok(FigmaGenerator.generate(ctx)?)
         }
         "react-native" | "react-native-stylesheet" => {
-            if target.contexts
-                && let Some(resolver_rel) = &config.project.resolver
-            {
-                let resolver_path = base_dir.join(resolver_rel);
-                generate_multi_context_rn(
-                    ctx,
-                    &resolver_path,
-                    &check.active_contexts,
-                    config.validation.strict,
-                )
+            if let Some(ir) = multi_ir {
+                Ok(vec![GeneratedFile {
+                    path: target.output.clone(),
+                    contents: render_multi_axis_rn(ir, target.rem_base),
+                }])
             } else {
                 Ok(ReactNativeGenerator.generate(ctx)?)
             }
         }
-        other => generate_external_or_err(other, base_dir, ctx),
+        other => match base_dir {
+            Some(dir) => generate_external_or_err(other, dir, ctx),
+            None => Err(CompileError::UnknownPlugin(other.to_owned())),
+        },
     }
 }
 
@@ -701,26 +835,39 @@ fn generate_external_or_err(
     Err(CompileError::UnknownPlugin(plugin_spec.to_owned()))
 }
 
-/// Generates CSS or Tailwind for a resolver project, including modifier overrides.
+/// Generates CSS or Tailwind for a resolver project, including orthogonal multi-axis modifier
+/// overrides and compound interaction blocks when needed.
 #[must_use]
-#[allow(clippy::too_many_lines)]
 pub fn generate_context_stylesheet(
     base_ctx: &GenerateContext<'_>,
     doc: &ResolverDocument,
     base_contexts: &BTreeMap<String, String>,
     resolve: impl Fn(&BTreeMap<String, String>) -> ResolverRunOutput,
 ) -> GeneratedFile {
+    let baseline = ContextSnapshot {
+        inputs: base_contexts.clone(),
+        graph: base_ctx.graph.clone(),
+        resolved: base_ctx.resolved.clone(),
+    };
+    let ir = MultiAxisIR::build(doc, base_contexts, baseline, &resolve)
+        .filter_for_target(base_ctx.target);
+    generate_context_stylesheet_from_ir(base_ctx, &ir)
+}
+
+/// Generates CSS or Tailwind directly from a pre-filtered [`MultiAxisIR`].
+#[must_use]
+#[allow(clippy::too_many_lines)]
+pub fn generate_context_stylesheet_from_ir(
+    base_ctx: &GenerateContext<'_>,
+    ir: &MultiAxisIR,
+) -> GeneratedFile {
     if base_ctx.target.uniwind && base_ctx.target.plugin != "css" {
-        return stylesheet_file(
-            base_ctx,
-            generate_uniwind_stylesheet(base_ctx, doc, base_contexts, resolve),
-        );
+        return stylesheet_file(base_ctx, generate_uniwind_stylesheet_from_ir(base_ctx, ir));
     }
 
     if base_ctx.target.light_dark
         && base_ctx.target.plugin == "css"
-        && let Some(ld_css) =
-            try_generate_light_dark_stylesheet(base_ctx, doc, base_contexts, &resolve)
+        && let Some(ld_css) = try_generate_light_dark_stylesheet_from_ir(base_ctx, ir)
     {
         return stylesheet_file(base_ctx, ld_css);
     }
@@ -739,33 +886,23 @@ pub fn generate_context_stylesheet(
     };
     let base_entries = entries(base_ctx);
 
-    for (mod_name, modifier) in doc.modifiers_in_order() {
-        let active_default = base_contexts
-            .get(&mod_name)
-            .or(modifier.default.as_ref())
-            .cloned();
-
-        for ctx_name in modifier.contexts.keys() {
-            if active_default.as_deref() == Some(ctx_name.as_str()) {
+    // Emit independent per-axis selector blocks (no combinatorial explosion when axes are orthogonal).
+    let mut axis_entries_map: BTreeMap<(String, String), BTreeMap<String, String>> =
+        BTreeMap::new();
+    for axis in &ir.axes {
+        let Some(slices) = ir.axis_slices.get(&axis.name) else {
+            continue;
+        };
+        for ctx_name in &axis.values {
+            if *ctx_name == axis.default_value {
                 continue;
             }
-
-            let mut override_inputs = base_contexts.clone();
-            override_inputs.insert(mod_name.clone(), ctx_name.clone());
-            let run = resolve(&override_inputs);
-            if run
-                .diagnostics
-                .iter()
-                .any(|d| d.severity == Severity::Error)
-            {
+            let Some(snap) = slices.get(ctx_name) else {
                 continue;
-            }
-
-            let filtered_override =
-                filter::filter_resolved(&run.resolution.tokens, base_ctx.target);
+            };
             let override_ctx = GenerateContext {
-                graph: &run.graph,
-                resolved: &filtered_override,
+                graph: &snap.graph,
+                resolved: &snap.resolved,
                 target: base_ctx.target,
             };
             let override_entries = entries(&override_ctx);
@@ -776,7 +913,7 @@ pub fn generate_context_stylesheet(
                 .collect();
 
             if !diffs.is_empty() {
-                let selector = resolve_mode_selector(base_ctx.target, &mod_name, ctx_name);
+                let selector = resolve_mode_selector(base_ctx.target, &axis.name, ctx_name);
                 write_selector_block(&mut contents, &selector, &diffs);
 
                 if base_ctx.target.gamut_fallbacks {
@@ -788,6 +925,69 @@ pub fn generate_context_stylesheet(
                     if !wide_diffs.is_empty() {
                         write_supports_wide_gamut_block(&mut contents, &selector, &wide_diffs);
                     }
+                }
+            }
+
+            axis_entries_map.insert((axis.name.clone(), ctx_name.clone()), override_entries);
+        }
+    }
+
+    // Emit compound selector blocks ONLY when two or more non-default axes interact
+    // non-orthogonally (differing from CSS cascade superposition of single-axis slices).
+    for combo in &ir.combinations {
+        let non_default: Vec<(&str, &str)> = ir
+            .axes
+            .iter()
+            .filter_map(|axis| {
+                let val = combo.inputs.get(&axis.name)?;
+                if val == &axis.default_value {
+                    None
+                } else {
+                    Some((axis.name.as_str(), val.as_str()))
+                }
+            })
+            .collect();
+        if non_default.len() < 2 {
+            continue;
+        }
+
+        let combo_ctx = GenerateContext {
+            graph: &combo.graph,
+            resolved: &combo.resolved,
+            target: base_ctx.target,
+        };
+        let combo_entries = entries(&combo_ctx);
+
+        let compound_diffs: Vec<(&String, &String)> = combo_entries
+            .iter()
+            .filter(|(k, v)| {
+                let base_val = base_entries.get(*k);
+                let mut predicted = base_val;
+                for (axis_name, ctx_name) in &non_default {
+                    if let Some(slice_val) = axis_entries_map
+                        .get(&((*axis_name).to_owned(), (*ctx_name).to_owned()))
+                        .and_then(|m| m.get(*k))
+                        && Some(slice_val) != base_val
+                    {
+                        predicted = Some(slice_val);
+                    }
+                }
+                predicted != Some(*v)
+            })
+            .collect();
+
+        if !compound_diffs.is_empty() {
+            let selector = resolve_compound_mode_selector(base_ctx.target, &non_default);
+            write_compound_selector_block(&mut contents, &selector, &compound_diffs);
+
+            if base_ctx.target.gamut_fallbacks {
+                let wide_entries = collect_wide_gamut_entries(&combo_ctx);
+                let wide_diffs: Vec<(String, String)> = wide_entries
+                    .into_iter()
+                    .filter(|(k, _)| compound_diffs.iter().any(|(dk, _)| *dk == k))
+                    .collect();
+                if !wide_diffs.is_empty() {
+                    write_compound_supports_wide_gamut_block(&mut contents, &selector, &wide_diffs);
                 }
             }
         }
@@ -803,263 +1003,27 @@ fn load_target_resolver(config: &Config, base_dir: &Path) -> Option<(PathBuf, Re
     })
 }
 
-fn generate_multi_context_flutter_target(
-    base_ctx: &GenerateContext<'_>,
-    resolver_path: &Path,
-    base_contexts: &BTreeMap<String, String>,
-    strict: bool,
-) -> Result<Vec<GeneratedFile>, CompileError> {
-    let Ok(doc) = ResolverDocument::load(resolver_path) else {
-        return Ok(FlutterGenerator.generate(base_ctx)?);
-    };
-    let modifiers = doc.modifiers_in_order();
-    let Some((primary_mod_name, primary_mod)) = modifiers.first() else {
-        return Ok(FlutterGenerator.generate(base_ctx)?);
-    };
-
-    let mut themes = BTreeMap::new();
-    for ctx_name in primary_mod.contexts.keys() {
-        let mut inputs = base_contexts.clone();
-        inputs.insert(primary_mod_name.clone(), ctx_name.clone());
-        let run = resolve_document_file(resolver_path, &inputs, strict);
-        if !run
-            .diagnostics
-            .iter()
-            .any(|d| d.severity == Severity::Error)
-        {
-            let filtered = filter::filter_resolved(&run.resolution.tokens, base_ctx.target);
-            themes.insert(ctx_name.clone(), filtered);
-        }
-    }
-    if themes.is_empty() {
-        return Ok(FlutterGenerator.generate(base_ctx)?);
-    }
-    let contents =
-        render_multi_context_flutter(base_ctx.resolved, &themes, base_ctx.target.rem_base);
-    Ok(vec![GeneratedFile {
-        path: base_ctx.target.output.clone(),
-        contents,
-    }])
-}
-
-fn generate_multi_context_swift_target(
-    base_ctx: &GenerateContext<'_>,
-    resolver_path: &Path,
-    base_contexts: &BTreeMap<String, String>,
-    strict: bool,
-) -> Result<Vec<GeneratedFile>, CompileError> {
-    let Ok(doc) = ResolverDocument::load(resolver_path) else {
-        return Ok(SwiftGenerator.generate(base_ctx)?);
-    };
-    let modifiers = doc.modifiers_in_order();
-    let Some((primary_mod_name, primary_mod)) = modifiers.first() else {
-        return Ok(SwiftGenerator.generate(base_ctx)?);
-    };
-
-    let mut themes = BTreeMap::new();
-    for ctx_name in primary_mod.contexts.keys() {
-        let mut inputs = base_contexts.clone();
-        inputs.insert(primary_mod_name.clone(), ctx_name.clone());
-        let run = resolve_document_file(resolver_path, &inputs, strict);
-        if !run
-            .diagnostics
-            .iter()
-            .any(|d| d.severity == Severity::Error)
-        {
-            let filtered = filter::filter_resolved(&run.resolution.tokens, base_ctx.target);
-            themes.insert(ctx_name.clone(), filtered);
-        }
-    }
-    if themes.is_empty() {
-        return Ok(SwiftGenerator.generate(base_ctx)?);
-    }
-    let contents = render_multi_context_swift(base_ctx.resolved, &themes, base_ctx.target.rem_base);
-    Ok(vec![GeneratedFile {
-        path: base_ctx.target.output.clone(),
-        contents,
-    }])
-}
-
-fn generate_multi_context_kotlin_target(
-    base_ctx: &GenerateContext<'_>,
-    resolver_path: &Path,
-    base_contexts: &BTreeMap<String, String>,
-    strict: bool,
-) -> Result<Vec<GeneratedFile>, CompileError> {
-    let Ok(doc) = ResolverDocument::load(resolver_path) else {
-        return Ok(KotlinGenerator.generate(base_ctx)?);
-    };
-    let modifiers = doc.modifiers_in_order();
-    let Some((primary_mod_name, primary_mod)) = modifiers.first() else {
-        return Ok(KotlinGenerator.generate(base_ctx)?);
-    };
-    let default_name = base_contexts
-        .get(primary_mod_name)
-        .or(primary_mod.default.as_ref())
-        .or_else(|| primary_mod.contexts.keys().next())
-        .cloned()
-        .unwrap_or_else(|| "light".to_owned());
-
-    let mut themes = BTreeMap::new();
-    for ctx_name in primary_mod.contexts.keys() {
-        let mut inputs = base_contexts.clone();
-        inputs.insert(primary_mod_name.clone(), ctx_name.clone());
-        let run = resolve_document_file(resolver_path, &inputs, strict);
-        if !run
-            .diagnostics
-            .iter()
-            .any(|d| d.severity == Severity::Error)
-        {
-            let filtered = filter::filter_resolved(&run.resolution.tokens, base_ctx.target);
-            themes.insert(ctx_name.clone(), filtered);
-        }
-    }
-    if themes.is_empty() {
-        return Ok(KotlinGenerator.generate(base_ctx)?);
-    }
-    let contents = render_multi_context_kotlin(
-        &default_name,
-        base_ctx.resolved,
-        &themes,
-        base_ctx.target.rem_base,
-    );
-    Ok(vec![GeneratedFile {
-        path: base_ctx.target.output.clone(),
-        contents,
-    }])
-}
-
-fn generate_multi_context_docs_target(
-    project_name: &str,
-    base_ctx: &GenerateContext<'_>,
-    resolver_path: &Path,
-    base_contexts: &BTreeMap<String, String>,
-    strict: bool,
-) -> Vec<GeneratedFile> {
-    let mut out_path = base_ctx.target.output.clone();
-    if out_path.extension().is_none() {
-        out_path.push("index.html");
-    }
-
-    let Ok(doc) = ResolverDocument::load(resolver_path) else {
-        let html = render_html_catalog(
-            project_name,
-            base_ctx.graph,
-            base_ctx.resolved,
-            base_contexts,
-        );
-        return vec![GeneratedFile {
-            path: out_path,
-            contents: html,
-        }];
-    };
-    let modifiers = doc.modifiers_in_order();
-    let Some((primary_mod_name, primary_mod)) = modifiers.first() else {
-        let html = render_html_catalog(
-            project_name,
-            base_ctx.graph,
-            base_ctx.resolved,
-            base_contexts,
-        );
-        return vec![GeneratedFile {
-            path: out_path,
-            contents: html,
-        }];
-    };
-    if primary_mod.contexts.len() <= 1 {
-        let html = render_html_catalog(
-            project_name,
-            base_ctx.graph,
-            base_ctx.resolved,
-            base_contexts,
-        );
-        return vec![GeneratedFile {
-            path: out_path,
-            contents: html,
-        }];
-    }
-    let default_name = base_contexts
-        .get(primary_mod_name)
-        .or(primary_mod.default.as_ref())
-        .or_else(|| primary_mod.contexts.keys().next())
-        .cloned()
-        .unwrap_or_else(|| "default".to_owned());
-
-    let mut snapshots = BTreeMap::new();
-    for ctx_name in primary_mod.contexts.keys() {
-        let mut inputs = base_contexts.clone();
-        inputs.insert(primary_mod_name.clone(), ctx_name.clone());
-        let run = resolve_document_file(resolver_path, &inputs, strict);
-        if !run
-            .diagnostics
-            .iter()
-            .any(|d| d.severity == Severity::Error)
-        {
-            let filtered = filter::filter_resolved(&run.resolution.tokens, base_ctx.target);
-            snapshots.insert(ctx_name.clone(), (run.graph, filtered));
-        }
-    }
-    let html = if snapshots.len() > 1 {
-        render_multi_context_html_catalog(project_name, &default_name, &snapshots)
-    } else {
-        render_html_catalog(
-            project_name,
-            base_ctx.graph,
-            base_ctx.resolved,
-            base_contexts,
-        )
-    };
-    vec![GeneratedFile {
-        path: out_path,
-        contents: html,
-    }]
-}
-
 #[allow(clippy::too_many_lines)]
-fn try_generate_light_dark_stylesheet(
+fn try_generate_light_dark_stylesheet_from_ir(
     base_ctx: &GenerateContext<'_>,
-    doc: &ResolverDocument,
-    base_contexts: &BTreeMap<String, String>,
-    resolve: &impl Fn(&BTreeMap<String, String>) -> ResolverRunOutput,
+    ir: &MultiAxisIR,
 ) -> Option<String> {
-    // Find a modifier with both `light` and `dark` contexts.
-    let (theme_mod_name, theme_mod) = doc
-        .modifiers_in_order()
-        .into_iter()
-        .find(|(_, m)| m.contexts.contains_key("light") && m.contexts.contains_key("dark"))?;
+    // Find a modifier axis with both `light` and `dark` contexts.
+    let theme_axis = ir.axes.iter().find(|axis| {
+        axis.values.iter().any(|v| v == "light") && axis.values.iter().any(|v| v == "dark")
+    })?;
+    let theme_slices = ir.axis_slices.get(&theme_axis.name)?;
+    let light_snap = theme_slices.get("light")?;
+    let dark_snap = theme_slices.get("dark")?;
 
-    let mut light_in = base_contexts.clone();
-    light_in.insert(theme_mod_name.clone(), "light".to_owned());
-    let light_run = resolve(&light_in);
-    if light_run
-        .diagnostics
-        .iter()
-        .any(|d| d.severity == Severity::Error)
-    {
-        return None;
-    }
-
-    let mut dark_in = base_contexts.clone();
-    dark_in.insert(theme_mod_name.clone(), "dark".to_owned());
-    let dark_run = resolve(&dark_in);
-    if dark_run
-        .diagnostics
-        .iter()
-        .any(|d| d.severity == Severity::Error)
-    {
-        return None;
-    }
-
-    let light_filtered = filter::filter_resolved(&light_run.resolution.tokens, base_ctx.target);
-    let dark_filtered = filter::filter_resolved(&dark_run.resolution.tokens, base_ctx.target);
     let light_ctx = GenerateContext {
-        graph: &light_run.graph,
-        resolved: &light_filtered,
+        graph: &light_snap.graph,
+        resolved: &light_snap.resolved,
         target: base_ctx.target,
     };
     let dark_ctx = GenerateContext {
-        graph: &dark_run.graph,
-        resolved: &dark_filtered,
+        graph: &dark_snap.graph,
+        resolved: &dark_snap.resolved,
         target: base_ctx.target,
     };
 
@@ -1067,7 +1031,8 @@ fn try_generate_light_dark_stylesheet(
     let dark_entries = render_css_entries(&dark_ctx);
 
     // Track which CSS vars are color tokens so we only wrap colors in `light-dark(...)`.
-    let color_vars: BTreeSet<String> = light_filtered
+    let color_vars: BTreeSet<String> = light_snap
+        .resolved
         .iter()
         .filter(|(_, t)| matches!(t.typed, Some(TypedValue::Color(_))))
         .map(|(p, _)| to_css_var_for_target(p, base_ctx.target))
@@ -1101,37 +1066,28 @@ fn try_generate_light_dark_stylesheet(
         .filter(|(k, v)| !paired_in_light_dark.contains(*k) && light_entries.get(*k) != Some(*v))
         .collect();
     if !remaining_dark_diffs.is_empty() {
-        let dark_sel = resolve_mode_selector(base_ctx.target, &theme_mod_name, "dark");
+        let dark_sel = resolve_mode_selector(base_ctx.target, &theme_axis.name, "dark");
         write_selector_block(&mut buf, &dark_sel, &remaining_dark_diffs);
     }
 
-    // Emit any additional non-light/non-dark contexts (e.g. high-contrast, hybrid) as selector blocks.
-    for (mod_name, modifier) in doc.modifiers_in_order() {
-        let active_default = base_contexts
-            .get(&mod_name)
-            .or(modifier.default.as_ref())
-            .cloned();
-        for ctx_name in modifier.contexts.keys() {
-            if mod_name == theme_mod_name && (ctx_name == "light" || ctx_name == "dark") {
+    // Emit any additional non-light/non-dark contexts and orthogonal axes (e.g. high-contrast, density=hmi).
+    for axis in &ir.axes {
+        let Some(slices) = ir.axis_slices.get(&axis.name) else {
+            continue;
+        };
+        for ctx_name in &axis.values {
+            if axis.name == theme_axis.name && (ctx_name == "light" || ctx_name == "dark") {
                 continue;
             }
-            if active_default.as_deref() == Some(ctx_name.as_str()) {
+            if *ctx_name == axis.default_value {
                 continue;
             }
-            let mut override_inputs = base_contexts.clone();
-            override_inputs.insert(mod_name.clone(), ctx_name.clone());
-            let run = resolve(&override_inputs);
-            if run
-                .diagnostics
-                .iter()
-                .any(|d| d.severity == Severity::Error)
-            {
+            let Some(snap) = slices.get(ctx_name) else {
                 continue;
-            }
-            let filtered = filter::filter_resolved(&run.resolution.tokens, base_ctx.target);
+            };
             let ctx = GenerateContext {
-                graph: &run.graph,
-                resolved: &filtered,
+                graph: &snap.graph,
+                resolved: &snap.resolved,
                 target: base_ctx.target,
             };
             let override_entries = render_css_entries(&ctx);
@@ -1140,12 +1096,11 @@ fn try_generate_light_dark_stylesheet(
                 .filter(|(k, v)| light_entries.get(*k) != Some(*v))
                 .collect();
             if !diffs.is_empty() {
-                let sel = resolve_mode_selector(base_ctx.target, &mod_name, ctx_name);
+                let sel = resolve_mode_selector(base_ctx.target, &axis.name, ctx_name);
                 write_selector_block(&mut buf, &sel, &diffs);
             }
         }
     }
-    let _ = theme_mod;
 
     if base_ctx.target.forced_colors {
         write_forced_colors_block(&mut buf, &light_ctx, selector);
@@ -1154,93 +1109,27 @@ fn try_generate_light_dark_stylesheet(
     Some(buf)
 }
 
-fn generate_multi_context_tokens_studio(
-    base_ctx: &GenerateContext<'_>,
-    resolver_path: &Path,
-    base_contexts: &BTreeMap<String, String>,
-    strict: bool,
-) -> Result<Vec<GeneratedFile>, CompileError> {
-    let Ok(doc) = ResolverDocument::load(resolver_path) else {
-        return Ok(TokensStudioGenerator.generate(base_ctx)?);
-    };
-    let modifiers = doc.modifiers_in_order();
-    let Some((primary_mod_name, primary_mod)) = modifiers.first() else {
-        return Ok(TokensStudioGenerator.generate(base_ctx)?);
-    };
-
-    let default_name = base_contexts
-        .get(primary_mod_name)
-        .or(primary_mod.default.as_ref())
-        .or_else(|| primary_mod.contexts.keys().next())
-        .cloned()
-        .unwrap_or_else(|| "global".to_owned());
-
-    let mut sets = BTreeMap::new();
-    for ctx_name in primary_mod.contexts.keys() {
-        let mut inputs = base_contexts.clone();
-        inputs.insert(primary_mod_name.clone(), ctx_name.clone());
-        let run = resolve_document_file(resolver_path, &inputs, strict);
-        if !run
-            .diagnostics
-            .iter()
-            .any(|d| d.severity == Severity::Error)
-        {
-            let filtered = filter::filter_resolved(&run.resolution.tokens, base_ctx.target);
-            sets.insert(ctx_name.clone(), filtered);
-        }
-    }
-    if sets.is_empty() {
-        return Ok(TokensStudioGenerator.generate(base_ctx)?);
-    }
-    let payload = export_tokens_studio(
-        base_ctx.graph,
-        &default_name,
-        &sets,
-        base_ctx.target.preserve_references,
-    );
-    let contents =
-        serde_json::to_string_pretty(&payload).map_err(|err| PluginError::Generation {
-            plugin: "tokens-studio".to_owned(),
-            message: err.to_string(),
-        })?;
-    Ok(vec![GeneratedFile {
-        path: base_ctx.target.output.clone(),
-        contents: format!("{contents}\n"),
-    }])
-}
-
 struct UniwindVariant {
     name: String,
     entries: BTreeMap<String, String>,
     wide: Vec<(String, String)>,
 }
 
-fn generate_uniwind_stylesheet(
-    base_ctx: &GenerateContext<'_>,
-    doc: &ResolverDocument,
-    base_contexts: &BTreeMap<String, String>,
-    resolve: impl Fn(&BTreeMap<String, String>) -> ResolverRunOutput,
-) -> String {
+fn generate_uniwind_stylesheet_from_ir(base_ctx: &GenerateContext<'_>, ir: &MultiAxisIR) -> String {
     let base_entries = tailwind::render_tailwind_entries(base_ctx);
     let mut variant_blocks: Vec<UniwindVariant> = Vec::new();
 
-    for (mod_name, modifier) in doc.modifiers_in_order() {
-        for ctx_name in modifier.contexts.keys() {
-            let mut inputs = base_contexts.clone();
-            inputs.insert(mod_name.clone(), ctx_name.clone());
-            let run = resolve(&inputs);
-            if run
-                .diagnostics
-                .iter()
-                .any(|d| d.severity == Severity::Error)
-            {
+    for axis in &ir.axes {
+        let Some(slices) = ir.axis_slices.get(&axis.name) else {
+            continue;
+        };
+        for ctx_name in &axis.values {
+            let Some(snap) = slices.get(ctx_name) else {
                 continue;
-            }
-
-            let filtered = filter::filter_resolved(&run.resolution.tokens, base_ctx.target);
+            };
             let ctx = GenerateContext {
-                graph: &run.graph,
-                resolved: &filtered,
+                graph: &snap.graph,
+                resolved: &snap.resolved,
                 target: base_ctx.target,
             };
             let entries = tailwind::render_tailwind_entries(&ctx);
@@ -1249,7 +1138,7 @@ fn generate_uniwind_stylesheet(
             } else {
                 Vec::new()
             };
-            let name = resolve_uniwind_variant_name(base_ctx.target, &mod_name, ctx_name);
+            let name = resolve_uniwind_variant_name(base_ctx.target, &axis.name, ctx_name);
             variant_blocks.push(UniwindVariant {
                 name,
                 entries,
@@ -1402,116 +1291,6 @@ fn resolve_uniwind_variant_name(
     }
 }
 
-fn generate_multi_context_rn(
-    base_ctx: &GenerateContext<'_>,
-    resolver_path: &Path,
-    base_contexts: &BTreeMap<String, String>,
-    strict: bool,
-) -> Result<Vec<GeneratedFile>, CompileError> {
-    let Ok(doc) = ResolverDocument::load(resolver_path) else {
-        return Ok(ReactNativeGenerator.generate(base_ctx)?);
-    };
-
-    let modifiers = doc.modifiers_in_order();
-    let Some((primary_mod_name, primary_mod)) = modifiers.first() else {
-        return Ok(ReactNativeGenerator.generate(base_ctx)?);
-    };
-
-    let default_name = base_contexts
-        .get(primary_mod_name)
-        .or(primary_mod.default.as_ref())
-        .or_else(|| primary_mod.contexts.keys().next())
-        .cloned()
-        .unwrap_or_else(|| "default".to_owned());
-
-    let mut themes = BTreeMap::new();
-    for ctx_name in primary_mod.contexts.keys() {
-        let mut inputs = base_contexts.clone();
-        inputs.insert(primary_mod_name.clone(), ctx_name.clone());
-        let run = resolve_document_file(resolver_path, &inputs, strict);
-        if !run
-            .diagnostics
-            .iter()
-            .any(|d| d.severity == Severity::Error)
-        {
-            themes.insert(ctx_name.clone(), run.resolution.tokens);
-        }
-    }
-
-    if themes.is_empty() {
-        return Ok(ReactNativeGenerator.generate(base_ctx)?);
-    }
-
-    let contents = react_native::render_multi_context_with_base(
-        &default_name,
-        base_ctx.resolved,
-        &themes,
-        base_ctx.target.rem_base,
-    );
-    Ok(vec![GeneratedFile {
-        path: base_ctx.target.output.clone(),
-        contents,
-    }])
-}
-
-fn generate_multi_context_figma(
-    base_ctx: &GenerateContext<'_>,
-    resolver_path: &Path,
-    base_contexts: &BTreeMap<String, String>,
-    strict: bool,
-) -> Result<Vec<GeneratedFile>, CompileError> {
-    let Ok(doc) = ResolverDocument::load(resolver_path) else {
-        return Ok(FigmaGenerator.generate(base_ctx)?);
-    };
-
-    let modifiers = doc.modifiers_in_order();
-    let Some((primary_mod_name, primary_mod)) = modifiers.first() else {
-        return Ok(FigmaGenerator.generate(base_ctx)?);
-    };
-
-    let default_name = base_contexts
-        .get(primary_mod_name)
-        .or(primary_mod.default.as_ref())
-        .or_else(|| primary_mod.contexts.keys().next())
-        .cloned()
-        .unwrap_or_else(|| "default".to_owned());
-
-    let mut modes = BTreeMap::new();
-    for ctx_name in primary_mod.contexts.keys() {
-        let mut inputs = base_contexts.clone();
-        inputs.insert(primary_mod_name.clone(), ctx_name.clone());
-        let run = resolve_document_file(resolver_path, &inputs, strict);
-        if !run
-            .diagnostics
-            .iter()
-            .any(|d| d.severity == Severity::Error)
-        {
-            modes.insert(ctx_name.clone(), run.resolution.tokens);
-        }
-    }
-
-    if modes.is_empty() {
-        return Ok(FigmaGenerator.generate(base_ctx)?);
-    }
-
-    let payload = interop::export_figma_variables_with_base(
-        base_ctx.graph,
-        &default_name,
-        &modes,
-        base_ctx.target.preserve_references,
-        base_ctx.target.rem_base,
-    );
-    let contents =
-        serde_json::to_string_pretty(&payload).map_err(|err| PluginError::Generation {
-            plugin: "figma".to_owned(),
-            message: err.to_string(),
-        })?;
-    Ok(vec![GeneratedFile {
-        path: base_ctx.target.output.clone(),
-        contents: format!("{contents}\n"),
-    }])
-}
-
 /// Writes generated artifacts to disk, creating parent directories as needed.
 pub fn write_outputs(files: &[GeneratedFile]) -> Result<(), CompileError> {
     for file in files {
@@ -1644,6 +1423,141 @@ fn resolve_mode_selector(
         .or_else(|| target.mode_selectors.get(ctx_name))
         .cloned()
         .unwrap_or_else(|| format!("[data-{mod_name}=\"{ctx_name}\"]"))
+}
+
+struct CompoundSelector {
+    at_rules: Vec<String>,
+    selector: String,
+}
+
+fn resolve_compound_mode_selector(
+    target: &kento_core::TargetConfig,
+    axes: &[(&str, &str)],
+) -> CompoundSelector {
+    let expected_pairs: BTreeMap<&str, &str> = axes.iter().copied().collect();
+    for (raw_key, selector) in &target.mode_selectors {
+        if !raw_key.contains(',') {
+            continue;
+        }
+        let parsed: Option<BTreeMap<&str, &str>> = raw_key
+            .split(',')
+            .map(|part| {
+                part.trim()
+                    .split_once('=')
+                    .map(|(k, v)| (k.trim(), v.trim()))
+            })
+            .collect();
+        if parsed.as_ref() == Some(&expected_pairs) {
+            let trimmed = selector.trim();
+            if is_at_rule_selector(trimmed) {
+                return CompoundSelector {
+                    at_rules: vec![trimmed.to_owned()],
+                    selector: ":root".to_owned(),
+                };
+            }
+            return CompoundSelector {
+                at_rules: Vec::new(),
+                selector: trimmed.to_owned(),
+            };
+        }
+    }
+
+    let mut at_rules = Vec::new();
+    let mut plain_selectors = Vec::new();
+    for (axis_name, ctx_name) in axes {
+        let sel = resolve_mode_selector(target, axis_name, ctx_name);
+        let trimmed = sel.trim();
+        if is_at_rule_selector(trimmed) {
+            at_rules.push(trimmed.to_owned());
+        } else {
+            plain_selectors.push(trimmed.to_owned());
+        }
+    }
+
+    let selector = if plain_selectors.is_empty() {
+        ":root".to_owned()
+    } else {
+        combine_css_selectors(&plain_selectors)
+    };
+    CompoundSelector { at_rules, selector }
+}
+
+fn is_at_rule_selector(s: &str) -> bool {
+    s.starts_with("@media")
+        || s.starts_with("@container")
+        || s.starts_with("@supports")
+        || s.starts_with("@variant")
+}
+
+fn combine_css_selectors(selectors: &[String]) -> String {
+    let mut acc = vec![String::new()];
+    for group in selectors {
+        let parts: Vec<&str> = group
+            .split(',')
+            .map(str::trim)
+            .filter(|p| !p.is_empty())
+            .collect();
+        if parts.is_empty() {
+            continue;
+        }
+        let mut next = Vec::with_capacity(acc.len() * parts.len());
+        for prefix in &acc {
+            for part in &parts {
+                next.push(format!("{prefix}{part}"));
+            }
+        }
+        acc = next;
+    }
+    acc.join(", ")
+}
+
+fn write_compound_selector_block(
+    buf: &mut String,
+    compound: &CompoundSelector,
+    entries: &[(&String, &String)],
+) {
+    if compound.at_rules.is_empty() {
+        write_selector_block(buf, &compound.selector, entries);
+        return;
+    }
+    buf.push('\n');
+    for (depth, rule) in compound.at_rules.iter().enumerate() {
+        let indent = "  ".repeat(depth);
+        let _ = writeln!(buf, "{indent}{rule} {{");
+    }
+    let inner_indent = "  ".repeat(compound.at_rules.len());
+    let _ = writeln!(buf, "{inner_indent}{} {{", compound.selector);
+    for (var_name, css_val) in entries {
+        let _ = writeln!(buf, "{inner_indent}  {var_name}: {css_val};");
+    }
+    let _ = writeln!(buf, "{inner_indent}}}");
+    for depth in (0..compound.at_rules.len()).rev() {
+        let indent = "  ".repeat(depth);
+        let _ = writeln!(buf, "{indent}}}");
+    }
+}
+
+fn write_compound_supports_wide_gamut_block(
+    buf: &mut String,
+    compound: &CompoundSelector,
+    entries: &[(String, String)],
+) {
+    buf.push_str("\n@supports (color: oklch(0 0 0)) {\n");
+    for (depth, rule) in compound.at_rules.iter().enumerate() {
+        let indent = "  ".repeat(depth + 1);
+        let _ = writeln!(buf, "{indent}{rule} {{");
+    }
+    let inner_indent = "  ".repeat(compound.at_rules.len() + 1);
+    let _ = writeln!(buf, "{inner_indent}{} {{", compound.selector);
+    for (var_name, css_val) in entries {
+        let _ = writeln!(buf, "{inner_indent}  {var_name}: {css_val};");
+    }
+    let _ = writeln!(buf, "{inner_indent}}}");
+    for depth in (0..compound.at_rules.len()).rev() {
+        let indent = "  ".repeat(depth + 1);
+        let _ = writeln!(buf, "{indent}}}");
+    }
+    buf.push_str("}\n");
 }
 
 fn write_selector_block(buf: &mut String, selector: &str, entries: &[(&String, &String)]) {

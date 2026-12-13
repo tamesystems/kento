@@ -79,12 +79,14 @@ fn kento_test_detects_contrast_failure_and_missing_required_token() {
                 path: "color.does.not.exist".to_owned(),
                 token_type: Some("color".to_owned()),
                 not_deprecated: false,
+                contexts: Vec::new(),
             },
             TokenAssertion {
                 name: None,
                 path: "spacing.button.paddingX".to_owned(),
                 token_type: Some("color".to_owned()),
                 not_deprecated: false,
+                contexts: Vec::new(),
             },
         ],
     };
@@ -336,6 +338,7 @@ fn wasm_plugin_checksum_pinning_verifies_and_rejects_tampering() {
             ..ValidationConfig::default()
         },
         tests: TestsConfig::default(),
+        audit: kento_core::AuditConfig::default(),
     };
 
     let check = check_project(&bad_cfg, &example_dir, &BTreeMap::new()).unwrap();

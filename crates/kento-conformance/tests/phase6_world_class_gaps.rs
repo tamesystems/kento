@@ -377,6 +377,7 @@ fn enterprise_scale_2500_tokens_parse_resolve_diff_and_compile_fast() {
         ]),
         validation: ValidationConfig::default(),
         tests: TestsConfig::default(),
+        audit: kento_core::AuditConfig::default(),
     };
 
     let t3 = Instant::now();

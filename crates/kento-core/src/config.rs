@@ -32,6 +32,8 @@ pub struct Config {
     pub validation: ValidationConfig,
     #[serde(default)]
     pub tests: TestsConfig,
+    #[serde(default)]
+    pub audit: AuditConfig,
 }
 
 impl Config {
@@ -184,6 +186,7 @@ impl Config {
                 ..ValidationConfig::default()
             },
             tests: TestsConfig::default(),
+            audit: AuditConfig::default(),
         }
     }
 }
@@ -372,6 +375,10 @@ pub struct TargetConfig {
     /// `$extensions["org.kento.forcedColors"]` CSS System Color keywords.
     #[serde(default = "default_true")]
     pub forced_colors: bool,
+    /// When true (default) on TypeScript targets, emits reactive `cssVarNames`, `cssVars`
+    /// (`var(--<prefix>-...)`), and `cssVar(token)` helpers matching the CSS target's prefix/naming.
+    #[serde(default = "default_true")]
+    pub css_vars: bool,
 }
 
 impl Default for TargetConfig {
@@ -397,6 +404,7 @@ impl Default for TargetConfig {
             register_properties: false,
             mixins: false,
             forced_colors: true,
+            css_vars: true,
         }
     }
 }
@@ -460,7 +468,7 @@ pub struct TestsConfig {
     /// When true, fails `kento test` if any non-deprecated token references a deprecated token.
     #[serde(default)]
     pub no_deprecated_refs: bool,
-    /// WCAG 2.1 contrast ratio assertions between foreground and background color tokens.
+    /// WCAG contrast ratio assertions between foreground and background color tokens.
     #[serde(default)]
     pub contrast: Vec<ContrastAssertion>,
     /// Required token contract assertions (existence, `$type`, non-deprecated).
@@ -483,7 +491,7 @@ const fn default_true() -> bool {
     true
 }
 
-/// A WCAG 2.1 contrast assertion between two color tokens.
+/// A WCAG contrast assertion between two color tokens.
 ///
 /// Translucent foreground colors (`alpha < 1.0`) are automatically alpha-composited
 /// over the effective background. When `background` itself is a translucent fill
@@ -514,4 +522,85 @@ pub struct TokenAssertion {
     pub token_type: Option<String>,
     #[serde(default)]
     pub not_deprecated: bool,
+    /// Optional `key=value` (or comma-separated `k1=v1,k2=v2`) context filters.
+    #[serde(default)]
+    pub contexts: Vec<String>,
+}
+
+/// `[audit]` section of `kento.toml` for codebase-to-token enforcement (`kento audit`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[allow(clippy::struct_excessive_bools)]
+pub struct AuditConfig {
+    /// Glob patterns of source files to scan.
+    #[serde(default = "default_audit_include")]
+    pub include: Vec<String>,
+    /// Glob patterns of files/directories to exclude from scanning.
+    #[serde(default)]
+    pub exclude: Vec<String>,
+    /// Optional CSS custom property prefix (e.g. `"rw"` for `--rw-*`).
+    /// When omitted, inferred from any configured CSS/Tailwind target's `prefix`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub css_var_prefix: Option<String>,
+    /// Allowed raw color literals (case-insensitive, e.g. `["#000000", "#ffffff"]`).
+    #[serde(default)]
+    pub allow_colors: Vec<String>,
+    /// Allowed raw fontSize literals (e.g. `["0px", "100%"]`).
+    #[serde(default)]
+    pub allow_font_sizes: Vec<String>,
+    /// Allowed raw zIndex integer literals (defaults to `[-1, 0, 1]`).
+    #[serde(default = "default_allow_z_index")]
+    pub allow_z_index: Vec<i64>,
+    /// Root font size in pixels used to compare `rem` and `px` font sizes (default `16.0`).
+    #[serde(default = "default_rem_base")]
+    pub rem_base: f64,
+    /// Maximum perceptual `OKLab` distance (`ΔE_OK`) for suggesting a closest color token.
+    #[serde(default = "default_max_color_distance")]
+    pub max_color_distance: f64,
+    /// Optional baseline JSON file path for incremental ratchet mode.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub baseline: Option<PathBuf>,
+    /// Flag raw color literals (`#hex`, `rgb()`, `rgba()`, `hsl()`, `oklch()`, etc.).
+    #[serde(default = "default_true")]
+    pub check_colors: bool,
+    /// Flag raw / off-scale `fontSize` / `font-size` literals.
+    #[serde(default = "default_true")]
+    pub check_font_sizes: bool,
+    /// Flag raw `zIndex` / `z-index` integer literals.
+    #[serde(default = "default_true")]
+    pub check_z_index: bool,
+    /// Flag broken or deprecated `var(--...)` CSS custom property references.
+    #[serde(default = "default_true")]
+    pub check_css_vars: bool,
+}
+
+impl Default for AuditConfig {
+    fn default() -> Self {
+        Self {
+            include: default_audit_include(),
+            exclude: Vec::new(),
+            css_var_prefix: None,
+            allow_colors: Vec::new(),
+            allow_font_sizes: Vec::new(),
+            allow_z_index: default_allow_z_index(),
+            rem_base: default_rem_base(),
+            max_color_distance: default_max_color_distance(),
+            baseline: None,
+            check_colors: true,
+            check_font_sizes: true,
+            check_z_index: true,
+            check_css_vars: true,
+        }
+    }
+}
+
+fn default_audit_include() -> Vec<String> {
+    vec!["src/**/*.{ts,tsx,js,jsx,css,scss}".to_owned()]
+}
+
+fn default_allow_z_index() -> Vec<i64> {
+    vec![-1, 0, 1]
+}
+
+const fn default_max_color_distance() -> f64 {
+    0.2
 }

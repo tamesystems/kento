@@ -367,3 +367,215 @@ export function renderDiffMarkdown(
 export function renderTestMarkdown(report: TestReport): string;
 
 export function renderLintMarkdown(diagnostics: Diagnostic[]): string;
+
+export type DriftStatus = "up_to_date" | "stale" | "missing";
+
+export interface FileDrift {
+  path: string;
+  status: DriftStatus;
+  expected_bytes: number;
+  actual_bytes?: number;
+}
+
+export interface BuildCheckReport {
+  ok: boolean;
+  checked: number;
+  up_to_date: number;
+  stale: number;
+  missing: number;
+  files: FileDrift[];
+}
+
+export interface ProjectCheckBuildResponse {
+  ok: boolean;
+  report?: BuildCheckReport;
+  diagnostics: Diagnostic[];
+}
+
+export interface CheckBuildResult extends BuildCheckReport {
+  diagnostics: Diagnostic[];
+}
+
+export type AuditRule =
+  | "raw-color"
+  | "raw-font-size"
+  | "raw-z-index"
+  | "broken-css-var"
+  | "deprecated-css-var";
+
+export interface TokenSuggestion {
+  token_path: string;
+  css_var: string;
+  token_value: string;
+  distance: number;
+  exact: boolean;
+}
+
+export interface AuditFinding {
+  rule: AuditRule;
+  severity: "error" | "warning";
+  file: string;
+  line: number;
+  column: number;
+  raw_value: string;
+  property?: string;
+  message: string;
+  suggestion?: TokenSuggestion;
+  fingerprint: string;
+}
+
+export interface UnusedToken {
+  path: string;
+  css_var: string;
+  token_type?: string;
+  deprecated: boolean;
+}
+
+export interface AuditBaseline {
+  version: number;
+  entries: string[];
+}
+
+export interface AuditReport {
+  ok: boolean;
+  scanned_files: number;
+  findings_count: number;
+  suppressed_by_baseline: number;
+  stale_baseline_entries: number;
+  findings: AuditFinding[];
+  unused_tokens?: UnusedToken[];
+}
+
+export interface AuditManifest {
+  version: number;
+  css_var_prefix?: string;
+  css_var_namespaces: string[];
+  rem_base: number;
+  colors: Array<{
+    path: string;
+    css_var: string;
+    hex: string;
+    css_value: string;
+    oklab: [number, number, number];
+    alpha: number;
+    deprecated: boolean;
+    is_semantic: boolean;
+    context?: string;
+  }>;
+  font_sizes: Array<{
+    path: string;
+    css_var: string;
+    px: number;
+    css_value: string;
+    deprecated: boolean;
+  }>;
+  z_indices: Array<{
+    path: string;
+    css_var: string;
+    value: number;
+    deprecated: boolean;
+  }>;
+  css_vars: Record<
+    string,
+    { path: string; css_value: string; deprecated?: string | null }
+  >;
+  all_tokens: string[];
+  alias_edges: Record<string, string[]>;
+  generated_outputs: string[];
+  config: {
+    include: string[];
+    exclude: string[];
+    css_var_prefix?: string;
+    allow_colors: string[];
+    allow_font_sizes: string[];
+    allow_z_index: number[];
+    rem_base: number;
+    max_color_distance: number;
+    baseline?: string;
+    check_colors: boolean;
+    check_font_sizes: boolean;
+    check_z_index: boolean;
+    check_css_vars: boolean;
+  };
+}
+
+export interface ProjectAuditManifestResponse {
+  ok: boolean;
+  manifest?: AuditManifest;
+  diagnostics: Diagnostic[];
+  error?: string;
+}
+
+export interface ProjectAuditResponse {
+  ok: boolean;
+  report?: AuditReport;
+  manifest?: AuditManifest;
+  diagnostics: Diagnostic[];
+  error?: string;
+}
+
+export function checkBuildProject(
+  manifestToml: string,
+  files: Record<string, string>,
+  existingOutputs: Record<string, string>,
+  contexts?: Record<string, string>,
+): ProjectCheckBuildResponse;
+
+export function exportAuditManifest(
+  manifestToml: string,
+  files: Record<string, string>,
+  contexts?: Record<string, string>,
+): ProjectAuditManifestResponse;
+
+export function auditProject(
+  manifestToml: string,
+  tokenFiles: Record<string, string>,
+  sourceFiles: Record<string, string>,
+  options?: {
+    contexts?: Record<string, string>;
+    reportUnused?: boolean;
+    report_unused?: boolean;
+    baseline?: AuditBaseline | null;
+  },
+): ProjectAuditResponse;
+
+export function renderAuditText(report: AuditReport): string;
+export function renderAuditMarkdown(report: AuditReport): string;
+export function renderAuditSarif(report: AuditReport): string;
+
+// Node.js filesystem helpers (exported by `@tamesystems/kento/node`)
+export function loadProjectFromDisk(manifestPath?: string | null): {
+  manifestToml: string;
+  files: Record<string, string>;
+  baseDir: string;
+};
+
+export function checkBuild(
+  manifestOrOptions?:
+    | string
+    | { manifest?: string; cwd?: string; contexts?: Record<string, string> },
+  options?: { contexts?: Record<string, string> },
+): CheckBuildResult;
+
+export function loadAuditManifest(
+  manifestPath?: string | null,
+  contexts?: Record<string, string>,
+): {
+  manifest: AuditManifest;
+  baseDir: string;
+  manifestToml: string;
+  files: Record<string, string>;
+};
+
+export function auditDirectory(options?: {
+  manifest?: string;
+  cwd?: string;
+  contexts?: Record<string, string>;
+  include?: string[];
+  reportUnused?: boolean;
+  baseline?: string | AuditBaseline;
+  writeBaseline?: string;
+}): ProjectAuditResponse & {
+  baselineWritten?: string;
+  baselineCount?: number;
+};

@@ -1,5 +1,7 @@
 import wasmInit, {
+  auditProject as wasmAuditProject,
   buildProject as wasmBuildProject,
+  checkBuildProject as wasmCheckBuildProject,
   checkColorContrast as wasmCheckColorContrast,
   checkColorContrastOver as wasmCheckColorContrastOver,
   checkProject as wasmCheckProject,
@@ -23,6 +25,7 @@ import wasmInit, {
   compositeColor as wasmCompositeColor,
   diffDocuments as wasmDiffDocuments,
   diffProjects as wasmDiffProjects,
+  exportAuditManifest as wasmExportAuditManifest,
   exportFigma as wasmExportFigma,
   exportTokensStudio as wasmExportTokensStudio,
   fixDocument as wasmFixDocument,
@@ -35,6 +38,9 @@ import wasmInit, {
   inspectProjectToken as wasmInspectProjectToken,
   lintProject as wasmLintProject,
   parseAndResolve as wasmParseAndResolve,
+  renderAuditMarkdown as wasmRenderAuditMarkdown,
+  renderAuditSarif as wasmRenderAuditSarif,
+  renderAuditText as wasmRenderAuditText,
   renderDiffMarkdown as wasmRenderDiffMarkdown,
   renderLintMarkdown as wasmRenderLintMarkdown,
   renderTestMarkdown as wasmRenderTestMarkdown,
@@ -395,7 +401,7 @@ export function fixDocument(tokens) {
 }
 
 /**
- * Evaluate WCAG 2.1 contrast ratio and AA/AAA compliance between two DTCG color objects.
+ * Evaluate WCAG contrast ratio and AA/AAA compliance between two DTCG color objects.
  * Translucent foregrounds are automatically alpha-composited onto the background.
  * When `background` is a translucent fill (e.g. a tonal button wash), pass `over`
  * to composite `background` onto an opaque surface first.
@@ -586,4 +592,101 @@ export function renderTestMarkdown(report) {
 export function renderLintMarkdown(diagnostics) {
   ensureInitialized();
   return wasmRenderLintMarkdown(toJsonString(diagnostics));
+}
+
+/**
+ * Compile all configured targets in memory and compare against an existing output map without mutating anything.
+ * @param {string} manifestToml
+ * @param {Record<string, string>} files
+ * @param {Record<string, string>} existingOutputs
+ * @param {Record<string, string>} [contexts]
+ */
+export function checkBuildProject(
+  manifestToml,
+  files,
+  existingOutputs,
+  contexts = {},
+) {
+  ensureInitialized();
+  return JSON.parse(
+    wasmCheckBuildProject(
+      manifestToml,
+      JSON.stringify(files),
+      JSON.stringify(existingOutputs),
+      JSON.stringify(contexts),
+    ),
+  );
+}
+
+/**
+ * Export the resolved `AuditManifest` for a virtual Kento project (used by `kento audit` and `@tamesystems/kento/lint`).
+ * @param {string} manifestToml
+ * @param {Record<string, string>} files
+ * @param {Record<string, string>} [contexts]
+ */
+export function exportAuditManifest(manifestToml, files, contexts = {}) {
+  ensureInitialized();
+  return JSON.parse(
+    wasmExportAuditManifest(
+      manifestToml,
+      JSON.stringify(files),
+      JSON.stringify(contexts),
+    ),
+  );
+}
+
+/**
+ * Audit a virtual map of application source files (`relativePath -> contents`) against a virtual Kento project.
+ * @param {string} manifestToml
+ * @param {Record<string, string>} tokenFiles
+ * @param {Record<string, string>} sourceFiles
+ * @param {{ contexts?: Record<string, string>, report_unused?: boolean, reportUnused?: boolean, baseline?: { version: number, entries: string[] } | null }} [options]
+ */
+export function auditProject(
+  manifestToml,
+  tokenFiles,
+  sourceFiles,
+  options = {},
+) {
+  ensureInitialized();
+  const normalizedOpts = {
+    contexts: options.contexts ?? {},
+    report_unused: Boolean(options.report_unused ?? options.reportUnused ?? false),
+    baseline: options.baseline ?? null,
+  };
+  return JSON.parse(
+    wasmAuditProject(
+      manifestToml,
+      JSON.stringify(tokenFiles),
+      JSON.stringify(sourceFiles),
+      JSON.stringify(normalizedOpts),
+    ),
+  );
+}
+
+/**
+ * Render an `AuditReport` as human-readable terminal text.
+ * @param {Record<string, unknown>} report
+ */
+export function renderAuditText(report) {
+  ensureInitialized();
+  return wasmRenderAuditText(toJsonString(report));
+}
+
+/**
+ * Render an `AuditReport` as a GitHub-Flavored Markdown table.
+ * @param {Record<string, unknown>} report
+ */
+export function renderAuditMarkdown(report) {
+  ensureInitialized();
+  return wasmRenderAuditMarkdown(toJsonString(report));
+}
+
+/**
+ * Render an `AuditReport` as a SARIF 2.1.0 JSON string.
+ * @param {Record<string, unknown>} report
+ */
+export function renderAuditSarif(report) {
+  ensureInitialized();
+  return wasmRenderAuditSarif(toJsonString(report));
 }

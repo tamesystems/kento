@@ -208,6 +208,43 @@ impl ColorValue {
         Ok(srgb_to_oklch(self.to_srgb()?))
     }
 
+    /// Converts the color into perceptual `OKLab` `[L, a, b]`.
+    pub fn to_oklab(&self) -> Result<[f64; 3], ColorError> {
+        self.validate()?;
+        let [c0, c1, c2] = self.components.map(ColorComponent::as_f64_or_zero);
+        match self.color_space {
+            ColorSpace::Oklab => Ok([c0, c1, c2]),
+            ColorSpace::Oklch => {
+                let [a, b] = polar_to_cartesian(c1, c2);
+                Ok([c0, a, b])
+            }
+            _ => Ok(srgb_to_oklab(self.to_srgb()?)),
+        }
+    }
+
+    /// Computes perceptual `OKLab` Euclidean distance (`ΔE_OK`) between two colors.
+    pub fn delta_e_ok(&self, other: &Self) -> Result<f64, ColorError> {
+        let [l1, a1, b1] = self.to_oklab()?;
+        let [l2, a2, b2] = other.to_oklab()?;
+        Ok(((l1 - l2).powi(2) + (a1 - a2).powi(2) + (b1 - b2).powi(2)).sqrt())
+    }
+
+    /// Computes perceptual `OKLab` distance including an alpha difference penalty so
+    /// translucent colors match translucent tokens rather than opaque ones.
+    pub fn perceptual_distance(&self, other: &Self) -> Result<f64, ColorError> {
+        let de = self.delta_e_ok(other)?;
+        let da = (self.alpha - other.alpha).abs() * 0.5;
+        Ok(de + da)
+    }
+
+    /// Parses a CSS color literal (`#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, `rgb()`, `rgba()`,
+    /// `hsl()`, `hsla()`, `hwb()`, `oklch()`, `oklab()`, `lab()`, `lch()`, `color(...)`)
+    /// into a structured DTCG 2025.10 [`ColorValue`].
+    #[must_use]
+    pub fn parse_css(input: &str) -> Option<Self> {
+        parse_css_color(input)
+    }
+
     fn native_oklch(&self) -> Option<[f64; 3]> {
         let [l, c1, c2] = self.components.map(ColorComponent::as_f64_or_zero);
         match self.color_space {
@@ -287,7 +324,7 @@ impl ColorValue {
         })
     }
 
-    /// Computes WCAG 2.1 relative luminance (`0.0` for black .. `1.0` for white).
+    /// Computes WCAG relative luminance (`0.0` for black .. `1.0` for white).
     pub fn relative_luminance(&self) -> Result<f64, ColorError> {
         let [r, g, b] = self.to_srgb_gamut_mapped()?;
         let lr = srgb_to_linear(r);
@@ -296,7 +333,7 @@ impl ColorValue {
         Ok(0.2126 * lr + 0.7152 * lg + 0.0722 * lb)
     }
 
-    /// Computes the WCAG 2.1 contrast ratio (`1.0` .. `21.0`) between two opaque colors.
+    /// Computes the WCAG contrast ratio (`1.0` .. `21.0`) between two opaque colors.
     pub fn contrast_ratio(&self, other: &Self) -> Result<f64, ColorError> {
         let l1 = self.relative_luminance()?;
         let l2 = other.relative_luminance()?;
@@ -304,7 +341,7 @@ impl ColorValue {
         Ok(((lighter + 0.05) / (darker + 0.05)).min(21.0))
     }
 
-    /// Computes the WCAG 2.1 contrast ratio of `self` (foreground) painted over `background`.
+    /// Computes the WCAG contrast ratio of `self` (foreground) painted over `background`.
     ///
     /// When `self` is translucent (`alpha < 1.0`), it is first alpha-composited onto
     /// `background` via [`Self::composite_over`] before evaluating luminance contrast.
@@ -660,4 +697,337 @@ fn hwb_to_srgb(h_deg: f64, w_pct: f64, b_pct: f64) -> [f64; 3] {
     let rgb = hsl_to_srgb(h_deg, 100.0, 50.0);
     let scale = 1.0 - w - b;
     [rgb[0] * scale + w, rgb[1] * scale + w, rgb[2] * scale + w]
+}
+
+fn parse_css_color(input: &str) -> Option<ColorValue> {
+    let s = input.trim();
+    if let Some(hex) = s.strip_prefix('#') {
+        return parse_hex_color(hex);
+    }
+
+    let open = s.find('(')?;
+    if !s.ends_with(')') {
+        return None;
+    }
+    let func = s[..open].trim().to_ascii_lowercase();
+    let args = s[open + 1..s.len() - 1].trim();
+
+    match func.as_str() {
+        "rgb" | "rgba" => parse_rgb_fn(args),
+        "hsl" | "hsla" => parse_hsl_fn(args),
+        "hwb" => parse_hwb_fn(args),
+        "oklch" => parse_oklch_fn(args),
+        "oklab" => parse_oklab_fn(args),
+        "lab" => parse_lab_fn(args),
+        "lch" => parse_lch_fn(args),
+        "color" => parse_color_fn(args),
+        _ => None,
+    }
+}
+
+fn parse_hex_color(hex: &str) -> Option<ColorValue> {
+    let bytes = hex.as_bytes();
+    let (r, g, b, a) = match bytes.len() {
+        3 => {
+            let r = parse_hex_nibble(bytes[0])? * 17;
+            let g = parse_hex_nibble(bytes[1])? * 17;
+            let b = parse_hex_nibble(bytes[2])? * 17;
+            (r, g, b, 255u8)
+        }
+        4 => {
+            let r = parse_hex_nibble(bytes[0])? * 17;
+            let g = parse_hex_nibble(bytes[1])? * 17;
+            let b = parse_hex_nibble(bytes[2])? * 17;
+            let a = parse_hex_nibble(bytes[3])? * 17;
+            (r, g, b, a)
+        }
+        6 => (
+            u8::from_str_radix(&hex[0..2], 16).ok()?,
+            u8::from_str_radix(&hex[2..4], 16).ok()?,
+            u8::from_str_radix(&hex[4..6], 16).ok()?,
+            255u8,
+        ),
+        8 => (
+            u8::from_str_radix(&hex[0..2], 16).ok()?,
+            u8::from_str_radix(&hex[2..4], 16).ok()?,
+            u8::from_str_radix(&hex[4..6], 16).ok()?,
+            u8::from_str_radix(&hex[6..8], 16).ok()?,
+        ),
+        _ => return None,
+    };
+
+    let alpha = f64::from(a) / 255.0;
+    let canonical_hex = if a == 255 {
+        Some(format!("#{r:02x}{g:02x}{b:02x}"))
+    } else {
+        None
+    };
+
+    Some(ColorValue {
+        color_space: ColorSpace::Srgb,
+        components: [
+            ColorComponent::Number(f64::from(r) / 255.0),
+            ColorComponent::Number(f64::from(g) / 255.0),
+            ColorComponent::Number(f64::from(b) / 255.0),
+        ],
+        alpha,
+        hex: canonical_hex,
+    })
+}
+
+fn parse_hex_nibble(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
+fn split_channels_and_alpha(args: &str) -> Option<(Vec<&str>, Option<&str>)> {
+    if let Some((left, right)) = args.split_once('/') {
+        let channels: Vec<&str> = left
+            .split(|c: char| c.is_ascii_whitespace() || c == ',')
+            .filter(|t| !t.is_empty())
+            .collect();
+        let alpha = right.trim();
+        if alpha.is_empty() {
+            return None;
+        }
+        Some((channels, Some(alpha)))
+    } else if args.contains(',') {
+        let parts: Vec<&str> = args.split(',').map(str::trim).collect();
+        if parts.len() == 4 {
+            Some((parts[..3].to_vec(), Some(parts[3])))
+        } else {
+            Some((parts, None))
+        }
+    } else {
+        let parts: Vec<&str> = args.split_ascii_whitespace().collect();
+        if parts.len() == 4 {
+            Some((parts[..3].to_vec(), Some(parts[3])))
+        } else {
+            Some((parts, None))
+        }
+    }
+}
+
+fn parse_alpha(raw: Option<&str>) -> Option<f64> {
+    let Some(s) = raw else {
+        return Some(1.0);
+    };
+    let s = s.trim();
+    let val = if let Some(pct) = s.strip_suffix('%') {
+        pct.trim().parse::<f64>().ok()? / 100.0
+    } else {
+        s.parse::<f64>().ok()?
+    };
+    if !val.is_finite() {
+        return None;
+    }
+    Some(val.clamp(0.0, 1.0))
+}
+
+fn parse_component(raw: &str, pct_scale: f64) -> Option<ColorComponent> {
+    let s = raw.trim();
+    if s.eq_ignore_ascii_case("none") {
+        return Some(ColorComponent::None(NoneKeyword::None));
+    }
+    let val = if let Some(pct) = s.strip_suffix('%') {
+        pct.trim().parse::<f64>().ok()? / 100.0 * pct_scale
+    } else {
+        s.parse::<f64>().ok()?
+    };
+    val.is_finite().then_some(ColorComponent::Number(val))
+}
+
+fn parse_hue_component(raw: &str) -> Option<ColorComponent> {
+    let s = raw.trim();
+    if s.eq_ignore_ascii_case("none") {
+        return Some(ColorComponent::None(NoneKeyword::None));
+    }
+    let lower = s.to_ascii_lowercase();
+    let deg = if let Some(v) = lower.strip_suffix("deg") {
+        v.trim().parse::<f64>().ok()?
+    } else if let Some(v) = lower.strip_suffix("rad") {
+        v.trim().parse::<f64>().ok()?.to_degrees()
+    } else if let Some(v) = lower.strip_suffix("grad") {
+        v.trim().parse::<f64>().ok()? * 0.9
+    } else if let Some(v) = lower.strip_suffix("turn") {
+        v.trim().parse::<f64>().ok()? * 360.0
+    } else {
+        lower.parse::<f64>().ok()?
+    };
+    deg.is_finite()
+        .then_some(ColorComponent::Number(deg.rem_euclid(360.0)))
+}
+
+fn parse_rgb_fn(args: &str) -> Option<ColorValue> {
+    let (ch, alpha_raw) = split_channels_and_alpha(args)?;
+    if ch.len() != 3 {
+        return None;
+    }
+    let parse_chan = |raw: &str| -> Option<ColorComponent> {
+        let s = raw.trim();
+        if s.eq_ignore_ascii_case("none") {
+            return Some(ColorComponent::None(NoneKeyword::None));
+        }
+        let val = if let Some(pct) = s.strip_suffix('%') {
+            pct.trim().parse::<f64>().ok()? / 100.0
+        } else {
+            s.parse::<f64>().ok()? / 255.0
+        };
+        val.is_finite()
+            .then_some(ColorComponent::Number(val.clamp(0.0, 1.0)))
+    };
+    let r = parse_chan(ch[0])?;
+    let g = parse_chan(ch[1])?;
+    let b = parse_chan(ch[2])?;
+    let alpha = parse_alpha(alpha_raw)?;
+    let hex = if (alpha - 1.0).abs() < f64::EPSILON {
+        Some(format!(
+            "#{:02x}{:02x}{:02x}",
+            float_to_u8(r.as_f64_or_zero()),
+            float_to_u8(g.as_f64_or_zero()),
+            float_to_u8(b.as_f64_or_zero())
+        ))
+    } else {
+        None
+    };
+    Some(ColorValue {
+        color_space: ColorSpace::Srgb,
+        components: [r, g, b],
+        alpha,
+        hex,
+    })
+}
+
+fn parse_hsl_fn(args: &str) -> Option<ColorValue> {
+    let (ch, alpha_raw) = split_channels_and_alpha(args)?;
+    if ch.len() != 3 {
+        return None;
+    }
+    let h = parse_hue_component(ch[0])?;
+    let s = parse_component(ch[1], 100.0)?;
+    let l = parse_component(ch[2], 100.0)?;
+    let alpha = parse_alpha(alpha_raw)?;
+    Some(ColorValue {
+        color_space: ColorSpace::Hsl,
+        components: [h, s, l],
+        alpha,
+        hex: None,
+    })
+}
+
+fn parse_hwb_fn(args: &str) -> Option<ColorValue> {
+    let (ch, alpha_raw) = split_channels_and_alpha(args)?;
+    if ch.len() != 3 {
+        return None;
+    }
+    let h = parse_hue_component(ch[0])?;
+    let w = parse_component(ch[1], 100.0)?;
+    let b = parse_component(ch[2], 100.0)?;
+    let alpha = parse_alpha(alpha_raw)?;
+    Some(ColorValue {
+        color_space: ColorSpace::Hwb,
+        components: [h, w, b],
+        alpha,
+        hex: None,
+    })
+}
+
+fn parse_oklch_fn(args: &str) -> Option<ColorValue> {
+    let (ch, alpha_raw) = split_channels_and_alpha(args)?;
+    if ch.len() != 3 {
+        return None;
+    }
+    let l = parse_component(ch[0], 1.0)?;
+    let c = parse_component(ch[1], 0.4)?;
+    let h = parse_hue_component(ch[2])?;
+    let alpha = parse_alpha(alpha_raw)?;
+    Some(ColorValue {
+        color_space: ColorSpace::Oklch,
+        components: [l, c, h],
+        alpha,
+        hex: None,
+    })
+}
+
+fn parse_oklab_fn(args: &str) -> Option<ColorValue> {
+    let (ch, alpha_raw) = split_channels_and_alpha(args)?;
+    if ch.len() != 3 {
+        return None;
+    }
+    let l = parse_component(ch[0], 1.0)?;
+    let a = parse_component(ch[1], 0.4)?;
+    let b = parse_component(ch[2], 0.4)?;
+    let alpha = parse_alpha(alpha_raw)?;
+    Some(ColorValue {
+        color_space: ColorSpace::Oklab,
+        components: [l, a, b],
+        alpha,
+        hex: None,
+    })
+}
+
+fn parse_lab_fn(args: &str) -> Option<ColorValue> {
+    let (ch, alpha_raw) = split_channels_and_alpha(args)?;
+    if ch.len() != 3 {
+        return None;
+    }
+    let l = parse_component(ch[0], 100.0)?;
+    let a = parse_component(ch[1], 125.0)?;
+    let b = parse_component(ch[2], 125.0)?;
+    let alpha = parse_alpha(alpha_raw)?;
+    Some(ColorValue {
+        color_space: ColorSpace::Lab,
+        components: [l, a, b],
+        alpha,
+        hex: None,
+    })
+}
+
+fn parse_lch_fn(args: &str) -> Option<ColorValue> {
+    let (ch, alpha_raw) = split_channels_and_alpha(args)?;
+    if ch.len() != 3 {
+        return None;
+    }
+    let l = parse_component(ch[0], 100.0)?;
+    let c = parse_component(ch[1], 150.0)?;
+    let h = parse_hue_component(ch[2])?;
+    let alpha = parse_alpha(alpha_raw)?;
+    Some(ColorValue {
+        color_space: ColorSpace::Lch,
+        components: [l, c, h],
+        alpha,
+        hex: None,
+    })
+}
+
+fn parse_color_fn(args: &str) -> Option<ColorValue> {
+    let (ch, alpha_raw) = split_channels_and_alpha(args)?;
+    if ch.len() != 4 {
+        return None;
+    }
+    let space = match ch[0].to_ascii_lowercase().as_str() {
+        "srgb" => ColorSpace::Srgb,
+        "srgb-linear" => ColorSpace::SrgbLinear,
+        "display-p3" => ColorSpace::DisplayP3,
+        "a98-rgb" => ColorSpace::A98Rgb,
+        "prophoto-rgb" => ColorSpace::ProphotoRgb,
+        "rec2020" => ColorSpace::Rec2020,
+        "xyz-d50" => ColorSpace::XyzD50,
+        "xyz" | "xyz-d65" => ColorSpace::XyzD65,
+        _ => return None,
+    };
+    let c0 = parse_component(ch[1], 1.0)?;
+    let c1 = parse_component(ch[2], 1.0)?;
+    let c2 = parse_component(ch[3], 1.0)?;
+    let alpha = parse_alpha(alpha_raw)?;
+    Some(ColorValue {
+        color_space: space,
+        components: [c0, c1, c2],
+        alpha,
+        hex: None,
+    })
 }

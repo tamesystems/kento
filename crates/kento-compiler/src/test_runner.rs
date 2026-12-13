@@ -1,9 +1,13 @@
 //! Declarative design-token assertion engine (`kento test`).
 //!
-//! Evaluates resolver context parity, WCAG 2.1 contrast invariants, required semantic
+//! Evaluates resolver context parity, WCAG contrast invariants, required semantic
 //! token contracts, and deprecation policies across single or multi-context token graphs.
 
-use crate::{CheckOutput, CompileError, check_project, lint::DeprecatedReferenceValidator};
+use crate::{
+    CheckOutput, CompileError, check_project,
+    context_ir::{context_matches_filters, discover_context_matrix, format_context_key},
+    lint::DeprecatedReferenceValidator,
+};
 use kento_core::{
     Config, ContrastAssertion, Severity, TokenAssertion, TokenDeprecation, TokenPath, TypedValue,
 };
@@ -57,18 +61,41 @@ pub fn run_project_tests(
     base_dir: &Path,
     explicit_contexts: &BTreeMap<String, String>,
 ) -> Result<TestReport, CompileError> {
+    let resolver_doc = config.project.resolver.as_ref().and_then(|rel| {
+        let path = base_dir.join(rel);
+        ResolverDocument::load(&path).ok()
+    });
+    run_project_tests_with_resolver(config, resolver_doc.as_ref(), explicit_contexts, |ctx| {
+        check_project(config, base_dir, ctx)
+    })
+}
+
+/// Runs all declarative `[tests]` assertions against an abstract context resolver closure
+/// (shared between filesystem CLI and in-memory WASM / VFS evaluation).
+pub fn run_project_tests_with_resolver(
+    config: &Config,
+    resolver_doc: Option<&ResolverDocument>,
+    explicit_contexts: &BTreeMap<String, String>,
+    mut eval_context: impl FnMut(&BTreeMap<String, String>) -> Result<CheckOutput, CompileError>,
+) -> Result<TestReport, CompileError> {
     let mut report = TestReport {
         passed: 0,
         failed: 0,
         cases: Vec::new(),
     };
 
-    let context_matrix = discover_test_contexts(config, base_dir, explicit_contexts);
+    let context_matrix = if !explicit_contexts.is_empty() || !config.tests.all_contexts {
+        vec![explicit_contexts.clone()]
+    } else if let Some(doc) = resolver_doc {
+        discover_context_matrix(doc, explicit_contexts)
+    } else {
+        vec![BTreeMap::new()]
+    };
     let mut snapshots: Vec<(String, BTreeMap<String, String>, CheckOutput)> = Vec::new();
 
     for ctx_map in context_matrix {
-        let label = format_context_label(&ctx_map);
-        let check = check_project(config, base_dir, &ctx_map)?;
+        let label = format_context_key(&ctx_map);
+        let check = eval_context(&ctx_map)?;
         let errors = check.error_count();
         report.push(TestCaseResult {
             name: format!("resolve ({label})"),
@@ -121,13 +148,16 @@ pub fn run_project_tests(
     // Evaluate per-context assertions.
     for (label, ctx_map, snap) in &snapshots {
         for contrast in &config.tests.contrast {
-            if !context_matches(ctx_map, &contrast.contexts) {
+            if !context_matches_filters(ctx_map, &contrast.contexts) {
                 continue;
             }
             report.push(evaluate_contrast_assertion(contrast, label, &snap.resolved));
         }
 
         for req in &config.tests.require {
+            if !context_matches_filters(ctx_map, &req.contexts) {
+                continue;
+            }
             report.push(evaluate_required_token(req, label, snap));
         }
 
@@ -149,84 +179,6 @@ pub fn run_project_tests(
     }
 
     Ok(report)
-}
-
-fn discover_test_contexts(
-    config: &Config,
-    base_dir: &Path,
-    explicit_contexts: &BTreeMap<String, String>,
-) -> Vec<BTreeMap<String, String>> {
-    if !explicit_contexts.is_empty() || !config.tests.all_contexts {
-        return vec![explicit_contexts.clone()];
-    }
-
-    let Some(resolver_rel) = &config.project.resolver else {
-        return vec![BTreeMap::new()];
-    };
-    let resolver_path = base_dir.join(resolver_rel);
-    let Ok(doc) = ResolverDocument::load(&resolver_path) else {
-        return vec![BTreeMap::new()];
-    };
-
-    let modifiers = doc.modifiers_in_order();
-    if modifiers.is_empty() {
-        return vec![BTreeMap::new()];
-    }
-
-    // Build cartesian product of modifier contexts (with default context placed first).
-    let mut combos: Vec<BTreeMap<String, String>> = vec![BTreeMap::new()];
-    for (mod_name, modifier) in modifiers {
-        let mut ordered_values: Vec<String> = Vec::new();
-        if let Some(def) = &modifier.default
-            && modifier.contexts.contains_key(def)
-        {
-            ordered_values.push(def.clone());
-        }
-        for key in modifier.contexts.keys() {
-            if !ordered_values.contains(key) {
-                ordered_values.push(key.clone());
-            }
-        }
-        if ordered_values.is_empty() {
-            continue;
-        }
-
-        let mut next = Vec::with_capacity(combos.len() * ordered_values.len());
-        for existing in &combos {
-            for val in &ordered_values {
-                let mut cloned = existing.clone();
-                cloned.insert(mod_name.clone(), val.clone());
-                next.push(cloned);
-            }
-        }
-        combos = next;
-    }
-
-    combos
-}
-
-fn format_context_label(ctx: &BTreeMap<String, String>) -> String {
-    if ctx.is_empty() {
-        "default".to_owned()
-    } else {
-        ctx.iter()
-            .map(|(k, v)| format!("{k}={v}"))
-            .collect::<Vec<_>>()
-            .join(",")
-    }
-}
-
-fn context_matches(active: &BTreeMap<String, String>, filters: &[String]) -> bool {
-    if filters.is_empty() {
-        return true;
-    }
-    filters.iter().any(|entry| {
-        if let Some((k, v)) = entry.split_once('=') {
-            active.get(k.trim()).is_some_and(|val| val == v.trim())
-        } else {
-            false
-        }
-    })
 }
 
 fn lookup_color_token<'a>(
@@ -285,7 +237,7 @@ fn resolve_effective_surface(
     }
 }
 
-/// Evaluates a single WCAG 2.1 contrast assertion against a resolved token map.
+/// Evaluates a single WCAG contrast assertion against a resolved token map.
 ///
 /// Automatically alpha-composites translucent foregrounds (`alpha < 1.0`) over the
 /// effective background. When `assertion.over` is specified, `background` is first

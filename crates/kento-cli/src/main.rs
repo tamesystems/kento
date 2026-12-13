@@ -1,9 +1,11 @@
 use clap::{Parser, Subcommand, ValueEnum};
 use kento_compiler::{
-    CheckOutput, FixChange, TokenChangeKind, WatchEngine, check_project, collect_watch_paths,
-    diff_snapshots, discover_project_json_files, export_figma_variables, export_tokens_studio,
-    fix_dtcg_str, format_dtcg_str, generate_targets, import_css_variables, import_figma_variables,
-    import_style_dictionary, import_tokens_studio, load_snapshot, render_diff_markdown,
+    AuditBaseline, AuditOptions, CheckOutput, DriftStatus, FixChange, TokenChangeKind, WatchEngine,
+    audit_sources, build_audit_manifest, check_outputs_on_disk, check_project, collect_watch_paths,
+    diff_snapshots, discover_audit_sources, discover_project_json_files, export_figma_variables,
+    export_tokens_studio, fix_dtcg_str, format_dtcg_str, generate_targets, import_css_variables,
+    import_figma_variables, import_style_dictionary, import_tokens_studio, load_snapshot,
+    render_audit_markdown, render_audit_sarif, render_audit_text, render_diff_markdown,
     render_html_catalog, render_lint_markdown, render_multi_context_html_catalog,
     render_test_markdown, run_project_lints, run_project_tests, snapshot_files, write_outputs,
 };
@@ -33,6 +35,14 @@ struct Cli {
 enum OutputFormat {
     Text,
     Json,
+    Markdown,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum AuditFormat {
+    Text,
+    Json,
+    Sarif,
     Markdown,
 }
 
@@ -131,6 +141,12 @@ enum Command {
         /// Downgrade non-structural DTCG strictness violations to warnings.
         #[arg(long)]
         lenient: bool,
+        /// Verify generated outputs match files on disk without writing (exits non-zero on drift).
+        #[arg(long)]
+        check: bool,
+        /// Output format for `--check` (`text` or `json`).
+        #[arg(short, long, value_enum, default_value = "text")]
+        format: OutputFormat,
     },
     /// Inspect a token's resolved value, alias chain, provenance, and dependents.
     Inspect {
@@ -287,6 +303,30 @@ enum Command {
         #[arg(short, long)]
         output: Option<PathBuf>,
     },
+    /// Audit application source code against the resolved Kento token graph.
+    Audit {
+        /// Optional path to `kento.toml`, directory, `.resolver.json`, or `.tokens.json` (auto-discovers if omitted).
+        #[arg(short, long)]
+        manifest: Option<PathBuf>,
+        /// Modifier context override in `key=value` format (repeatable).
+        #[arg(short = 'c', long = "context")]
+        contexts: Vec<String>,
+        /// Override source file globs to scan (repeatable, e.g. `--include "src/**/*.tsx"`).
+        #[arg(long)]
+        include: Vec<String>,
+        /// Report resolved tokens not referenced anywhere in the scanned source files.
+        #[arg(long)]
+        unused: bool,
+        /// Path to a baseline JSON file to suppress existing findings (ratchet mode).
+        #[arg(long)]
+        baseline: Option<PathBuf>,
+        /// Write all current findings into a baseline JSON file and exit 0.
+        #[arg(long)]
+        write_baseline: Option<PathBuf>,
+        /// Output format (`text`, `json`, `sarif`, or `markdown`).
+        #[arg(short, long, value_enum, default_value = "text")]
+        format: AuditFormat,
+    },
     /// Scaffold, hash, and verify portable external `.wasm` plugins.
     Plugin {
         #[command(subcommand)]
@@ -294,6 +334,7 @@ enum Command {
     },
 }
 
+#[allow(clippy::too_many_lines)]
 fn main() -> ExitCode {
     let cli = Cli::parse();
 
@@ -315,7 +356,9 @@ fn main() -> ExitCode {
             manifest,
             contexts,
             lenient,
-        } => run_build(manifest.as_deref(), &contexts, lenient),
+            check,
+            format,
+        } => run_build(manifest.as_deref(), &contexts, lenient, check, format),
         Command::Inspect {
             token,
             manifest,
@@ -384,6 +427,23 @@ fn main() -> ExitCode {
             all_contexts,
             preserve_references,
             output.as_deref(),
+        ),
+        Command::Audit {
+            manifest,
+            contexts,
+            include,
+            unused,
+            baseline,
+            write_baseline,
+            format,
+        } => run_audit(
+            manifest.as_deref(),
+            &contexts,
+            &include,
+            unused,
+            baseline.as_deref(),
+            write_baseline.as_deref(),
+            format,
         ),
         Command::Plugin { action } => run_plugin(action),
     }
@@ -687,7 +747,13 @@ fn run_resolve(
     ExitCode::SUCCESS
 }
 
-fn run_build(manifest: Option<&Path>, contexts: &[String], lenient: bool) -> ExitCode {
+fn run_build(
+    manifest: Option<&Path>,
+    contexts: &[String],
+    lenient: bool,
+    check_mode: bool,
+    format: OutputFormat,
+) -> ExitCode {
     let Ok((config, base_dir, output)) = load_and_check_with_options(manifest, contexts, lenient)
     else {
         return ExitCode::FAILURE;
@@ -712,6 +778,42 @@ fn run_build(manifest: Option<&Path>, contexts: &[String], lenient: bool) -> Exi
         }
     };
 
+    if check_mode {
+        let report = check_outputs_on_disk(&generated);
+        match format {
+            OutputFormat::Json => {
+                if let Ok(json) = serde_json::to_string_pretty(&report) {
+                    println!("{json}");
+                }
+            }
+            OutputFormat::Text | OutputFormat::Markdown => {
+                for f in &report.files {
+                    match f.status {
+                        DriftStatus::UpToDate => println!("  [OK]      {}", f.path.display()),
+                        DriftStatus::Stale => eprintln!("  [STALE]   {}", f.path.display()),
+                        DriftStatus::Missing => eprintln!("  [MISSING] {}", f.path.display()),
+                    }
+                }
+                if report.ok {
+                    println!(
+                        "Build check passed · {} file(s) up to date",
+                        report.up_to_date
+                    );
+                } else {
+                    eprintln!(
+                        "Build check failed · {} stale · {} missing · run 'kento build' to regenerate",
+                        report.stale, report.missing
+                    );
+                }
+            }
+        }
+        return if report.ok {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::FAILURE
+        };
+    }
+
     if let Err(err) = write_outputs(&generated) {
         eprintln!("error: {err}");
         return ExitCode::FAILURE;
@@ -732,6 +834,125 @@ fn run_build(manifest: Option<&Path>, contexts: &[String], lenient: bool) -> Exi
     }
     println!("Build successful · 0 errors · {warnings} warning(s)");
     ExitCode::SUCCESS
+}
+
+fn run_audit(
+    manifest_arg: Option<&Path>,
+    contexts: &[String],
+    include_globs: &[String],
+    report_unused: bool,
+    baseline_arg: Option<&Path>,
+    write_baseline_arg: Option<&Path>,
+    format: AuditFormat,
+) -> ExitCode {
+    let Ok((config, base_dir, check)) = load_and_check(manifest_arg, contexts) else {
+        return ExitCode::FAILURE;
+    };
+
+    if check.error_count() > 0 {
+        for diag in &check.diagnostics {
+            eprintln!("{diag}");
+        }
+        eprintln!("Audit aborted · {} token error(s)", check.error_count());
+        return ExitCode::FAILURE;
+    }
+
+    let audit_manifest = build_audit_manifest(&config, &check, &base_dir);
+    let sources = discover_audit_sources(&base_dir, &audit_manifest, include_globs);
+
+    let baseline_path = baseline_arg
+        .map(Path::to_path_buf)
+        .or_else(|| config.audit.baseline.as_ref().map(|p| base_dir.join(p)));
+
+    let baseline = if write_baseline_arg.is_some() {
+        None
+    } else if let Some(path) = &baseline_path {
+        if path.exists() {
+            if let Some(b) = std::fs::read_to_string(path)
+                .ok()
+                .and_then(|raw| serde_json::from_str::<AuditBaseline>(&raw).ok())
+            {
+                Some(b)
+            } else {
+                eprintln!("error: failed to load audit baseline '{}'", path.display());
+                return ExitCode::FAILURE;
+            }
+        } else if baseline_arg.is_some() {
+            eprintln!("error: audit baseline '{}' not found", path.display());
+            return ExitCode::FAILURE;
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
+    let report = audit_sources(
+        &audit_manifest,
+        &sources,
+        &AuditOptions {
+            report_unused,
+            baseline,
+        },
+    );
+
+    if let Some(dest) = write_baseline_arg {
+        let baseline_doc = AuditBaseline::from_findings(&report.findings);
+        if let Some(parent) = dest.parent()
+            && !parent.as_os_str().is_empty()
+            && let Err(err) = std::fs::create_dir_all(parent)
+        {
+            eprintln!("error: failed to create baseline directory: {err}");
+            return ExitCode::FAILURE;
+        }
+        match serde_json::to_string_pretty(&baseline_doc) {
+            Ok(json) => {
+                if let Err(err) = std::fs::write(dest, format!("{json}\n")) {
+                    eprintln!(
+                        "error: failed to write baseline '{}': {err}",
+                        dest.display()
+                    );
+                    return ExitCode::FAILURE;
+                }
+                println!(
+                    "Wrote audit baseline ({} entries) to {}",
+                    baseline_doc.entries.len(),
+                    dest.display()
+                );
+                return ExitCode::SUCCESS;
+            }
+            Err(err) => {
+                eprintln!("error: failed to serialize baseline: {err}");
+                return ExitCode::FAILURE;
+            }
+        }
+    }
+
+    match format {
+        AuditFormat::Json => {
+            if let Ok(json) = serde_json::to_string_pretty(&report) {
+                println!("{json}");
+            }
+        }
+        AuditFormat::Sarif => {
+            let sarif = render_audit_sarif(&report);
+            if let Ok(json) = serde_json::to_string_pretty(&sarif) {
+                println!("{json}");
+            }
+        }
+        AuditFormat::Markdown => {
+            print!("{}", render_audit_markdown(&report));
+        }
+        AuditFormat::Text => {
+            print!("{}", render_audit_text(&report));
+        }
+    }
+
+    if report.ok {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
 }
 
 #[derive(Serialize)]
@@ -1221,7 +1442,7 @@ fn run_watch(manifest: Option<&Path>, contexts: &[String], interval_ms: u64) -> 
                     engine.rebuild_count()
                 );
             }
-            let _ = run_build(manifest, contexts, false);
+            let _ = run_build(manifest, contexts, false, false, OutputFormat::Text);
         }
 
         std::thread::sleep(interval);

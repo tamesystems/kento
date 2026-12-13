@@ -2,15 +2,15 @@
 import {
   existsSync,
   mkdirSync,
-  readdirSync,
   readFileSync,
-  statSync,
   writeFileSync,
 } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { dirname, posix, relative, resolve, sep } from "node:path";
+import { dirname, relative, resolve } from "node:path";
 import {
+  auditDirectory,
   buildProject,
+  checkBuild,
   checkProject,
   diffProjects,
   exportFigma,
@@ -22,6 +22,10 @@ import {
   importTokensStudio,
   inspectProjectToken,
   lintProject,
+  loadProjectFromDisk,
+  renderAuditMarkdown,
+  renderAuditSarif,
+  renderAuditText,
   renderDiffMarkdown,
   renderLintMarkdown,
   renderTestMarkdown,
@@ -35,12 +39,13 @@ Usage:
   kento init [--name <name>]
   kento check [--manifest <kento.toml>] [-c key=value ...] [--format text|json]
   kento resolve [--manifest <kento.toml>] [-c key=value ...] [-o <file>]
-  kento build [--manifest <kento.toml>] [-c key=value ...]
+  kento build [--manifest <kento.toml>] [-c key=value ...] [--check] [--format text|json]
+  kento audit [--manifest <kento.toml>] [-c key=value ...] [--include <glob> ...] [--unused] [--baseline <file>] [--write-baseline <file>] [--format text|json|sarif|markdown]
   kento inspect <token> [--manifest <kento.toml>] [-c key=value ...] [--format text|json]
   kento diff <base> <head> [-c key=value ...] [--base-context k=v] [--head-context k=v] [--fail-on-breaking] [--format text|json|markdown]
   kento lint [--manifest <kento.toml>] [-c key=value ...] [--deny-warnings] [--format text|json|markdown]
   kento test [--manifest <kento.toml>] [-c key=value ...] [--format text|json|markdown]
-  kento import <figma|tokens-studio> <input.json> [--out <dir>]
+  kento import <figma|tokens-studio|css|style-dictionary> <input> [--out <dir>]
   kento export <figma|tokens-studio> [--manifest <kento.toml>] [-c key=value ...] [-o <file>]
   kento format [--manifest <kento.toml>] [--check]
 `;
@@ -55,6 +60,10 @@ function parseArgs(argv) {
     check: false,
     denyWarnings: false,
     failOnBreaking: false,
+    unused: false,
+    include: [],
+    baseline: null,
+    writeBaseline: null,
     contexts: [],
     baseContexts: [],
     headContexts: [],
@@ -88,6 +97,14 @@ function parseArgs(argv) {
       flags.denyWarnings = true;
     } else if (arg === "--fail-on-breaking") {
       flags.failOnBreaking = true;
+    } else if (arg === "--unused") {
+      flags.unused = true;
+    } else if (arg === "--include") {
+      flags.include.push(argv[++i]);
+    } else if (arg === "--baseline") {
+      flags.baseline = argv[++i];
+    } else if (arg === "--write-baseline") {
+      flags.writeBaseline = argv[++i];
     } else if (arg.startsWith("-")) {
       throw new Error(`Unknown option '${arg}'`);
     } else {
@@ -110,143 +127,8 @@ function parseContextPairs(pairs) {
   return map;
 }
 
-/** Recursively collects `.json` files under `baseDir` (ignoring `dist` & `node_modules`). */
-function collectJsonFiles(baseDir) {
-  const files = {};
-  const skip = new Set(["dist", "node_modules", ".git", "target"]);
-
-  function walk(dir) {
-    for (const entry of readdirSync(dir)) {
-      if (skip.has(entry)) continue;
-      const full = resolve(dir, entry);
-      const st = statSync(full);
-      if (st.isDirectory()) {
-        walk(full);
-      } else if (entry.endsWith(".json")) {
-        const rel = relative(baseDir, full).split(sep).join(posix.sep);
-        files[rel] = readFileSync(full, "utf8");
-      }
-    }
-  }
-
-  walk(baseDir);
-  return files;
-}
-
-function buildDefaultManifestToml(projectName, resolverRel, sourcesRel) {
-  const sourceLine = resolverRel
-    ? `resolver = ${JSON.stringify(resolverRel)}`
-    : `sources = [${sourcesRel.map((s) => JSON.stringify(s)).join(", ")}]`;
-  return `[project]
-name = ${JSON.stringify(projectName)}
-spec = "2025.10"
-${sourceLine}
-
-[targets.css]
-plugin = "css"
-output = "dist/css/tokens.css"
-preserve_references = true
-contexts = true
-
-[targets.typescript]
-plugin = "typescript"
-output = "dist/typescript/tokens.ts"
-
-[targets.json]
-plugin = "json"
-output = "dist/json/tokens.resolved.json"
-
-[validation]
-strict = true
-`;
-}
-
-function discoverVirtualProject(baseDir) {
-  const defaultManifest = resolve(baseDir, "kento.toml");
-  if (existsSync(defaultManifest)) {
-    const manifestToml = readFileSync(defaultManifest, "utf8");
-    const files = collectJsonFiles(baseDir);
-    return { manifestToml, files, baseDir };
-  }
-
-  const files = collectJsonFiles(baseDir);
-  const allKeys = Object.keys(files).sort();
-  const preferredResolvers = [
-    "system.resolver.json",
-    "tokens.resolver.json",
-    "design-system.resolver.json",
-    "tokens/system.resolver.json",
-    "tokens/tokens.resolver.json",
-  ];
-  const resolverRel =
-    preferredResolvers.find((p) => Object.hasOwn(files, p)) ??
-    allKeys.find(
-      (k) =>
-        k.endsWith(".resolver.json") &&
-        (!k.includes("/") || k.startsWith("tokens/")),
-    );
-
-  const projectName = baseDir.split(sep).filter(Boolean).pop() ?? "design-system";
-
-  if (resolverRel) {
-    return {
-      manifestToml: buildDefaultManifestToml(projectName, resolverRel, []),
-      files,
-      baseDir,
-    };
-  }
-
-  const tokenSources = allKeys.filter(
-    (k) => k.endsWith(".tokens.json") || k === "tokens.json" || k.endsWith("/tokens.json"),
-  );
-  if (tokenSources.length > 0) {
-    return {
-      manifestToml: buildDefaultManifestToml(projectName, null, tokenSources),
-      files,
-      baseDir,
-    };
-  }
-
-  throw new Error(
-    `no kento.toml, *.resolver.json, or *.tokens.json found in '${baseDir}'; run 'kento init' or pass '--manifest <path>'`,
-  );
-}
-
 function loadVirtualProject(manifestPath) {
-  if (!manifestPath) {
-    return discoverVirtualProject(process.cwd());
-  }
-
-  const absManifest = resolve(manifestPath);
-  if (!existsSync(absManifest)) {
-    throw new Error(`Manifest file not found: '${manifestPath}'`);
-  }
-
-  if (statSync(absManifest).isDirectory()) {
-    return discoverVirtualProject(absManifest);
-  }
-
-  const baseDir = dirname(absManifest);
-
-  if (absManifest.endsWith(".toml")) {
-    const manifestToml = readFileSync(absManifest, "utf8");
-    const files = collectJsonFiles(baseDir);
-    return { manifestToml, files, baseDir };
-  }
-
-  if (absManifest.endsWith(".resolver.json")) {
-    const rel = relative(baseDir, absManifest).split(sep).join(posix.sep);
-    const projectName = baseDir.split(sep).filter(Boolean).pop() ?? "design-system";
-    const manifestToml = buildDefaultManifestToml(projectName, rel, []);
-    const files = collectJsonFiles(baseDir);
-    return { manifestToml, files, baseDir };
-  }
-
-  const rel = relative(baseDir, absManifest).split(sep).join(posix.sep);
-  const projectName = baseDir.split(sep).filter(Boolean).pop() ?? "design-system";
-  const manifestToml = buildDefaultManifestToml(projectName, null, [rel]);
-  const files = { [rel]: readFileSync(absManifest, "utf8") };
-  return { manifestToml, files, baseDir };
+  return loadProjectFromDisk(manifestPath);
 }
 
 function formatDiagnostic(d) {
@@ -403,6 +285,32 @@ function main() {
   }
 
   if (command === "build") {
+    if (flags.check) {
+      const report = checkBuild({ manifest: flags.manifest ?? undefined, contexts });
+      for (const d of report.diagnostics ?? []) console.error(formatDiagnostic(d));
+      if (flags.format === "json") {
+        console.log(JSON.stringify(report, null, 2));
+      } else {
+        for (const f of report.files) {
+          if (f.status === "up_to_date") {
+            console.log(`  [OK]      ${f.path}`);
+          } else if (f.status === "stale") {
+            console.error(`  [STALE]   ${f.path}`);
+          } else {
+            console.error(`  [MISSING] ${f.path}`);
+          }
+        }
+        if (report.ok) {
+          console.log(`Build check passed · ${report.up_to_date} file(s) up to date`);
+        } else {
+          console.error(
+            `Build check failed · ${report.stale} stale · ${report.missing} missing · run 'kento build' to regenerate`,
+          );
+        }
+      }
+      process.exit(report.ok ? 0 : 1);
+    }
+
     const { manifestToml, files, baseDir } = loadVirtualProject(flags.manifest);
     const res = buildProject(manifestToml, files, contexts);
     for (const d of res.diagnostics) console.error(formatDiagnostic(d));
@@ -426,6 +334,38 @@ function main() {
     }
     console.log("Build successful · 0 errors");
     return;
+  }
+
+  if (command === "audit") {
+    const res = auditDirectory({
+      manifest: flags.manifest ?? undefined,
+      contexts,
+      include: flags.include,
+      reportUnused: flags.unused,
+      baseline: flags.baseline ?? undefined,
+      writeBaseline: flags.writeBaseline ?? undefined,
+    });
+    if (!res.report) {
+      for (const d of res.diagnostics ?? []) console.error(formatDiagnostic(d));
+      console.error(`error: ${res.error ?? "audit failed"}`);
+      process.exit(1);
+    }
+    if (res.baselineWritten) {
+      console.log(
+        `Wrote audit baseline (${res.baselineCount} entries) to ${res.baselineWritten}`,
+      );
+      return;
+    }
+    if (flags.format === "json") {
+      console.log(JSON.stringify(res.report, null, 2));
+    } else if (flags.format === "sarif") {
+      console.log(renderAuditSarif(res.report));
+    } else if (flags.format === "markdown") {
+      process.stdout.write(renderAuditMarkdown(res.report));
+    } else {
+      process.stdout.write(renderAuditText(res.report));
+    }
+    process.exit(res.ok ? 0 : 1);
   }
 
   if (command === "inspect") {
