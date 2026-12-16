@@ -1,8 +1,8 @@
 # Real-World Design System Corpus
 
-Twenty-six real-world design systems in DTCG 2025.10 format (`10,281` default-context tokens across `131` token files), combining:
+Twenty-six real-world design systems in DTCG 2025.10 format (`10,295` default-context tokens across `131` token files), combining:
 
-1. **19 strict DTCG 2025.10 ports (`6,300` tokens across `59` files)** converted directly from official upstream design system packages and stylesheets — passing `kento check` with **0 errors and 0 warnings** across every theme context.
+1. **19 strict DTCG 2025.10 ports (`6,314` tokens across `59` files)** converted directly from official upstream design system packages and stylesheets — passing `kento check` with **0 errors and 0 warnings** across every theme context.
 2. **7 verbatim upstream corpora (`3,981` tokens across `72` files)** vendored from [terrazzoapp/dtcg-examples](https://github.com/terrazzoapp/dtcg-examples) (`v1.1.3`, MIT licensed — see [`UPSTREAM-LICENSE`](UPSTREAM-LICENSE)) to test strict spec auditing, `--lenient` migration, and `kento fix` auto-upgrades.
 
 Every directory is self-contained and runs zero-config with `kento check` and `kento build`.
@@ -12,7 +12,7 @@ Every directory is self-contained and runs zero-config with `kento check` and `k
 | Brand | Files | Tokens | Modifiers & Contexts | Upstream Source | License |
 | :--- | ---: | ---: | :--- | :--- | :--- |
 | **[Vercel Geist](vercel-geist/)** | 3 | 114 | `theme`: `light`, `dark` | [vercel.com/geist/colors](https://vercel.com/geist/colors) (native OKLCH wide-gamut P3 + sRGB fallbacks, 10-step scales, shadows) | Vercel Geist Design System |
-| **[Porsche Design System v3](porsche-v3/)** | 3 | 58 | `theme`: `light`, `dark` | [`@porsche-design-system/components-js@3.35.0`](https://designsystem.porsche.com/v3/styles/introduction/) (CSS token values only; no brand fonts/assets) | Apache-2.0 (source code) |
+| **[Porsche Design System v4](porsche-v4/)** | 3 | 72 | `theme`: `light`, `dark` | [`@porsche-design-system/components-js@4.12.0`](https://designsystem.porsche.com/v4/tokens/introduction/) (theme colors and selected fixed typography, spacing, radii, shadows, and motion) | Apache-2.0 (source code) |
 | **[Red Hat Design System](redhat-ux/)** | 3 | 266 | `theme`: `light`, `dark` | [`@rhds/tokens@3.2.0`](https://ux.redhat.com/) (palette, `on-light`/`on-dark` aliases, spacing, typography, shadows, motion) | MIT |
 | **[Visa Product Design System](visa-nova/)** | 4 | 120 | `theme`: `light`, `dark`, `hybrid` | [`@visa/nova-styles@1.6.5`](https://design.visa.com/base-elements/color/) (`visa-light`, `visa-dark`, `visa-hybrid` palettes, elevation, typography, sizes) | Apache-2.0 |
 | **[Palantir Blueprint](palantir-blueprint/)** | 3 | 145 | `theme`: `light`, `dark` | [`@blueprintjs/colors@5.1.16`](https://blueprintjs.com/docs/#core/colors) + `@blueprintjs/core@5.16.0` (87-color palette, light/dark semantic aliases & multi-layer elevation shadows) | Apache-2.0 |

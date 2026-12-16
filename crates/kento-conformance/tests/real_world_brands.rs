@@ -1,6 +1,6 @@
 //! Integration tests verifying Kento against all 26 real-world open-source design systems
 //! under `examples/real-world/`:
-//! - 19 strict DTCG 2025.10 ports (Vercel Geist, Porsche v3, Red Hat RHDS, Visa Nova,
+//! - 19 strict DTCG 2025.10 ports (Vercel Geist, Porsche v4, Red Hat RHDS, Visa Nova,
 //!   Palantir Blueprint, Cisco Momentum, eBay Evo, Clarity Design System, `HashiCorp` Helios,
 //!   Workday Canvas, Adobe Spectrum 2, Dell Design System, JSTOR Pharos, Instructure UI,
 //!   USWDS, Salesforce Lightning, GOV.UK, Oracle JET Redwood, SAP Horizon)
@@ -288,8 +288,8 @@ const PORTED_BRANDS: &[PortedBrand] = &[
         has_dark_theme: true,
     },
     PortedBrand {
-        brand: "porsche-v3",
-        contexts: &[("light", 58), ("dark", 58)],
+        brand: "porsche-v4",
+        contexts: &[("light", 72), ("dark", 72)],
         has_dark_theme: true,
     },
     PortedBrand {

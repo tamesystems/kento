@@ -317,7 +317,7 @@ const escapeHtml = (s) =>
 
 const REAL_WORLD_PRESETS = [
   ["vercel-geist", "vercel-geist.resolver.json", { theme: "light" }, true, "Vercel Geist", true],
-  ["porsche-v3", "porsche-v3.resolver.json", { theme: "light" }, true, "Porsche Design System v3", true],
+  ["porsche-v4", "porsche-v4.resolver.json", { theme: "light" }, true, "Porsche Design System v4", true],
   ["redhat-ux", "redhat-ux.resolver.json", { theme: "light" }, true, "Red Hat Design System", false],
   ["visa-nova", "visa-nova.resolver.json", { theme: "light" }, true, "Visa Product Design System", false],
   ["palantir-blueprint", "palantir-blueprint.resolver.json", { theme: "light" }, true, "Palantir Blueprint v5", false],

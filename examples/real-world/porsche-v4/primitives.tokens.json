@@ -1,5 +1,5 @@
 {
-  "$description": "Porsche Design System v3 core typography, breakpoints, spacing, borders, elevation shadows, and motion tokens.",
+  "$description": "Porsche Design System v4 fixed typography, breakpoints, spacing, radii, blur, shadows, and motion tokens.",
   "blur": {
     "$type": "dimension",
     "frosted": {
@@ -9,45 +9,12 @@
       }
     }
   },
-  "borderWidth": {
-    "$type": "dimension",
-    "outline": {
-      "$value": {
-        "unit": "px",
-        "value": 2
-      }
-    },
-    "regular": {
-      "$value": {
-        "unit": "px",
-        "value": 2
-      }
-    },
-    "thin": {
-      "$value": {
-        "unit": "px",
-        "value": 1
-      }
-    }
-  },
   "breakpoint": {
     "$type": "dimension",
-    "2xl": {
+    "xs": {
       "$value": {
         "unit": "px",
-        "value": 1920
-      }
-    },
-    "lg": {
-      "$value": {
-        "unit": "px",
-        "value": 1300
-      }
-    },
-    "md": {
-      "$value": {
-        "unit": "px",
-        "value": 1000
+        "value": 480
       }
     },
     "sm": {
@@ -56,16 +23,28 @@
         "value": 760
       }
     },
+    "md": {
+      "$value": {
+        "unit": "px",
+        "value": 1000
+      }
+    },
+    "lg": {
+      "$value": {
+        "unit": "px",
+        "value": 1300
+      }
+    },
     "xl": {
       "$value": {
         "unit": "px",
         "value": 1760
       }
     },
-    "xs": {
+    "2xl": {
       "$value": {
         "unit": "px",
-        "value": 480
+        "value": 1920
       }
     }
   },
@@ -91,10 +70,10 @@
           "value": 0.75
         }
       },
-      "base": {
+      "xs": {
         "$value": {
           "unit": "rem",
-          "value": 1
+          "value": 0.875
         }
       },
       "sm": {
@@ -120,25 +99,25 @@
   "motion": {
     "duration": {
       "$type": "duration",
-      "long": {
-        "$value": {
-          "unit": "s",
-          "value": 0.6
-        }
-      },
-      "moderate": {
-        "$value": {
-          "unit": "s",
-          "value": 0.4
-        }
-      },
-      "short": {
+      "sm": {
         "$value": {
           "unit": "s",
           "value": 0.25
         }
       },
-      "very-long": {
+      "md": {
+        "$value": {
+          "unit": "s",
+          "value": 0.4
+        }
+      },
+      "lg": {
+        "$value": {
+          "unit": "s",
+          "value": 0.6
+        }
+      },
+      "xl": {
         "$value": {
           "unit": "s",
           "value": 1.2
@@ -175,16 +154,10 @@
   },
   "radius": {
     "$type": "dimension",
-    "lg": {
+    "xs": {
       "$value": {
         "unit": "px",
-        "value": 12
-      }
-    },
-    "md": {
-      "$value": {
-        "unit": "px",
-        "value": 8
+        "value": 2
       }
     },
     "sm": {
@@ -192,41 +165,47 @@
         "unit": "px",
         "value": 4
       }
+    },
+    "md": {
+      "$value": {
+        "unit": "px",
+        "value": 6
+      }
+    },
+    "lg": {
+      "$value": {
+        "unit": "px",
+        "value": 8
+      }
+    },
+    "xl": {
+      "$value": {
+        "unit": "px",
+        "value": 12
+      }
+    },
+    "2xl": {
+      "$value": {
+        "unit": "px",
+        "value": 16
+      }
+    },
+    "3xl": {
+      "$value": {
+        "unit": "px",
+        "value": 24
+      }
+    },
+    "4xl": {
+      "$value": {
+        "unit": "px",
+        "value": 32
+      }
     }
   },
   "shadow": {
     "$type": "shadow",
-    "high": {
-      "$value": {
-        "blur": {
-          "unit": "px",
-          "value": 40
-        },
-        "color": {
-          "alpha": 0.16,
-          "colorSpace": "srgb",
-          "components": [
-            0,
-            0,
-            0
-          ],
-          "hex": "#000000"
-        },
-        "offsetX": {
-          "unit": "px",
-          "value": 0
-        },
-        "offsetY": {
-          "unit": "px",
-          "value": 8
-        },
-        "spread": {
-          "unit": "px",
-          "value": 0
-        }
-      }
-    },
-    "low": {
+    "sm": {
       "$value": {
         "blur": {
           "unit": "px",
@@ -256,7 +235,7 @@
         }
       }
     },
-    "medium": {
+    "md": {
       "$value": {
         "blur": {
           "unit": "px",
@@ -285,32 +264,50 @@
           "value": 0
         }
       }
+    },
+    "lg": {
+      "$value": {
+        "blur": {
+          "unit": "px",
+          "value": 40
+        },
+        "color": {
+          "alpha": 0.16,
+          "colorSpace": "srgb",
+          "components": [
+            0,
+            0,
+            0
+          ],
+          "hex": "#000000"
+        },
+        "offsetX": {
+          "unit": "px",
+          "value": 0
+        },
+        "offsetY": {
+          "unit": "px",
+          "value": 8
+        },
+        "spread": {
+          "unit": "px",
+          "value": 0
+        }
+      }
     }
   },
   "spacing": {
     "$type": "dimension",
-    "2xl": {
+    "2xs": {
       "$value": {
         "unit": "px",
-        "value": 80
+        "value": 1
       }
     },
-    "base": {
-      "$value": {
-        "unit": "rem",
-        "value": 0.25
-      }
-    },
-    "lg": {
+    "xs": {
       "$value": {
         "unit": "px",
-        "value": 32
-      }
-    },
-    "md": {
-      "$value": {
-        "unit": "px",
-        "value": 16
+        "value": 4
       }
     },
     "sm": {
@@ -319,16 +316,28 @@
         "value": 8
       }
     },
+    "md": {
+      "$value": {
+        "unit": "px",
+        "value": 16
+      }
+    },
+    "lg": {
+      "$value": {
+        "unit": "px",
+        "value": 32
+      }
+    },
     "xl": {
       "$value": {
         "unit": "px",
         "value": 48
       }
     },
-    "xs": {
+    "2xl": {
       "$value": {
         "unit": "px",
-        "value": 4
+        "value": 80
       }
     }
   }

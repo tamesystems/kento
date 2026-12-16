@@ -1,0 +1,362 @@
+{
+  "$description": "Porsche Design System v4 dark theme colors.",
+  "color": {
+    "$type": "color",
+    "backdrop": {
+      "$value": {
+        "alpha": 0.5,
+        "colorSpace": "hsl",
+        "components": [
+          240,
+          5.3,
+          14.9
+        ]
+      }
+    },
+    "canvas": {
+      "$value": {
+        "colorSpace": "hsl",
+        "components": [
+          225,
+          66.7,
+          1.2
+        ]
+      }
+    },
+    "contrast-high": {
+      "$value": {
+        "alpha": 0.67,
+        "colorSpace": "hsl",
+        "components": [
+          240,
+          12.5,
+          96.9
+        ]
+      }
+    },
+    "contrast-higher": {
+      "$value": {
+        "alpha": 0.78,
+        "colorSpace": "hsl",
+        "components": [
+          240,
+          12.5,
+          96.9
+        ]
+      }
+    },
+    "contrast-low": {
+      "$value": {
+        "alpha": 0.45,
+        "colorSpace": "hsl",
+        "components": [
+          240,
+          12.5,
+          96.9
+        ]
+      }
+    },
+    "contrast-lower": {
+      "$value": {
+        "alpha": 0.302,
+        "colorSpace": "hsl",
+        "components": [
+          240,
+          1.5,
+          61.8
+        ]
+      }
+    },
+    "contrast-medium": {
+      "$value": {
+        "alpha": 0.56,
+        "colorSpace": "hsl",
+        "components": [
+          240,
+          12.5,
+          96.9
+        ]
+      }
+    },
+    "error": {
+      "$value": {
+        "colorSpace": "hsl",
+        "components": [
+          0,
+          96.9,
+          62
+        ]
+      }
+    },
+    "error-frosted": {
+      "$value": {
+        "alpha": 0.66,
+        "colorSpace": "hsl",
+        "components": [
+          0,
+          79,
+          20
+        ]
+      }
+    },
+    "error-frosted-soft": {
+      "$value": {
+        "alpha": 0.66,
+        "colorSpace": "hsl",
+        "components": [
+          0,
+          59,
+          15
+        ]
+      }
+    },
+    "error-low": {
+      "$value": {
+        "alpha": 0.18,
+        "colorSpace": "hsl",
+        "components": [
+          0,
+          96.9,
+          62
+        ]
+      }
+    },
+    "error-medium": {
+      "$value": {
+        "alpha": 0.6,
+        "colorSpace": "hsl",
+        "components": [
+          0,
+          96.9,
+          62
+        ]
+      }
+    },
+    "focus": {
+      "$value": {
+        "colorSpace": "srgb",
+        "components": [
+          0.101961,
+          0.266667,
+          0.917647
+        ],
+        "hex": "#1a44ea"
+      }
+    },
+    "frosted": {
+      "$value": {
+        "alpha": 0.228,
+        "colorSpace": "hsl",
+        "components": [
+          240,
+          2,
+          43
+        ]
+      }
+    },
+    "frosted-soft": {
+      "$value": {
+        "alpha": 0.154,
+        "colorSpace": "hsl",
+        "components": [
+          240,
+          3.7,
+          26.5
+        ]
+      }
+    },
+    "frosted-strong": {
+      "$value": {
+        "alpha": 0.302,
+        "colorSpace": "hsl",
+        "components": [
+          240,
+          1.5,
+          61.8
+        ]
+      }
+    },
+    "info": {
+      "$value": {
+        "colorSpace": "hsl",
+        "components": [
+          210,
+          100,
+          54.5
+        ]
+      }
+    },
+    "info-frosted": {
+      "$value": {
+        "alpha": 0.66,
+        "colorSpace": "hsl",
+        "components": [
+          210,
+          79,
+          20
+        ]
+      }
+    },
+    "info-frosted-soft": {
+      "$value": {
+        "alpha": 0.66,
+        "colorSpace": "hsl",
+        "components": [
+          210,
+          59,
+          15
+        ]
+      }
+    },
+    "info-low": {
+      "$value": {
+        "alpha": 0.18,
+        "colorSpace": "hsl",
+        "components": [
+          210,
+          100,
+          54.5
+        ]
+      }
+    },
+    "info-medium": {
+      "$value": {
+        "alpha": 0.6,
+        "colorSpace": "hsl",
+        "components": [
+          210,
+          100,
+          54.5
+        ]
+      }
+    },
+    "primary": {
+      "$value": {
+        "colorSpace": "hsl",
+        "components": [
+          225,
+          100,
+          99
+        ]
+      }
+    },
+    "success": {
+      "$value": {
+        "colorSpace": "hsl",
+        "components": [
+          157,
+          84.9,
+          41.6
+        ]
+      }
+    },
+    "success-frosted": {
+      "$value": {
+        "alpha": 0.66,
+        "colorSpace": "hsl",
+        "components": [
+          157,
+          79,
+          20
+        ]
+      }
+    },
+    "success-frosted-soft": {
+      "$value": {
+        "alpha": 0.66,
+        "colorSpace": "hsl",
+        "components": [
+          157,
+          59,
+          15
+        ]
+      }
+    },
+    "success-low": {
+      "$value": {
+        "alpha": 0.18,
+        "colorSpace": "hsl",
+        "components": [
+          157,
+          84.9,
+          41.6
+        ]
+      }
+    },
+    "success-medium": {
+      "$value": {
+        "alpha": 0.6,
+        "colorSpace": "hsl",
+        "components": [
+          157,
+          84.9,
+          41.6
+        ]
+      }
+    },
+    "surface": {
+      "$value": {
+        "colorSpace": "hsl",
+        "components": [
+          240,
+          2,
+          10
+        ]
+      }
+    },
+    "warning": {
+      "$value": {
+        "colorSpace": "hsl",
+        "components": [
+          28,
+          90.2,
+          56.1
+        ]
+      }
+    },
+    "warning-frosted": {
+      "$value": {
+        "alpha": 0.66,
+        "colorSpace": "hsl",
+        "components": [
+          52,
+          79,
+          20
+        ]
+      }
+    },
+    "warning-frosted-soft": {
+      "$value": {
+        "alpha": 0.66,
+        "colorSpace": "hsl",
+        "components": [
+          52,
+          59,
+          15
+        ]
+      }
+    },
+    "warning-low": {
+      "$value": {
+        "alpha": 0.18,
+        "colorSpace": "hsl",
+        "components": [
+          28,
+          90.2,
+          56.1
+        ]
+      }
+    },
+    "warning-medium": {
+      "$value": {
+        "alpha": 0.6,
+        "colorSpace": "hsl",
+        "components": [
+          28,
+          90.2,
+          56.1
+        ]
+      }
+    }
+  }
+}
