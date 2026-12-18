@@ -793,10 +793,7 @@
     <div class="nav-links">
       <a href="#playground">Playground</a>
       <a href="./catalogs.html">Catalogs</a>
-      <a href="#dtcg">DTCG 2025.10</a>
       <a href="#benchmarks">Benchmarks</a>
-      <a href="#features">Capabilities</a>
-      <a href="#corpus">Corpus</a>
       <a href="./docs.html">Docs</a>
     </div>
     <div class="nav-actions">
@@ -812,14 +809,13 @@
     <div class="container">
       <h1>Design tokens, <span class="accent">locked in registration.</span></h1>
       <p class="hero-lead">
-        A specification-first design token compiler.
-        Validate <a class="inline-link" href="#dtcg">DTCG 2025.10</a>, auto-fix messy legacy token repos, and compile 21 platforms in milliseconds — zero config, zero Node runtime required.
+        <a class="inline-link" href="#dtcg">DTCG 2025.10</a> design token compiler. 21 platforms, 14 color spaces, zero Node required.
       </p>
 
       <div class="hero-cta">
-        <a class="btn btn-primary" href="#playground">Launch Live Playground ↓</a>
-        <a class="btn" href="./catalogs.html">Browse 25 Token Catalogs →</a>
-        <a class="btn" href="https://github.com/tamesystems/kento" target="_blank" rel="noreferrer">Star on GitHub ↗</a>
+        <a class="btn btn-primary" href="#playground">Try Playground ↓</a>
+        <a class="btn" href="./catalogs.html">25 Token Catalogs →</a>
+        <a class="btn" href="https://github.com/tamesystems/kento" target="_blank" rel="noreferrer">GitHub ↗</a>
       </div>
 
       <div class="install-bar">
@@ -842,12 +838,12 @@
     <div class="container">
       <div class="section-head">
         <div>
-          <h2>Try Kento live in your browser</h2>
+          <h2>Try it live</h2>
           <p class="section-sub">
-            Load real open-source design systems like Figma SDS or Microsoft Fluent 2, inspect strict DTCG 2025.10 diagnostics, and click <strong>Fix DTCG</strong> to watch Kento auto-upgrade them to zero errors.
+            Load a real design system, edit tokens, or click <strong>Fix DTCG</strong>.
           </p>
         </div>
-        <a class="btn btn-sm" href="./playground.html">Expand Fullscreen ↗</a>
+        <a class="btn btn-sm" href="./playground.html">Fullscreen ↗</a>
       </div>
 
       <div class="pg-shell">
@@ -959,12 +955,12 @@
     <div class="container">
       <div class="section-head">
         <div>
-          <h2>Standalone token documentation sites</h2>
+          <h2>Token catalogs</h2>
           <p class="section-sub">
-            <code>kento docs</code> compiles any DTCG 2025.10 project into its own self-contained, zero-dependency HTML site — complete with live multi-theme switching, <code>⌘K</code> search, WCAG contrast badges, animated motion previews, and copyable platform snippets. Explore real-world catalogs live as standalone sites:
+            <code>kento docs</code> builds self-contained HTML sites with theme switching, search, and WCAG contrast.
           </p>
         </div>
-        <a class="btn btn-sm" href="./catalogs.html">Browse all 25 Catalogs →</a>
+        <a class="btn btn-sm" href="./catalogs.html">All 25 Catalogs →</a>
       </div>
       <div class="catalog-grid"><!--FEATURED_CATALOGS--></div>
     </div>
@@ -975,26 +971,23 @@
     <div class="container">
       <div class="section-head">
         <div>
-          <h2>Built on DTCG 2025.10</h2>
-          <p class="section-sub">
-            <a class="inline-link" href="https://www.designtokens.org/TR/2025.10/" target="_blank" rel="noreferrer">DTCG 2025.10</a> is the first stable, vendor-neutral design token standard from the W3C Design Tokens Community Group. Instead of locking your design system into a proprietary Figma plugin or build-tool JSON dialect, you author tokens once across three interoperable modules and compile them everywhere.
-          </p>
+          <h2>Native DTCG 2025.10</h2>
         </div>
-        <a class="btn btn-sm" href="https://www.designtokens.org/TR/2025.10/" target="_blank" rel="noreferrer">Read the Specification ↗</a>
+        <a class="btn btn-sm" href="https://www.designtokens.org/TR/2025.10/" target="_blank" rel="noreferrer">Read Spec ↗</a>
       </div>
 
       <div class="features-grid">
         <a class="feature-card module-card" href="https://www.designtokens.org/TR/2025.10/format/" target="_blank" rel="noreferrer">
-          <h3><span>Format Module</span><span class="ext-arrow">↗</span></h3>
-          <p>Defines <code>.tokens.json</code> files, <code>$value</code>, group <code>$type</code> inheritance, <code>$root</code> tokens, <code>$extends</code> deep-merge, <code>$deprecated</code> metadata, curly <code>{alias}</code> &amp; JSON Pointer <code>$ref</code> references, and all 13 primitive and composite token types.</p>
+          <h3><span>Format</span><span class="ext-arrow">↗</span></h3>
+          <p><code>.tokens.json</code>, group <code>$type</code> inheritance, <code>$extends</code>, aliases, and all 13 types.</p>
         </a>
         <a class="feature-card module-card" href="https://www.designtokens.org/TR/2025.10/color/" target="_blank" rel="noreferrer">
-          <h3><span>Color Module</span><span class="ext-arrow">↗</span></h3>
-          <p>Replaces ambiguous hex strings with structured color objects covering all 14 CSS Color 4 spaces (<code>oklch</code>, <code>display-p3</code>, <code>srgb</code>, <code>lab</code>, <code>rec2020</code>, …), missing <code>"none"</code> channels, explicit alpha, and 6-digit <code>#rrggbb</code> fallbacks.</p>
+          <h3><span>Color</span><span class="ext-arrow">↗</span></h3>
+          <p>All 14 CSS Color 4 spaces, wide-gamut fallbacks, alpha, and missing channels.</p>
         </a>
         <a class="feature-card module-card" href="https://www.designtokens.org/TR/2025.10/resolver/" target="_blank" rel="noreferrer">
-          <h3><span>Resolver Module</span><span class="ext-arrow">↗</span></h3>
-          <p>Standardizes multi-theme, multi-brand, and multi-density token resolution via <code>.resolver.json</code> documents declaring <code>sets</code>, <code>modifiers</code>, <code>contexts</code>, and a deterministic <code>resolutionOrder</code>.</p>
+          <h3><span>Resolver</span><span class="ext-arrow">↗</span></h3>
+          <p>Multi-theme and multi-brand resolution via <code>.resolver.json</code> sets and modifiers.</p>
         </a>
       </div>
     </div>
@@ -1005,9 +998,9 @@
     <div class="container">
       <div class="section-head">
         <div>
-          <h2>41–66× faster than Node token compilers</h2>
+          <h2>41–66× faster</h2>
           <p class="section-sub">
-            Median of 7 cold CLI runs on Apple M3 (<code>darwin/arm64</code>), compiling identical DTCG 2025.10 corpora to a single CSS file. Reproduce locally with <code>npm --prefix benchmarks run bench</code>.
+            Cold CLI → CSS on Apple M3 (median of 7 runs).
           </p>
         </div>
       </div>
@@ -1106,7 +1099,7 @@
             </tbody>
           </table>
           <p style="margin:12px 12px 6px;font-size:12px;color:var(--muted)">
-            Multi-context 52-file GitHub Primer (all 6 <code>theme</code> + <code>size</code> contexts → CSS): <strong style="color:var(--fg)">104.2ms</strong> cold-to-disk.
+            52-file GitHub Primer (6 contexts → CSS): <strong style="color:var(--fg)">104.2ms</strong>.
           </p>
         </div>
       </div>
@@ -1118,34 +1111,34 @@
     <div class="container">
       <div class="section-head">
         <div>
-          <h2>Everything between Figma and production</h2>
+          <h2>Built for production</h2>
         </div>
       </div>
 
       <div class="features-grid">
         <article class="feature-card">
-          <h3>All 14 DTCG Color Spaces</h3>
-          <p>Native conversions across <code>oklch</code>, <code>display-p3</code>, <code>lab</code>, <code>rec2020</code>, and 10 more spaces — with CSS Color 4 binary-search gamut mapping, <code>@supports</code> fallbacks, and WCAG contrast assertions.</p>
+          <h3>14 Color Spaces</h3>
+          <p>OKLCH, Display P3, Lab, and Rec.2020 with gamut mapping and WCAG contrast checks.</p>
         </article>
         <article class="feature-card">
           <h3><code>kento fix</code> &amp; <code>--lenient</code></h3>
-          <p>Mechanically upgrade shorthand <code>#000</code> fallbacks, legacy hex strings, string/numeric typography quirks, and missing <code>$type</code> into strict DTCG 2025.10 — or compile messy repos today with <code>--lenient</code>.</p>
+          <p>Auto-upgrade legacy token repos to strict DTCG, or compile messy files today.</p>
         </article>
         <article class="feature-card">
-          <h3>Multi-Context Compilation</h3>
-          <p>Resolve <code>sets</code>, <code>modifiers</code>, and <code>contexts</code> into CSS <code>mode_selectors</code> (<code>@media</code>, <code>.dark</code>, <code>[data-theme]</code>), Tailwind v4 <code>@theme</code>, Figma modes, and React Native <code>createStyles</code>.</p>
+          <h3>Multi-Context Builds</h3>
+          <p>Themes, brands, and densities for CSS, Tailwind v4, Figma, and React Native.</p>
         </article>
         <article class="feature-card">
-          <h3>Portable <code>.wasm</code> Extensions</h3>
-          <p>Extend <code>kento build</code> and <code>kento lint</code> with zero-import, fuel-metered WebAssembly plugins pinned by FIPS SHA-256 checksums. Write zero-<code>unsafe</code> plugins with <code>kento-plugin-sdk</code>.</p>
+          <h3>WASM Plugins</h3>
+          <p>Fuel-metered, SHA-256 pinned <code>.wasm</code> extensions for custom targets and lint rules.</p>
         </article>
         <article class="feature-card">
-          <h3>Diffs, SemVer &amp; Token Tests</h3>
-          <p>Compute transitive blast radius and SemVer bumps with <code>kento diff --fail-on-breaking</code>, enforce policy rules under <code>[validation.rules]</code>, and post deduplicated PR comments via <code>tamesystems/kento</code> Action.</p>
+          <h3>Diffs &amp; Token Tests</h3>
+          <p>Blast-radius diffs, SemVer bumps, contrast assertions, and CI PR comments.</p>
         </article>
         <article class="feature-card">
-          <h3>Native MCP &amp; LSP Servers</h3>
-          <p>Give coding agents live token search and WCAG checks over stdio with <code>kento mcp</code>, and get exact JSON <code>line:col</code> diagnostics, <code>{alias}</code> autocomplete, and hover previews via <code>kento lsp</code>.</p>
+          <h3>MCP &amp; LSP</h3>
+          <p>Live token search for AI agents (<code>kento mcp</code>) and editor diagnostics (<code>kento lsp</code>).</p>
         </article>
       </div>
     </div>
@@ -1156,11 +1149,12 @@
     <div class="container">
       <div class="section-head">
         <div>
-          <h2>Verified against 26 real-world brands (10,295 tokens)</h2>
+          <h2>Verified on 26 real-world brands</h2>
           <p class="section-sub">
-            19 strict DTCG 2025.10 ports extracted directly from official design systems plus 7 verbatim <code>terrazzoapp/dtcg-examples</code> audit corpora — tested on every commit. Click any brand to load it straight into the live WebAssembly playground above.
+            10,295 tokens tested on every commit.
           </p>
         </div>
+        <a class="btn btn-sm" href="./catalogs.html">All 25 Brands →</a>
       </div>
 
       <div class="card" style="padding:10px 14px;overflow-x:auto">
@@ -1168,7 +1162,6 @@
           <thead>
             <tr>
               <th>Design System</th>
-              <th class="num">Files</th>
               <th class="num">Tokens</th>
               <th>Strict DTCG</th>
               <th>After <code>kento fix</code> / <code>--lenient</code></th>
@@ -1178,167 +1171,27 @@
           <tbody>
             <tr>
               <td><strong>Vercel Geist</strong></td>
-              <td class="num">3</td>
               <td class="num">114</td>
               <td><span class="pill-ok">0 errors</span></td>
-              <td>Native OKLCH P3 + sRGB fallbacks · light &amp; dark</td>
+              <td>OKLCH P3 · light &amp; dark</td>
               <td class="num"><div class="corpus-actions"><a class="btn btn-sm" href="./dist/catalogs/vercel-geist/index.html" target="_blank" rel="noreferrer">Catalog ↗</a><button class="btn btn-sm load-brand" data-brand="brand:vercel-geist">Try ↑</button></div></td>
             </tr>
             <tr>
-              <td><strong>Porsche Design System v4</strong></td>
-              <td class="num">3</td>
+              <td><strong>Porsche v4</strong></td>
               <td class="num">72</td>
               <td><span class="pill-ok">0 errors</span></td>
-              <td>Light &amp; dark themes, spacing, shadows &amp; motion</td>
+              <td>Light &amp; dark · shadows &amp; motion</td>
               <td class="num"><div class="corpus-actions"><a class="btn btn-sm" href="./dist/catalogs/porsche-v4/index.html" target="_blank" rel="noreferrer">Catalog ↗</a><button class="btn btn-sm load-brand" data-brand="brand:porsche-v4">Try ↑</button></div></td>
             </tr>
             <tr>
-              <td><strong>Red Hat Design System</strong></td>
-              <td class="num">3</td>
-              <td class="num">266</td>
-              <td><span class="pill-ok">0 errors</span></td>
-              <td>Full palette + <code>on-light</code>/<code>on-dark</code> semantic aliases</td>
-              <td class="num"><div class="corpus-actions"><a class="btn btn-sm" href="./dist/catalogs/redhat-ux/index.html" target="_blank" rel="noreferrer">Catalog ↗</a><button class="btn btn-sm load-brand" data-brand="brand:redhat-ux">Try ↑</button></div></td>
-            </tr>
-            <tr>
-              <td><strong>Visa Product Design System</strong></td>
-              <td class="num">4</td>
-              <td class="num">120</td>
-              <td><span class="pill-ok">0 errors</span></td>
-              <td><code>visa-light</code>, <code>visa-dark</code> &amp; <code>visa-hybrid</code> + elevation</td>
-              <td class="num"><div class="corpus-actions"><a class="btn btn-sm" href="./dist/catalogs/visa-nova/index.html" target="_blank" rel="noreferrer">Catalog ↗</a><button class="btn btn-sm load-brand" data-brand="brand:visa-nova">Try ↑</button></div></td>
-            </tr>
-            <tr>
-              <td><strong>Palantir Blueprint v5</strong></td>
-              <td class="num">3</td>
-              <td class="num">145</td>
-              <td><span class="pill-ok">0 errors</span></td>
-              <td>87-color palette + light/dark semantic &amp; multi-layer shadows</td>
-              <td class="num"><div class="corpus-actions"><a class="btn btn-sm" href="./dist/catalogs/palantir-blueprint/index.html" target="_blank" rel="noreferrer">Catalog ↗</a><button class="btn btn-sm load-brand" data-brand="brand:palantir-blueprint">Try ↑</button></div></td>
-            </tr>
-            <tr>
-              <td><strong>Cisco Momentum Design</strong></td>
-              <td class="num">5</td>
-              <td class="num">694</td>
-              <td><span class="pill-ok">0 errors</span></td>
-              <td>Core scales + 4 Webex themes (<code>light</code>, <code>dark</code>, <code>hc-light</code>, <code>hc-dark</code>)</td>
-              <td class="num"><div class="corpus-actions"><a class="btn btn-sm" href="./dist/catalogs/cisco-momentum/index.html" target="_blank" rel="noreferrer">Catalog ↗</a><button class="btn btn-sm load-brand" data-brand="brand:cisco-momentum">Try ↑</button></div></td>
-            </tr>
-            <tr>
-              <td><strong>eBay Evo</strong></td>
-              <td class="num">3</td>
-              <td class="num">337</td>
-              <td><span class="pill-ok">0 errors</span></td>
-              <td>Core palette, semantic aliases, DTCG gradients &amp; descriptions</td>
-              <td class="num"><div class="corpus-actions"><a class="btn btn-sm" href="./dist/catalogs/ebay-evo/index.html" target="_blank" rel="noreferrer">Catalog ↗</a><button class="btn btn-sm load-brand" data-brand="brand:ebay-evo">Try ↑</button></div></td>
-            </tr>
-            <tr>
-              <td><strong>Clarity Design System</strong></td>
-              <td class="num">3</td>
-              <td class="num">553</td>
-              <td><span class="pill-ok">0 errors</span></td>
-              <td>Global HSL palette + light &amp; dark semantic aliases</td>
-              <td class="num"><div class="corpus-actions"><a class="btn btn-sm" href="./dist/catalogs/clarity-design/index.html" target="_blank" rel="noreferrer">Catalog ↗</a><button class="btn btn-sm load-brand" data-brand="brand:clarity-design">Try ↑</button></div></td>
-            </tr>
-            <tr>
-              <td><strong>HashiCorp Helios</strong></td>
-              <td class="num">4</td>
-              <td class="num">216</td>
-              <td><span class="pill-ok">0 errors</span></td>
-              <td>Core + product colors · <code>light</code>, <code>dark</code> &amp; <code>darkest</code></td>
-              <td class="num"><div class="corpus-actions"><a class="btn btn-sm" href="./dist/catalogs/hashicorp-helios/index.html" target="_blank" rel="noreferrer">Catalog ↗</a><button class="btn btn-sm load-brand" data-brand="brand:hashicorp-helios">Try ↑</button></div></td>
-            </tr>
-            <tr>
-              <td><strong>Workday Canvas</strong></td>
-              <td class="num">3</td>
-              <td class="num">686</td>
-              <td><span class="pill-ok">0 errors</span></td>
-              <td>Native OKLCH scales + light/dark brand &amp; system aliases</td>
-              <td class="num"><div class="corpus-actions"><a class="btn btn-sm" href="./dist/catalogs/workday-canvas/index.html" target="_blank" rel="noreferrer">Catalog ↗</a><button class="btn btn-sm load-brand" data-brand="brand:workday-canvas">Try ↑</button></div></td>
-            </tr>
-            <tr>
               <td><strong>Adobe Spectrum 2</strong></td>
-              <td class="num">4</td>
               <td class="num">881</td>
               <td><span class="pill-ok">0 errors</span></td>
-              <td><code>light</code>, <code>dark</code> &amp; <code>wireframe</code> themes, layout &amp; typography</td>
+              <td>Light, dark &amp; wireframe</td>
               <td class="num"><div class="corpus-actions"><a class="btn btn-sm" href="./dist/catalogs/adobe-spectrum-2/index.html" target="_blank" rel="noreferrer">Catalog ↗</a><button class="btn btn-sm load-brand" data-brand="brand:adobe-spectrum-2">Try ↑</button></div></td>
             </tr>
             <tr>
-              <td><strong>Dell Design System</strong></td>
-              <td class="num">3</td>
-              <td class="num">305</td>
-              <td><span class="pill-ok">0 errors</span></td>
-              <td>Core palette, sizes, radii &amp; light/dark semantic aliases</td>
-              <td class="num"><div class="corpus-actions"><a class="btn btn-sm" href="./dist/catalogs/dell-dds/index.html" target="_blank" rel="noreferrer">Catalog ↗</a><button class="btn btn-sm load-brand" data-brand="brand:dell-dds">Try ↑</button></div></td>
-            </tr>
-            <tr>
-              <td><strong>JSTOR Pharos</strong></td>
-              <td class="num">1</td>
-              <td class="num">100</td>
-              <td><span class="pill-ok">0 errors</span></td>
-              <td>Editorial palette, 5-level elevation shadows, typography &amp; motion</td>
-              <td class="num"><div class="corpus-actions"><a class="btn btn-sm" href="./dist/catalogs/jstor-pharos/index.html" target="_blank" rel="noreferrer">Catalog ↗</a><button class="btn btn-sm load-brand" data-brand="brand:jstor-pharos">Try ↑</button></div></td>
-            </tr>
-            <tr>
-              <td><strong>Instructure UI</strong></td>
-              <td class="num">4</td>
-              <td class="num">103</td>
-              <td><span class="pill-ok">0 errors</span></td>
-              <td><code>light</code>, <code>dark</code>, <code>canvas</code> &amp; <code>high-contrast</code> themes + elevation</td>
-              <td class="num"><div class="corpus-actions"><a class="btn btn-sm" href="./dist/catalogs/instructure-ui/index.html" target="_blank" rel="noreferrer">Catalog ↗</a><button class="btn btn-sm load-brand" data-brand="brand:instructure-ui">Try ↑</button></div></td>
-            </tr>
-            <tr>
-              <td><strong>U.S. Web Design System (USWDS)</strong></td>
-              <td class="num">2</td>
-              <td class="num">596</td>
-              <td><span class="pill-ok">0 errors</span></td>
-              <td>24 color families + vivid scales, theme aliases, 8px spacing &amp; type</td>
-              <td class="num"><div class="corpus-actions"><a class="btn btn-sm" href="./dist/catalogs/uswds/index.html" target="_blank" rel="noreferrer">Catalog ↗</a><button class="btn btn-sm load-brand" data-brand="brand:uswds">Try ↑</button></div></td>
-            </tr>
-            <tr>
-              <td><strong>Salesforce Lightning (SLDS)</strong></td>
-              <td class="num">1</td>
-              <td class="num">370</td>
-              <td><span class="pill-ok">0 errors</span></td>
-              <td>Official <code>--slds-g-*</code> global hooks: palettes, shadows, durations &amp; radii</td>
-              <td class="num"><div class="corpus-actions"><a class="btn btn-sm" href="./dist/catalogs/salesforce-lightning/index.html" target="_blank" rel="noreferrer">Catalog ↗</a><button class="btn btn-sm load-brand" data-brand="brand:salesforce-lightning">Try ↑</button></div></td>
-            </tr>
-            <tr>
-              <td><strong>GOV.UK Design System</strong></td>
-              <td class="num">2</td>
-              <td class="num">120</td>
-              <td><span class="pill-ok">0 errors</span></td>
-              <td>Refreshed brand palette, 20 functional aliases, spacing &amp; GDS Transport</td>
-              <td class="num"><div class="corpus-actions"><a class="btn btn-sm" href="./dist/catalogs/govuk/index.html" target="_blank" rel="noreferrer">Catalog ↗</a><button class="btn btn-sm load-brand" data-brand="brand:govuk">Try ↑</button></div></td>
-            </tr>
-            <tr>
-              <td><strong>Oracle JET Redwood</strong></td>
-              <td class="num">3</td>
-              <td class="num">307</td>
-              <td><span class="pill-ok">0 errors</span></td>
-              <td>Warm neutrals, teal-to-gold <code>.oj-color-invert</code> dark theme, DVT &amp; type</td>
-              <td class="num"><div class="corpus-actions"><a class="btn btn-sm" href="./dist/catalogs/oracle-redwood/index.html" target="_blank" rel="noreferrer">Catalog ↗</a><button class="btn btn-sm load-brand" data-brand="brand:oracle-redwood">Try ↑</button></div></td>
-            </tr>
-            <tr>
-              <td><strong>SAP Design System (Horizon)</strong></td>
-              <td class="num">5</td>
-              <td class="num">329</td>
-              <td><span class="pill-ok">0 errors</span></td>
-              <td>Morning, Evening, HCB &amp; HCW themes, <code>72</code> type, elevation &amp; Joule AI</td>
-              <td class="num"><div class="corpus-actions"><a class="btn btn-sm" href="./dist/catalogs/sap-horizon/index.html" target="_blank" rel="noreferrer">Catalog ↗</a><button class="btn btn-sm load-brand" data-brand="brand:sap-horizon">Try ↑</button></div></td>
-            </tr>
-            <tr>
-              <td><strong>Shopify Polaris</strong></td>
-              <td class="num">3</td>
-              <td class="num">67</td>
-              <td><span class="pill-ok">0 errors</span></td>
-              <td>100% strict DTCG 2025.10 out of the box</td>
-              <td class="num"><div class="corpus-actions"><a class="btn btn-sm" href="./dist/catalogs/shopify-polaris/index.html" target="_blank" rel="noreferrer">Catalog ↗</a><button class="btn btn-sm load-brand" data-brand="brand:shopify-polaris">Try ↑</button></div></td>
-            </tr>
-            <tr>
               <td><strong>Figma SDS</strong></td>
-              <td class="num">4</td>
               <td class="num">298</td>
               <td><span class="pill-warn">19 errors</span></td>
               <td><span class="pill-ok">0 errors</span> after <code>kento fix</code></td>
@@ -1346,43 +1199,17 @@
             </tr>
             <tr>
               <td><strong>Microsoft Fluent 2</strong></td>
-              <td class="num">5</td>
               <td class="num">179</td>
               <td><span class="pill-warn">32 errors</span></td>
               <td><span class="pill-ok">0 errors</span> after <code>kento fix</code></td>
               <td class="num"><div class="corpus-actions"><a class="btn btn-sm" href="./dist/catalogs/microsoft-fluent/index.html" target="_blank" rel="noreferrer">Catalog ↗</a><button class="btn btn-sm load-brand" data-brand="brand:microsoft-fluent">Try ↑</button></div></td>
             </tr>
             <tr>
-              <td><strong>IBM Carbon</strong></td>
-              <td class="num">3</td>
-              <td class="num">356</td>
-              <td><span class="pill-warn">68 errors</span></td>
-              <td>3 viewport <code>vw</code> units remain · 0 errors lenient</td>
-              <td class="num"><div class="corpus-actions"><a class="btn btn-sm" href="./dist/catalogs/ibm-carbon/index.html" target="_blank" rel="noreferrer">Catalog ↗</a><button class="btn btn-sm load-brand" data-brand="brand:ibm-carbon">Try ↑</button></div></td>
-            </tr>
-            <tr>
               <td><strong>GitHub Primer</strong></td>
-              <td class="num">52</td>
               <td class="num">1,473</td>
               <td><span class="pill-warn">5 errors</span></td>
-              <td><span class="pill-ok">0 errors</span> lenient · 6 contexts compiled</td>
+              <td><span class="pill-ok">0 errors</span> lenient · 6 contexts</td>
               <td class="num"><div class="corpus-actions"><a class="btn btn-sm" href="./dist/catalogs/github-primer/index.html" target="_blank" rel="noreferrer">Catalog ↗</a><button class="btn btn-sm load-brand" data-brand="brand:github-primer">Try ↑</button></div></td>
-            </tr>
-            <tr>
-              <td><strong>Adobe Spectrum</strong></td>
-              <td class="num">3</td>
-              <td class="num">1,579</td>
-              <td><span class="pill-warn">177 errors</span></td>
-              <td><span class="pill-ok">0 errors</span> lenient · 2,419 CSS lines</td>
-              <td class="num"><div class="corpus-actions"><a class="btn btn-sm" href="./dist/catalogs/adobe-spectrum/index.html" target="_blank" rel="noreferrer">Catalog ↗</a><button class="btn btn-sm load-brand" data-brand="brand:adobe-spectrum">Try ↑</button></div></td>
-            </tr>
-            <tr>
-              <td><strong>Apple HIG</strong></td>
-              <td class="num">2</td>
-              <td class="num">29</td>
-              <td><span class="pill-warn">28 errors</span></td>
-              <td>Catches 11 genuinely broken upstream aliases</td>
-              <td class="num"><span style="font-size:12px;color:var(--subtle)">CLI corpus</span></td>
             </tr>
           </tbody>
         </table>
@@ -1401,16 +1228,14 @@
         <path d="M25 30L42 10H53L36 30H25Z" fill="#F8FAFC"/>
         <path d="M25 34H36L53 54H42L25 34Z" fill="#F8FAFC"/>
       </svg>
-      <span><strong>kento</strong> · Inspired by Japanese woodblock <em>kentō</em> registration marks · MIT / Apache-2.0</span>
+      <span><strong>kento</strong> · MIT / Apache-2.0</span>
     </div>
     <div class="footer-links">
       <a href="https://github.com/tamesystems/kento" target="_blank" rel="noreferrer">GitHub</a>
-      <a href="https://www.designtokens.org/TR/2025.10/" target="_blank" rel="noreferrer">DTCG 2025.10 Spec ↗</a>
-      <a href="./catalogs.html">Token Catalogs</a>
+      <a href="https://www.designtokens.org/TR/2025.10/" target="_blank" rel="noreferrer">DTCG 2025.10 ↗</a>
+      <a href="./catalogs.html">Catalogs</a>
       <a href="./docs.html">Docs</a>
-      <a href="./playground.html">Fullscreen Playground</a>
-      <a href="#benchmarks">Benchmarks</a>
-      <a href="#corpus">Real-World Corpus</a>
+      <a href="./playground.html">Playground</a>
     </div>
   </div>
 </footer>
