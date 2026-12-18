@@ -557,22 +557,43 @@ fn read_cubic_bezier(value: &Value) -> Option<Value> {
     }
 }
 
+/// A percentage string such as `"150%"` as a unitless ratio (`1.5`).
+pub(crate) fn parse_percentage(value: &Value) -> Option<f64> {
+    let number = value.as_str()?.trim().strip_suffix('%')?;
+    let percentage = number.trim().parse::<f64>().ok()?;
+    percentage.is_finite().then_some(percentage / 100.0)
+}
+
+/// A dimension object `{ "value": N, "unit": "px" | "rem" }` or Tokens Studio pixel literal.
+pub(crate) fn dimension_parts(value: &Value) -> Option<(f64, &str)> {
+    match value {
+        Value::Number(n) => {
+            let v = n.as_f64()?;
+            v.is_finite().then_some((v, "px"))
+        }
+        Value::String(text) => {
+            let trimmed = text.trim();
+            if let Some(num) = trimmed.strip_suffix("rem") {
+                let v = num.trim().parse::<f64>().ok()?;
+                return v.is_finite().then_some((v, "rem"));
+            }
+            pixel_text(trimmed).map(|v| (v, "px"))
+        }
+        Value::Object(dimension) => {
+            let unit = dimension.get("unit").and_then(Value::as_str)?;
+            let v = dimension.get("value")?.as_f64()?;
+            v.is_finite().then_some((v, unit))
+        }
+        _ => None,
+    }
+}
+
 /// The pixel font size a value says: the way Tokens Studio writes one (`"16px"`, `"16"`,
 /// `16`) or DTCG does (`{ "value": 16, "unit": "px" }`). `None` for a reference or another
 /// unit.
 pub(crate) fn font_size_px(font_size: Option<&Value>) -> Option<f64> {
-    let pixels = match font_size? {
-        Value::Number(n) => n.as_f64()?,
-        Value::String(text) => pixel_text(text)?,
-        Value::Object(dimension) => {
-            if dimension.get("unit").and_then(Value::as_str) != Some("px") {
-                return None;
-            }
-            dimension.get("value")?.as_f64()?
-        }
-        _ => return None,
-    };
-    (pixels.is_finite() && pixels > 0.0).then_some(pixels)
+    let (pixels, unit) = dimension_parts(font_size?)?;
+    (unit == "px" && pixels > 0.0).then_some(pixels)
 }
 
 /// `24` or `24px` as text.
@@ -594,17 +615,12 @@ pub(crate) enum NativeHeight {
 }
 
 pub(crate) fn native_height(value: &Value) -> Option<NativeHeight> {
+    if let Some(multiple) = parse_percentage(value) {
+        return Some(NativeHeight::Multiple(multiple));
+    }
     match value {
         Value::Number(n) => n.as_f64().map(NativeHeight::Pixels),
-        Value::String(text) => match text.trim().strip_suffix('%') {
-            Some(number) => {
-                let percentage = number.trim().parse::<f64>().ok()?;
-                percentage
-                    .is_finite()
-                    .then_some(NativeHeight::Multiple(percentage / 100.0))
-            }
-            None => pixel_text(text).map(NativeHeight::Pixels),
-        },
+        Value::String(text) => pixel_text(text).map(NativeHeight::Pixels),
         _ => None,
     }
 }

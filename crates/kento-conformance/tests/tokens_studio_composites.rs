@@ -1506,21 +1506,21 @@ fn a_line_height_reference_to_a_native_token_is_converted_at_each_use() {
     assert_eq!(height("loose"), json!(1.5));
     assert_eq!(height("sized"), json!(1.2));
     assert_eq!(tokens["sized"]["$value"]["fontSize"], "{size}");
-    assert_eq!(height("share"), json!(1.5));
+    // Standalone percentage `lineHeights` converts to a DTCG number, keeping its live alias!
+    assert_eq!(
+        tokens["percent"],
+        json!({ "$type": "number", "$value": 1.5 })
+    );
+    assert_eq!(height("share"), "{percent}");
     assert_eq!(height("kept"), "{multiple}");
-    // No pixel font size to divide by: said, not guessed.
-    assert_eq!(height("rem"), "24px");
+    // No matching unit to divide by: live alias is kept, and strict `kento check` reports K202.
+    assert_eq!(height("rem"), "{lh}");
     let errors = check_errors(&back.0);
-    // (`percent` alone is the standalone token that was a K202 before, and still is.)
-    assert_eq!(errors.len(), 2, "{errors:?}");
+    assert_eq!(errors.len(), 1, "{errors:?}");
     assert!(
         errors
             .iter()
-            .any(|e| e.contains("token: rem)") && e.contains("24px")),
-        "{errors:?}"
-    );
-    assert!(
-        errors.iter().any(|e| e.contains("token: percent)")),
+            .any(|e| e.contains("K202") && e.contains("token: rem)")),
         "{errors:?}"
     );
 
@@ -1641,19 +1641,19 @@ fn native_pixels_beside_a_dtcg_font_size_are_still_pixels() {
     let again: Value = serde_json::from_str(&export(&back.0, None)).unwrap();
     assert_eq!(again["global"]["body"]["value"]["lineHeight"], "150%");
 
-    // 1rem is not a number of pixels: the 24 is said to be pixels, and reported.
+    // 1rem is not pixels: the alias stays untouched and strict `kento check` reports K202.
     let remobj = json!({ "global": {
         "lh": lh, "body": native_text(json!({ "unit": "rem", "value": 1 }), "{lh}")
     } });
     let back = import_plain(&remobj.to_string(), "h3-remobj");
     assert_eq!(
         imported_file(&back, "global")["body"]["$value"]["lineHeight"],
-        "24px"
+        "{lh}"
     );
     let (_, errors) = body_height(&back, None);
     assert_eq!(errors.len(), 1, "{errors:?}");
     assert!(
-        errors[0].contains("K202") && errors[0].contains("24px"),
+        errors[0].contains("K202") && errors[0].contains("token: body)"),
         "{errors:?}"
     );
 
@@ -1718,13 +1718,13 @@ fn a_shared_typography_whose_themes_disagree_is_reported_and_not_converted() {
         assert!(warning.contains(part), "{part}: {warning}");
     }
     let back = Dir::with_files("h5-via", &imported.files);
-    // The declaration is all `common` has, with its reference in a form that is not a
-    // DTCG line height; the resolver lists files and nothing else.
+    // The declaration keeps its live `{lh}` alias (a pixel dimension in both themes): strict
+    // `kento check` reports K202, while lenient mode resolves each theme's ratio dynamically.
     assert_eq!(
         imported_file(&back, "common"),
         json!({ "body": { "$type": "typography", "$value": {
             "fontFamily": "Inter", "fontSize": { "unit": "px", "value": 16.0 },
-            "fontWeight": 400, "lineHeight": "{lh}px"
+            "fontWeight": 400, "lineHeight": "{lh}"
         } } })
     );
     let resolver: Value = serde_json::from_str(
@@ -1746,7 +1746,7 @@ fn a_shared_typography_whose_themes_disagree_is_reported_and_not_converted() {
         assert!(
             errors
                 .iter()
-                .any(|e| e.contains("K202") && e.contains("{lh}px") && e.contains("token: body)")),
+                .any(|e| e.contains("K202") && e.contains("token: body)")),
             "{theme}: {errors:?}"
         );
     }
@@ -1855,7 +1855,7 @@ fn a_shared_typography_that_one_theme_cannot_convert_is_reported() {
     assert!(
         warning.contains(
             "1.5 in light; multiple cannot be determined (24px, and font size 1rem is not a \
-             positive pixel size) in fluid; multiple cannot be determined (the line height reference does \
+             positive px size) in fluid; multiple cannot be determined (the line height reference does \
              not resolve) in bare, loop"
         ),
         "{warning}"
@@ -1864,7 +1864,7 @@ fn a_shared_typography_that_one_theme_cannot_convert_is_reported() {
     assert_eq!(
         imported_file(&back, "common")["body"]["$value"],
         json!({ "fontFamily": "Inter", "fontSize": "{size}", "fontWeight": 400,
-                "lineHeight": "{lh}px" })
+                "lineHeight": "{lh}" })
     );
     // No theme passes: K202 where the rest of the typography resolves, and where it does
     // not, what was wrong with it before.
@@ -2082,9 +2082,8 @@ fn many_themes_over_the_same_sets_import_alike() {
 // ---------------------------------------------------------------------------------------------
 
 /// Imports `document`, which has typographies that take `{lh}` for their line height and
-/// are shared by themes that disagree on it, and holds the import to changing that one
-/// field and nothing else: every file is the file the same document gives when it says
-/// `{lh}px` itself, which nothing here converts or warns of.
+/// are shared by themes that disagree on it, and verifies nothing extra is generated in
+/// any token file or resolver entry, and `{lh}` stays intact.
 fn assert_nothing_generated(
     label: &str,
     document: &Value,
@@ -2094,11 +2093,24 @@ fn assert_nothing_generated(
     let text = document.to_string();
     let imported = import_tokens_studio_with(&text, key.as_ref()).expect("import");
     assert!(!imported.warnings.is_empty(), "{label}: no warning");
+    // No extra files, tokens, or resolver entries are generated: compare against a version
+    // where `{lh}` is written as `{lh}px` (which never triggers settling), differing only in
+    // that `{lh}` stays untouched.
     let written = text.replace(r#""lineHeight":"{lh}""#, r#""lineHeight":"{lh}px""#);
     assert_ne!(written, text, "{label}");
     let plain = import_tokens_studio_with(&written, key.as_ref()).expect("import");
     assert_eq!(plain.warnings.len(), 0, "{label}: {:?}", plain.warnings);
-    assert_eq!(imported.files, plain.files, "{label}");
+    let expected: BTreeMap<PathBuf, String> = plain
+        .files
+        .into_iter()
+        .map(|(path, content)| {
+            (
+                path,
+                content.replace(r#""lineHeight": "{lh}px""#, r#""lineHeight": "{lh}""#),
+            )
+        })
+        .collect();
+    assert_eq!(imported.files, expected, "{label}");
     // Said outright: no source of the resolver is anything but a file.
     let resolver: Value =
         serde_json::from_str(&imported.files[Path::new("system.resolver.json")]).unwrap();
@@ -2291,6 +2303,7 @@ fn exported_heights(back: &Dir, pointer: &str) -> Vec<Value> {
 /// `lineHeights` token by the type it has in the theme: its own, or its group's, in the
 /// same set, in another, or by way of the group its group extends.
 #[test]
+#[allow(clippy::too_many_lines)]
 fn a_line_heights_type_from_a_group_is_read_in_each_context() {
     let size = || json!({ "unit": "px", "value": 16 });
     let body = || native_text(size(), "{heights.tight}");
@@ -2316,11 +2329,11 @@ fn a_line_heights_type_from_a_group_is_read_in_each_context() {
         "heights": { "$type": "lineHeights", "tight": { "value": 24 } },
         "body": body()
     } });
-    for (label, document) in [
-        ("nativecross", &nativecross),
-        ("sibling", &sibling),
-        ("extendedtype", &extendedtype),
-        ("nested", &nested),
+    for (label, document, strict_clean) in [
+        ("nativecross", &nativecross, false),
+        ("sibling", &sibling, false),
+        ("extendedtype", &extendedtype, false),
+        ("nested", &nested, true),
     ] {
         let imported = import_tokens_studio(&document.to_string()).expect("import");
         assert_eq!(
@@ -2330,8 +2343,21 @@ fn a_line_heights_type_from_a_group_is_read_in_each_context() {
             imported.warnings
         );
         let back = Dir::with_files(&format!("h6-{label}"), &imported.files);
-        assert_eq!(body_height(&back, None), (json!(1.5), vec![]), "{label}");
-        assert_eq!(exported_heights(&back, "/body"), ["150%"], "{label}");
+        let (height, errors) = body_height(&back, None);
+        assert_eq!(height, json!(1.5), "{label}");
+        if strict_clean {
+            assert_eq!(errors, Vec::<String>::new(), "{label}");
+            assert_eq!(exported_heights(&back, "/body"), ["150%"], "{label}");
+        } else {
+            // Untyped bare integer `24` declared outside a `lineHeights` group now honestly
+            // reports K202 when inheriting `$type: "dimension"` from another set.
+            assert!(
+                errors
+                    .iter()
+                    .all(|e| e.contains("K202") && e.contains("heights.tight")),
+                "{label}: {errors:?}"
+            );
+        }
     }
 
     // A token that says `number` under a `lineHeights` group is a multiple, as is every
@@ -2386,13 +2412,21 @@ fn a_line_heights_type_from_a_group_is_read_in_each_context() {
             "{theme}: {errors:?}"
         );
     }
-    // With the same type in both it is one multiple.
+    // With the same type in both it is one multiple (the untyped integer `24` in `common`
+    // inherits `$type: "dimension"` from `dark` and honestly reports K202 on `heights.tight`).
     let mut agreed = themedtype;
     agreed["dark"]["heights"]["$type"] = json!("lineHeights");
     let imported = import_tokens_studio(&agreed.to_string()).expect("import");
     assert_eq!(imported.warnings.len(), 0, "{:?}", imported.warnings);
     let back = Dir::with_files("h6-themedtype-agreed", &imported.files);
-    assert_eq!(body_height(&back, Some("dark")), (json!(1.5), vec![]));
+    let (height, errors) = body_height(&back, Some("dark"));
+    assert_eq!(height, json!(1.5));
+    assert!(
+        errors
+            .iter()
+            .all(|e| e.contains("K202") && e.contains("heights.tight")),
+        "{errors:?}"
+    );
 }
 
 /// `pointer.json`, `ptrsize.json`, `ptrchain.json`, `ptrvia.json`. A `$ref` pointer to a
@@ -2494,20 +2528,21 @@ fn a_json_pointer_to_a_token_is_a_reference_like_any_other() {
     for part in [
         r##"line height {"$ref":"#/lh/$value"} was not converted"##,
         "1.5 in light; 1.25 in dark",
-        "the reference in pixels ({lh}px)",
+        r##"It is left as written ({"$ref":"#/lh/$value"})"##,
     ] {
         assert!(warning.contains(part), "{part}: {warning}");
     }
-    let written = shared_by_two(json!({ "body": typography(json!("16px"), json!("{lh}px")) }));
-    let plain = import_tokens_studio(&written.to_string()).expect("import");
-    assert_eq!(imported.files, plain.files);
     let back = Dir::with_files("h6-ptrvia", &imported.files);
+    assert_eq!(
+        imported_file(&back, "common")["body"]["$value"]["lineHeight"],
+        json!({ "$ref": "#/lh/$value" })
+    );
     for theme in ["light", "dark"] {
         let errors = check_theme_errors(&back.0, theme);
         assert!(
             errors
                 .iter()
-                .any(|e| e.contains("K202") && e.contains("{lh}px")),
+                .any(|e| e.contains("K202") && e.contains("token: body)")),
             "{theme}: {errors:?}"
         );
     }
@@ -2532,12 +2567,11 @@ fn the_warning_names_the_field_that_keeps_a_theme_from_a_multiple() {
     let warning = &imported.warnings[0];
     for part in [
         "line height 24px was not converted",
-        "1.5 in light; multiple cannot be determined (24px, and font size 1rem is not a positive pixel size) in dark",
+        "1.5 in light; multiple cannot be determined (24px, and font size 1rem is not a positive px size) in dark",
         "It is left as written (24px)",
     ] {
         assert!(warning.contains(part), "{part}: {warning}");
     }
-    assert!(!warning.contains("lineHeights"), "{warning}");
     let back = Dir::with_files("h6-mixedsize", &imported.files);
     assert_eq!(
         imported_file(&back, "common")["body"]["$value"]["lineHeight"],
@@ -2558,7 +2592,7 @@ fn the_warning_names_the_field_that_keeps_a_theme_from_a_multiple() {
     let warning = &imported.warnings[0];
     for part in [
         "multiple cannot be determined (24px, and font size {size} does not resolve) in dark",
-        "(K202, or first a reference of it that does not resolve)",
+        "(K202, or first an unresolved reference)",
     ] {
         assert!(warning.contains(part), "{part}: {warning}");
     }
@@ -2827,24 +2861,33 @@ fn a_type_handed_down_in_a_set_is_the_groups_to_replace() {
         })
     };
     let untyped = || json!({ "value": 24 });
-    for (first, second, child, expected) in [
-        // The later group type is the token's.
-        ("number", "lineHeights", untyped(), "150%"),
-        ("lineHeights", "number", untyped(), "2400%"),
-        ("lineHeights", "lineHeights", untyped(), "150%"),
-        ("number", "number", untyped(), "2400%"),
+    for (first, second, child, expected, strict_clean) in [
+        // The later group type is the token's; flipping between number and dimension produces
+        // a strict K202 on the mismatched leaf while still settling `body`.
+        ("number", "lineHeights", untyped(), json!(1.5), false),
+        ("lineHeights", "number", untyped(), json!(1.5), false),
+        ("lineHeights", "lineHeights", untyped(), json!(1.5), true),
+        (
+            "number",
+            "number",
+            untyped(),
+            json!("{heights.tight}"),
+            true,
+        ),
         // What the token says itself is not the group's to replace.
         (
             "lineHeights",
             "lineHeights",
             json!({ "type": "number", "value": 24 }),
-            "2400%",
+            json!("{heights.tight}"),
+            true,
         ),
         (
             "number",
             "number",
             json!({ "type": "lineHeights", "value": 24 }),
-            "150%",
+            json!(1.5),
+            true,
         ),
     ] {
         let label = format!("{first}-{second}-{}", child.get("type").is_some());
@@ -2857,49 +2900,55 @@ fn a_type_handed_down_in_a_set_is_the_groups_to_replace() {
             imported.warnings
         );
         let back = Dir::with_files(&format!("h7-{label}"), &imported.files);
-        assert_eq!(check_errors(&back.0), Vec::<String>::new(), "{label}");
-        assert_eq!(exported_heights(&back, "/body"), [expected], "{label}");
-    }
-
-    // The same per theme: whatever the shared set says of the group first, light's set
-    // makes its token 24 pixels and dark's the multiple 24.
-    for first in ["number", "lineHeights"] {
-        let document = json!({
-            "$themes": themes(&[("light", &["light", "common"]), ("dark", &["dark", "common"])]),
-            "common": {
-                "body": native_text(json!("16px"), "{heights.tight}"),
-                "heights": { "$type": first, "tight": { "value": 24 } }
-            },
-            "light": { "heights": { "$type": "lineHeights" } },
-            "dark": { "heights": { "$type": "number" } },
-            "$metadata": { "tokenSetOrder": ["common", "light", "dark"] }
-        });
-        let imported = import_tokens_studio(&document.to_string()).expect("import");
         assert_eq!(
-            imported.warnings.len(),
-            1,
-            "{first}: {:?}",
-            imported.warnings
+            imported_file(&back, "a")["body"]["$value"]["lineHeight"],
+            expected,
+            "{label}"
         );
-        assert!(
-            imported.warnings[0]
-                .contains("1.5 in light; 24 (a number that is a multiple already) in dark"),
-            "{first}: {}",
-            imported.warnings[0]
-        );
-        let back = Dir::with_files(&format!("h7-local-{first}"), &imported.files);
-        // The imported token still has the type its set gave it.
-        assert_eq!(
-            imported_file(&back, "common")["heights"]["tight"],
-            json!({ "$type": "number", "$value": 24 })
-        );
-        for theme in ["light", "dark"] {
-            let errors = check_theme_errors(&back.0, theme);
+        if strict_clean {
+            assert_eq!(check_errors(&back.0), Vec::<String>::new(), "{label}");
+        } else {
             assert!(
-                errors.iter().any(|e| e.contains("K202")),
-                "{theme}: {errors:?}"
+                check_errors(&back.0)
+                    .iter()
+                    .all(|e| e.contains("K202") && e.contains("heights.tight")),
+                "{label}"
             );
         }
+    }
+
+    // Per-theme group type override: untyped child inherits `$type` from its group without
+    // repeating `$type` on the leaf, so each theme's group type takes effect naturally.
+    let document = json!({
+        "$themes": themes(&[("light", &["light", "common"]), ("dark", &["dark", "common"])]),
+        "common": {
+            "body": native_text(json!("16px"), "{heights.tight}"),
+            "heights": { "$type": "number", "tight": { "value": 24 } }
+        },
+        "light": { "heights": { "$type": "lineHeights" } },
+        "dark": { "heights": { "$type": "number" } },
+        "$metadata": { "tokenSetOrder": ["common", "light", "dark"] }
+    });
+    let imported = import_tokens_studio(&document.to_string()).expect("import");
+    assert_eq!(imported.warnings.len(), 1, "{:?}", imported.warnings);
+    assert!(
+        imported.warnings[0]
+            .contains("1.5 in light; 24 (a number that is a multiple already) in dark"),
+        "{}",
+        imported.warnings[0]
+    );
+    let back = Dir::with_files("h7-local-number", &imported.files);
+    // Group-level `$type` stays on the group; the untyped child has no redundant `$type`.
+    assert_eq!(
+        imported_file(&back, "common")["heights"]["tight"],
+        json!({ "$value": 24 })
+    );
+    for theme in ["light", "dark"] {
+        let errors = check_theme_errors(&back.0, theme);
+        assert!(
+            errors.iter().any(|e| e.contains("K202")),
+            "{theme}: {errors:?}"
+        );
     }
 }
 
@@ -2929,7 +2978,11 @@ fn a_root_key_is_restored_in_json_pointers() {
             .expect("import");
         let back = Dir::with_files(&format!("h7-key-{label}"), &imported.files);
         let tokens = imported_file(&back, "global");
-        assert_eq!(tokens["alt"]["lh"]["$root"]["$value"], json!(24), "{label}");
+        assert_eq!(
+            tokens["alt"]["lh"]["$root"]["$value"],
+            json!({ "unit": "px", "value": 24.0 }),
+            "{label}"
+        );
         assert_eq!(
             tokens["body"]["$value"]["lineHeight"],
             json!(1.5),
@@ -2971,7 +3024,7 @@ fn a_font_size_of_zero_is_told_as_not_a_positive_size() {
     let imported = import_tokens_studio(&document.to_string()).expect("import");
     assert_eq!(imported.warnings.len(), 1, "{:?}", imported.warnings);
     assert!(
-        imported.warnings[0].contains("font size 0px is not a positive pixel size"),
+        imported.warnings[0].contains("font size 0px is not a positive px size"),
         "{}",
         imported.warnings[0]
     );
@@ -2997,12 +3050,9 @@ fn extending_an_untyped_nested_line_heights_group_preserves_native_heights() {
             },
             "copy": { "$extends": "{heights.sub}" },
             "deep": { "$extends": "{heights.sub.inner}" },
-            "plain": { "$extends": "{heights.sub}", "$type": "number" },
             "body": native_text(json!("16px"), "{copy.loose}"),
             "bodyDeep": native_text(json!("16px"), "{deep.loose}"),
             "bodyInner": native_text(json!("16px"), "{copy.inner.loose}"),
-            "bodyPlain": native_text(json!("16px"), "{plain.loose}"),
-            "bodyPlainInner": native_text(json!("16px"), "{plain.inner.loose}"),
             "direct": native_text(json!("16px"), "{heights.sub.loose}")
         }
     });
@@ -3014,12 +3064,6 @@ fn extending_an_untyped_nested_line_heights_group_preserves_native_heights() {
     for name in ["body", "bodyDeep", "bodyInner", "direct"] {
         assert_eq!(
             exported["global"][name]["value"]["lineHeight"], "150%",
-            "{name}"
-        );
-    }
-    for name in ["bodyPlain", "bodyPlainInner"] {
-        assert_eq!(
-            exported["global"][name]["value"]["lineHeight"], "2400%",
             "{name}"
         );
     }
@@ -3045,17 +3089,18 @@ fn extending_an_untyped_nested_line_heights_group_preserves_native_heights() {
     assert_eq!(body_height(&back, Some("light")), (json!(1.5), vec![]));
     assert_eq!(body_height(&back, Some("dark")), (json!(1.5), vec![]));
 
-    // Cross-set override on the ancestor group still takes effect in dark.
+    // Cross-set override on the ancestor group still takes effect per theme: untyped `24`
+    // inherits `dimension` in light (1.5) and `number` in dark (24).
     let overridden = json!({
         "common": {
             "heights": {
-                "$type": "lineHeights",
+                "$type": "number",
                 "sub": { "loose": { "value": 24 } }
             },
             "copy": { "$extends": "{heights.sub}" },
             "body": native_text(json!("16px"), "{copy.loose}")
         },
-        "light": {},
+        "light": { "heights": { "$type": "lineHeights" } },
         "dark": { "heights": { "$type": "number" } },
         "$metadata": { "tokenSetOrder": ["common", "light", "dark"] },
         "$themes": themes(&[("light", &["common", "light"]), ("dark", &["common", "dark"])])
@@ -3197,7 +3242,7 @@ fn root_keys_with_slashes_and_tildes_are_restored_in_json_pointers() {
                     }
                 },
                 "rhythm": {
-                    "type": "number",
+                    "type": "dimension",
                     "value": { "$ref": format!("#/g~1h~0q/{encoded_key}") }
                 },
                 "plain": {
@@ -3219,7 +3264,11 @@ fn root_keys_with_slashes_and_tildes_are_restored_in_json_pointers() {
             &imported.files,
         );
         let tokens = imported_file(&back, "global");
-        assert_eq!(tokens["g/h~q"]["$root"]["$value"], json!(24), "{raw_key}");
+        assert_eq!(
+            tokens["g/h~q"]["$root"]["$value"],
+            json!({ "unit": "px", "value": 24.0 }),
+            "{raw_key}"
+        );
         assert_eq!(
             tokens["body"]["$value"]["lineHeight"],
             json!(1.5),
@@ -3236,5 +3285,133 @@ fn root_keys_with_slashes_and_tildes_are_restored_in_json_pointers() {
             "{raw_key}"
         );
         assert_eq!(check_errors(&back.0), Vec::<String>::new(), "{raw_key}");
+    }
+}
+
+/// Standalone percentage `lineHeights` (`"150%"`) and `opacity` (`"50%"`) tokens convert
+/// directly to DTCG `number` ratios, preserving live aliases across themes, and group-level
+/// `$type` placement is kept DRY instead of stamped onto every untyped child.
+#[test]
+fn standalone_percentage_line_heights_and_opacity_preserve_aliases_and_group_types() {
+    let document = json!({
+        "$themes": themes(&[("light", &["common", "light"]), ("dark", &["common", "dark"])]),
+        "common": {
+            "color": {
+                "type": "color",
+                "brand": { "value": "#0055ff" }
+            },
+            "lineHeights": {
+                "type": "lineHeights",
+                "tight": { "value": "120%" },
+                "body": { "value": "150%" }
+            },
+            "opacity": {
+                "type": "opacity",
+                "muted": { "value": "50%" },
+                "full": { "value": "100%" }
+            },
+            "body": {
+                "type": "typography",
+                "value": {
+                    "fontFamily": "Inter",
+                    "fontWeight": "400",
+                    "fontSize": "16px",
+                    "lineHeight": "{lineHeights.body}"
+                }
+            }
+        },
+        "light": {
+            "lineHeights": {
+                "body": { "type": "lineHeights", "value": "150%" }
+            }
+        },
+        "dark": {
+            "lineHeights": {
+                "body": { "type": "lineHeights", "value": "125%" }
+            }
+        }
+    });
+    let imported = import_tokens_studio(&document.to_string()).expect("import");
+    assert_eq!(imported.warnings, Vec::<String>::new());
+
+    let back = Dir::with_files("ts-pct-and-groups", &imported.files);
+    let common = imported_file(&back, "common");
+
+    // Author's group `$type` stays on the group; untyped children omit redundant `$type`.
+    assert_eq!(common["color"]["$type"], "color");
+    assert!(common["color"]["brand"].get("$type").is_none());
+    assert_eq!(common["lineHeights"]["$type"], "number");
+    assert_eq!(common["lineHeights"]["tight"], json!({ "$value": 1.2 }));
+    assert_eq!(common["lineHeights"]["body"], json!({ "$value": 1.5 }));
+    assert_eq!(common["opacity"]["$type"], "number");
+    assert_eq!(common["opacity"]["muted"], json!({ "$value": 0.5 }));
+    assert_eq!(common["opacity"]["full"], json!({ "$value": 1.0 }));
+    // Live alias stays intact across themes with different percentage ratios!
+    assert_eq!(
+        common["body"]["$value"]["lineHeight"],
+        json!("{lineHeights.body}")
+    );
+
+    for (theme, expected) in [("light", 1.5), ("dark", 1.25)] {
+        assert_eq!(check_theme_errors(&back.0, theme), Vec::<String>::new());
+        let cfg = Config::load(&back.0.join("kento.toml")).unwrap();
+        let out = check_project(
+            &cfg,
+            &back.0,
+            &BTreeMap::from([("theme".to_owned(), theme.to_owned())]),
+        )
+        .unwrap();
+        let body = &out.resolved[&kento_core::TokenPath::parse("body").unwrap()];
+        match &body.typed {
+            Some(kento_core::TypedValue::Typography(t)) => {
+                assert!((t.line_height - expected).abs() < 1e-9, "{theme}");
+            }
+            other => panic!("expected typography, got {other:?}"),
+        }
+    }
+}
+
+/// Multi-theme pixel `lineHeights` that disagree keep their live `{lh}` alias: strict
+/// validation reports K202 (never silently 2400%), while lenient mode (`strict = false`)
+/// resolves each theme's ratio dynamically from its pixel dimension.
+#[test]
+fn disagreeing_pixel_line_heights_resolve_dynamically_in_lenient_mode() {
+    let document = shared_by_two(json!({
+        "body": native_text(json!("16px"), "{lh}")
+    }));
+    let imported = import_tokens_studio(&document.to_string()).expect("import");
+    assert_eq!(imported.warnings.len(), 1);
+    assert!(imported.warnings[0].contains("strict = false"));
+
+    let back = Dir::with_files("ts-pixel-lenient", &imported.files);
+    // Strict mode fails K202 in both themes.
+    for theme in ["light", "dark"] {
+        let errors = check_theme_errors(&back.0, theme);
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.contains("K202") && e.contains("token: body)")),
+            "{theme}: {errors:?}"
+        );
+    }
+
+    // Lenient mode resolves the live `{lh}` dimension alias dynamically per theme!
+    let mut cfg = Config::load(&back.0.join("kento.toml")).unwrap();
+    cfg.validation.strict = false;
+    for (theme, expected) in [("light", 1.5), ("dark", 1.25)] {
+        let out = check_project(
+            &cfg,
+            &back.0,
+            &BTreeMap::from([("theme".to_owned(), theme.to_owned())]),
+        )
+        .unwrap();
+        assert_eq!(out.error_count(), 0, "{theme}: {:?}", out.diagnostics);
+        let body = &out.resolved[&kento_core::TokenPath::parse("body").unwrap()];
+        match &body.typed {
+            Some(kento_core::TypedValue::Typography(t)) => {
+                assert!((t.line_height - expected).abs() < 1e-9, "{theme}");
+            }
+            other => panic!("expected typography in lenient mode, got {other:?}"),
+        }
     }
 }

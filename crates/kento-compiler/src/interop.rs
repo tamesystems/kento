@@ -14,6 +14,7 @@ use crate::react_native::{REM_TO_DP, dimension_to_dp_with_base};
 use crate::tokens_studio_heights;
 use crate::tokens_studio_values::{
     References, export_value, float_to_u8, import_value, parse_dimension, parse_duration,
+    parse_percentage,
 };
 use kento_color::{ColorComponent, ColorSpace, ColorValue};
 use kento_core::{
@@ -23,7 +24,7 @@ use kento_plugin::{GenerateContext, GeneratedFile, Generator, PluginError};
 use kento_resolver::ResolvedToken;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use thiserror::Error;
 
@@ -595,7 +596,6 @@ pub fn import_tokens_studio_with(
     }
 
     let mut documents: BTreeMap<String, Value> = BTreeMap::new();
-    let mut natives: BTreeSet<tokens_studio_heights::Place> = BTreeSet::new();
     let mut set_file_paths: BTreeMap<String, String> = BTreeMap::new();
     let mut token_count = 0usize;
 
@@ -608,30 +608,17 @@ pub fn import_tokens_studio_with(
             root_key,
             roots: &roots,
             count: &mut token_count,
-            at: Vec::new(),
-            natives: Vec::new(),
         };
-        let upgraded = upgrade.node(set_val, None, "")?;
+        let upgraded = upgrade.node(set_val, None, None, "")?;
         let slug = slugify(set_name);
         let rel_path = format!("tokens/{slug}.tokens.json");
-        natives.extend(
-            upgrade
-                .natives
-                .into_iter()
-                .map(|path| (rel_path.clone(), path)),
-        );
         documents.insert(rel_path.clone(), upgraded);
         set_file_paths.insert(set_name.clone(), rel_path);
     }
 
     let (resolver_val, context_sources, modes_imported) =
         build_tokens_studio_resolver(&set_names, &set_file_paths, themes);
-    let settled = tokens_studio_heights::settle(
-        &mut documents,
-        &natives,
-        |kept| collect_inherited_tokens(root_obj, &set_names, &set_file_paths, root_key, kept),
-        &context_sources,
-    );
+    let settled = tokens_studio_heights::settle(&mut documents, &context_sources);
 
     let mut files: BTreeMap<PathBuf, String> = BTreeMap::new();
     for (rel_path, document) in &documents {
@@ -759,33 +746,11 @@ fn collect_root_key_tokens(node: &Value, at: &str, root_key: &str, out: &mut BTr
     }
 }
 
-struct InheritedCollector<'a> {
-    root_key: Option<&'a str>,
-    kept: Option<&'a HashSet<String>>,
-    path: Vec<String>,
-    dotted: String,
-    out: HashSet<tokens_studio_heights::Place>,
-}
-
-impl InheritedCollector<'_> {
-    fn walk(&mut self, node: &Value, inherited_type: Option<&str>, rel_path: &str) {
-        let Some(obj) = node.as_object() else {
-            return;
-        };
-        let own_type = obj
-            .get("$type")
-            .or_else(|| obj.get("type"))
-            .and_then(Value::as_str);
-        if obj.contains_key("$value") || obj.contains_key("value") {
-            if own_type.is_none() && inherited_type.is_some() {
-                self.out.insert((rel_path.to_owned(), self.path.clone()));
-            }
-            return;
-        }
-        let effective_type = own_type.or(inherited_type);
-        let renamed = self
-            .root_key
-            .filter(|key| obj.get(*key).is_some_and(is_tokens_studio_token));
+/// Inspects untyped tokens under a `lineHeights` group: if they are exclusively percentage
+/// ratios (Tokens Studio's recommended format, e.g. `"150%"`), the group emits `"number"` so
+/// children inherit it cleanly; otherwise it emits `"dimension"` for pixel line heights.
+fn line_heights_group_dtcg_type(obj: &Map<String, Value>) -> &'static str {
+    fn scan(obj: &Map<String, Value>, saw_percent: &mut bool, saw_non_percent: &mut bool) {
         for (k, v) in obj {
             if matches!(
                 k.as_str(),
@@ -794,54 +759,33 @@ impl InheritedCollector<'_> {
             {
                 continue;
             }
-            let key = if renamed == Some(k.as_str()) {
-                "$root"
-            } else {
-                k.as_str()
+            let Some(child) = v.as_object() else {
+                continue;
             };
-            let prev_len = self.dotted.len();
-            if prev_len > 0 {
-                self.dotted.push('.');
+            if child.contains_key("$type") || child.contains_key("type") {
+                continue;
             }
-            self.dotted.push_str(key);
-            if self
-                .kept
-                .is_none_or(|kept| kept.contains(self.dotted.as_str()))
-            {
-                self.path.push(key.to_owned());
-                self.walk(v, effective_type, rel_path);
-                self.path.pop();
+            if let Some(raw_val) = child.get("$value").or_else(|| child.get("value")) {
+                if kento_core::token::parse_inline_ref(raw_val).is_some() {
+                    continue;
+                }
+                if parse_percentage(raw_val).is_some() {
+                    *saw_percent = true;
+                } else {
+                    *saw_non_percent = true;
+                }
+            } else {
+                scan(child, saw_percent, saw_non_percent);
             }
-            self.dotted.truncate(prev_len);
         }
     }
-}
-
-/// Tokens whose `$type` is not their own (written from an enclosing group of the same
-/// set), collected lazily only when line-height settlement runs, and pruned to `kept` when
-/// reachability pruning is active.
-fn collect_inherited_tokens(
-    root_obj: &Map<String, Value>,
-    set_names: &[String],
-    set_file_paths: &BTreeMap<String, String>,
-    root_key: Option<&RootKey>,
-    kept: Option<&HashSet<String>>,
-) -> HashSet<tokens_studio_heights::Place> {
-    let mut collector = InheritedCollector {
-        root_key: root_key.map(RootKey::as_str),
-        kept,
-        path: Vec::new(),
-        dotted: String::new(),
-        out: HashSet::new(),
-    };
-    for set_name in set_names {
-        if let (Some(set_val), Some(rel_path)) =
-            (root_obj.get(set_name), set_file_paths.get(set_name))
-        {
-            collector.walk(set_val, None, rel_path);
-        }
+    let (mut saw_percent, mut saw_non_percent) = (false, false);
+    scan(obj, &mut saw_percent, &mut saw_non_percent);
+    if saw_percent && !saw_non_percent {
+        "number"
+    } else {
+        "dimension"
     }
-    collector.out
 }
 
 /// One set of a Tokens Studio document on its way to DTCG.
@@ -851,18 +795,20 @@ struct StudioUpgrade<'a> {
     /// See [`collect_root_key_tokens`], over every set.
     roots: &'a BTreeSet<String>,
     count: &'a mut usize,
-    /// The keys, as they are written out, from the root of the set to the node being read.
-    at: Vec<String>,
-    /// Where the set itself says `lineHeights`: on a token, or on a group.
-    natives: Vec<Vec<String>>,
 }
 
 impl StudioUpgrade<'_> {
     /// `path` is where `node` sits in the set, in the document's own keys.
+    ///
+    /// Preserves the author's `$type` placement: groups keep their `$type` and untyped child
+    /// tokens inherit it under standard DTCG 2025.10 rules rather than repeating `$type` on
+    /// every leaf (except when a percentage `lineHeights` child needs `"number"` inside a
+    /// `"dimension"` group, or vice versa).
     fn node(
         &mut self,
         node: &Value,
-        inherited_type: Option<&str>,
+        inherited_raw_type: Option<&str>,
+        inherited_dtcg_type: Option<&str>,
         path: &str,
     ) -> Result<Value, InteropError> {
         let Some(obj) = node.as_object() else {
@@ -873,40 +819,16 @@ impl StudioUpgrade<'_> {
             .get("$type")
             .or_else(|| obj.get("type"))
             .and_then(Value::as_str);
-        let effective_type = own_type.or(inherited_type);
+        let effective_raw_type = own_type.or(inherited_raw_type);
 
         if let Some(raw_val) = obj.get("$value").or_else(|| obj.get("value")) {
-            let is_dtcg = obj.contains_key("$value");
-            *self.count += 1;
-            let mut out = Map::new();
-            let canonical_type = effective_type.map(normalize_tokens_studio_type);
-            if let Some(t) = canonical_type {
-                out.insert("$type".to_owned(), Value::String(t.to_owned()));
-            }
-            let mut upgraded_val = upgrade_tokens_studio_value(raw_val, canonical_type, is_dtcg);
-            if let Some(root_key) = self.root_key {
-                root_key.restore_references(&mut upgraded_val, self.roots);
-            }
-            out.insert("$value".to_owned(), upgraded_val);
-
-            if let Some(desc) = obj
-                .get("$description")
-                .or_else(|| obj.get("description"))
-                .and_then(Value::as_str)
-                && !desc.is_empty()
-            {
-                out.insert("$description".to_owned(), Value::String(desc.to_owned()));
-            }
-            if let Some(ext) = obj.get("$extensions") {
-                out.insert("$extensions".to_owned(), ext.clone());
-            }
-            // Tokens Studio reads a `lineHeights` token as pixels, which the DTCG type does
-            // not say: the typography that refers to it is settled once every set is read,
-            // by the type the token has in each theme.
-            if own_type == Some("lineHeights") {
-                self.natives.push(self.at.clone());
-            }
-            return Ok(Value::Object(out));
+            return Ok(self.token(
+                obj,
+                raw_val,
+                own_type,
+                effective_raw_type,
+                inherited_dtcg_type,
+            ));
         }
 
         // The token at the root key becomes this group's `$root`: a `$root` already here
@@ -926,16 +848,17 @@ impl StudioUpgrade<'_> {
         }
 
         let mut out = Map::new();
-        if let Some(t) = own_type {
-            out.insert(
-                "$type".to_owned(),
-                Value::String(normalize_tokens_studio_type(t).to_owned()),
-            );
-            // The same for a group: its untyped tokens, in this set or another, are pixels.
+        let own_dtcg_type = own_type.map(|t| {
             if t == "lineHeights" {
-                self.natives.push(self.at.clone());
+                line_heights_group_dtcg_type(obj)
+            } else {
+                normalize_tokens_studio_type(t)
             }
+        });
+        if let Some(t) = own_dtcg_type {
+            out.insert("$type".to_owned(), Value::String(t.to_owned()));
         }
+        let next_dtcg_type = own_dtcg_type.or(inherited_dtcg_type);
         if let Some(desc) = obj
             .get("$description")
             .or_else(|| obj.get("description"))
@@ -956,21 +879,92 @@ impl StudioUpgrade<'_> {
             } else {
                 k.as_str()
             };
-            self.at.push(key.to_owned());
-            let child = self.node(v, effective_type, &child_path(path, k));
-            self.at.pop();
+            let child = self.node(v, effective_raw_type, next_dtcg_type, &child_path(path, k));
             out.insert(key.to_owned(), child?);
         }
         Ok(Value::Object(out))
+    }
+
+    fn token(
+        &mut self,
+        obj: &Map<String, Value>,
+        raw_val: &Value,
+        own_type: Option<&str>,
+        effective_raw_type: Option<&str>,
+        inherited_dtcg_type: Option<&str>,
+    ) -> Value {
+        let is_dtcg = obj.contains_key("$value");
+        *self.count += 1;
+        let mut out = Map::new();
+
+        let (emitted_type, mut upgraded_val) = match effective_raw_type {
+            Some("lineHeights") => {
+                if let Some(ratio) = parse_percentage(raw_val) {
+                    let emit = (own_type.is_some() || inherited_dtcg_type != Some("number"))
+                        .then_some("number");
+                    (emit, json!(ratio))
+                } else if kento_core::token::parse_inline_ref(raw_val).is_some() {
+                    // Omit `$type` on a `lineHeights` alias so `kento-resolver` inherits
+                    // `number` (percentage) or `dimension` (pixels) from its target.
+                    (None, raw_val.clone())
+                } else {
+                    let emit = (own_type.is_some() || inherited_dtcg_type != Some("dimension"))
+                        .then_some("dimension");
+                    (
+                        emit,
+                        upgrade_tokens_studio_value(raw_val, Some("dimension"), is_dtcg),
+                    )
+                }
+            }
+            Some("opacity") => {
+                let emit = own_type.map(|_| "number");
+                let val = parse_percentage(raw_val).map_or_else(
+                    || upgrade_tokens_studio_value(raw_val, Some("number"), is_dtcg),
+                    |ratio| json!(ratio),
+                );
+                (emit, val)
+            }
+            other => {
+                let canonical = other.map(normalize_tokens_studio_type);
+                let emit = own_type.map(normalize_tokens_studio_type);
+                (
+                    emit,
+                    upgrade_tokens_studio_value(raw_val, canonical, is_dtcg),
+                )
+            }
+        };
+
+        if let Some(t) = emitted_type {
+            out.insert("$type".to_owned(), Value::String(t.to_owned()));
+        }
+        if let Some(root_key) = self.root_key {
+            root_key.restore_references(&mut upgraded_val, self.roots);
+        }
+        out.insert("$value".to_owned(), upgraded_val);
+
+        if let Some(desc) = obj
+            .get("$description")
+            .or_else(|| obj.get("description"))
+            .and_then(Value::as_str)
+            && !desc.is_empty()
+        {
+            out.insert("$description".to_owned(), Value::String(desc.to_owned()));
+        }
+        if let Some(ext) = obj.get("$extensions") {
+            out.insert("$extensions".to_owned(), ext.clone());
+        }
+        Value::Object(out)
     }
 }
 
 fn normalize_tokens_studio_type(raw: &str) -> &str {
     match raw {
-        "spacing" | "sizing" | "borderRadius" | "borderWidth" | "fontSizes" => "dimension",
+        "spacing" | "sizing" | "borderRadius" | "borderWidth" | "fontSizes" | "lineHeights" => {
+            "dimension"
+        }
         "fontFamilies" => "fontFamily",
         "fontWeights" => "fontWeight",
-        "lineHeights" | "opacity" => "number",
+        "opacity" => "number",
         "boxShadow" => "shadow",
         other => other,
     }

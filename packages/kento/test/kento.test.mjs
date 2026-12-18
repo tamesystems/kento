@@ -242,7 +242,7 @@ test("browser/Figma single-file WASM API compiles CSS, TypeScript, React Native,
   assert.deepEqual(Object.keys(JSON.parse(disagreeing.files["tokens/common.tokens.json"])), ["body"]);
   assert.equal(
     JSON.parse(disagreeing.files["tokens/common.tokens.json"]).body.$value.lineHeight,
-    "{lh}px",
+    "{lh}",
   );
 
   const diffMd = renderDiffMarkdown("v1", "v2", diff);

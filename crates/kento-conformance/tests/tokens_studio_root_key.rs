@@ -1176,7 +1176,7 @@ fn the_cli_warns_of_a_shared_line_height_and_generates_nothing_under_any_root_ke
     .unwrap();
     let names: Vec<&String> = common.as_object().unwrap().keys().collect();
     assert_eq!(names, ["body"]);
-    assert_eq!(common["body"]["$value"]["lineHeight"], "{lh}px");
+    assert_eq!(common["body"]["$value"]["lineHeight"], "{lh}");
     let resolver = std::fs::read_to_string(dir.0.join("back/system.resolver.json")).unwrap();
     assert!(
         !resolver.contains("line-height") && !resolver.contains("$value"),
@@ -1189,5 +1189,5 @@ fn the_cli_warns_of_a_shared_line_height_and_generates_nothing_under_any_root_ke
         String::from_utf8_lossy(&check.stdout),
         String::from_utf8_lossy(&check.stderr)
     );
-    assert!(text.contains("K202") && text.contains("{lh}px"), "{text}");
+    assert!(text.contains("K202") && text.contains("body"), "{text}");
 }
