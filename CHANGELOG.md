@@ -4,6 +4,14 @@ All notable changes to Kento are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.1] - 2026-12-18
+
+### Performance
+
+- **3.19× faster multi-context builds (`347.0ms → 108.9ms` on 52-file GitHub Primer).** Added a prepared/cached resolver session (native and WASM) that parses the resolver document and referenced JSON files once and pre-merges the invariant leading `sets` prefix across context runs.
+- **Zero-clone multi-context IR sharing & sound cartesian pruning.** Shared baseline snapshots via `Arc`, borrowed unfiltered `MultiAxisIR` and token maps without deep-cloning, and conservatively pruned cross-axis cartesian runs for delta emitters when modifier axes are proven independent (public `MultiAxisIR::build` and audit consumers continue evaluating the full product).
+- **20% faster single-file Primer & WASM builds.** Trimmed hot-path allocations in token parsing, `TokenRole` classification, and CSS emission (`Stress Corpus WASM: 26.1ms → 21.0ms`; `Shopify Polaris WASM: 1.5ms → 1.1ms`).
+
 ## [0.5.0] - 2026-12-18
 
 ### Added
