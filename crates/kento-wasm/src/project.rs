@@ -8,17 +8,16 @@
 use kento_compiler::{
     AuditBaseline, AuditManifest, AuditOptions, AuditReport, BuildCheckReport, CheckOutput,
     CompileError, TestReport, audit_sources, build_audit_manifest_with_resolver,
-    check_outputs_in_memory, diff_snapshots, generate_targets_with_resolver,
-    run_configured_lint_rules, run_default_lints, run_project_tests_with_resolver,
+    build_prepared_targets, check_outputs_in_memory, diff_snapshots, run_configured_lint_rules,
+    run_default_lints, run_project_tests_with_resolver,
 };
 use kento_core::{Config, Diagnostic, DiagnosticCode, Severity, TokenGraph, TokenPath, TokenValue};
-use kento_parser::{merge_token_documents, parse_value_into};
+use kento_parser::extends::TokenDocument;
 use kento_resolver::{
-    ResolutionResult, ResolvedToken, ResolverDocument, ResolverRunOutput,
-    resolve_document_in_memory, resolve_graph,
+    PreparedResolver, ResolutionResult, ResolvedToken, ResolverRunOutput, resolve_graph,
 };
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
+use serde_json::Value;
 use std::collections::BTreeMap;
 
 struct VirtualProjectOutput {
@@ -159,37 +158,41 @@ fn lookup_vfs<'a>(vfs: &'a BTreeMap<String, String>, path: &str) -> Option<&'a S
     vfs.get(&norm).or_else(|| vfs.get(path))
 }
 
-fn load_vfs_resolver<'a>(
+type VirtualResolver = Result<PreparedResolver<'static>, Diagnostic>;
+
+fn load_vfs_resolver(
     config: &Config,
-    vfs: &'a BTreeMap<String, String>,
-) -> Option<(&'a str, ResolverDocument)> {
+    vfs: &mut BTreeMap<String, String>,
+) -> Option<VirtualResolver> {
     let rel = config.project.resolver.as_ref()?;
-    let raw = lookup_vfs(vfs, &rel.to_string_lossy())?;
-    let doc = ResolverDocument::parse_str(raw).ok()?;
-    Some((raw, doc))
+    let raw = lookup_vfs(vfs, &rel.to_string_lossy())?.clone();
+    Some(PreparedResolver::in_memory(
+        &raw,
+        std::borrow::Cow::Owned(std::mem::take(vfs)),
+    ))
 }
 
 fn evaluate_virtual_project_with_config(
     config: &Config,
     vfs: &BTreeMap<String, String>,
     contexts: &BTreeMap<String, String>,
+    session: Option<&VirtualResolver>,
 ) -> Result<CheckOutput, String> {
     if let Some(resolver_rel) = &config.project.resolver {
-        let resolver_key = normalize_key(&resolver_rel.to_string_lossy());
-        let Some(resolver_str) = lookup_vfs(vfs, &resolver_key) else {
-            return Err(format!(
-                "resolver file '{resolver_key}' not found in virtual files"
-            ));
+        let run = match session {
+            Some(Ok(session)) => session.resolve(contexts, config.validation.strict),
+            Some(Err(error)) => ResolverRunOutput {
+                diagnostics: vec![error.clone()],
+                ..Default::default()
+            },
+            None => {
+                return Err(format!(
+                    "resolver file '{}' not found in virtual files",
+                    normalize_key(&resolver_rel.to_string_lossy())
+                ));
+            }
         };
-        let run = resolve_document_in_memory(resolver_str, vfs, contexts, config.validation.strict);
-        return Ok(CheckOutput {
-            loaded_files: run.loaded_files,
-            active_contexts: run.active_contexts,
-            graph: run.graph,
-            resolved: run.resolution.tokens,
-            diagnostics: run.diagnostics,
-            context_origins: run.context_origins,
-        });
+        return Ok(run.into());
     }
 
     if config.project.sources.is_empty() {
@@ -201,7 +204,7 @@ fn evaluate_virtual_project_with_config(
 
     let mut graph = TokenGraph::new();
     let mut diagnostics = Vec::new();
-    let mut merged = Value::Object(Map::new());
+    let mut merged = TokenDocument::default();
 
     for rel in &config.project.sources {
         let key = normalize_key(&rel.to_string_lossy());
@@ -213,7 +216,7 @@ fn evaluate_virtual_project_with_config(
             continue;
         };
         match serde_json::from_str::<Value>(raw) {
-            Ok(val) => merge_token_documents(&mut merged, &val),
+            Ok(val) => merged.merge_owned(val),
             Err(err) => diagnostics.push(Diagnostic::error(
                 DiagnosticCode::InvalidJson,
                 format!("invalid JSON in '{key}': {err}"),
@@ -221,7 +224,7 @@ fn evaluate_virtual_project_with_config(
         }
     }
 
-    parse_value_into(&mut merged, None, &mut graph, &mut diagnostics);
+    kento_parser::parse_merged_into(merged, None, &mut graph, &mut diagnostics);
     if !config.validation.strict {
         for diag in &mut diagnostics {
             if diag.code == DiagnosticCode::UnknownType {
@@ -249,13 +252,17 @@ fn evaluate_virtual_project(
     manifest_toml: &str,
     files_json: &str,
     contexts_json: &str,
-) -> Result<(VirtualProjectOutput, BTreeMap<String, String>), String> {
+) -> Result<(VirtualProjectOutput, Option<PreparedResolver<'static>>), String> {
     let config: Config =
         toml::from_str(manifest_toml).map_err(|e| format!("failed to parse kento.toml: {e}"))?;
-    let vfs = parse_string_map(files_json)?;
+    let mut vfs = parse_string_map(files_json)?;
     let contexts = parse_string_map(contexts_json)?;
-    let check = evaluate_virtual_project_with_config(&config, &vfs, &contexts)?;
-    Ok((VirtualProjectOutput { config, check }, vfs))
+    let session = load_vfs_resolver(&config, &mut vfs);
+    let check = evaluate_virtual_project_with_config(&config, &vfs, &contexts, session.as_ref())?;
+    Ok((
+        VirtualProjectOutput { config, check },
+        session.and_then(Result::ok),
+    ))
 }
 
 /// Validates and resolves an entire Kento project (`kento.toml` + virtual files map).
@@ -323,7 +330,7 @@ pub fn resolve_project_json(manifest_toml: &str, files_json: &str, contexts_json
 }
 
 /// Compiles all targets configured in `kento.toml` entirely in memory via the unified
-/// [`generate_targets_with_resolver`] pipeline.
+/// [`build_prepared_targets`] pipeline.
 #[must_use]
 pub fn build_project_json(manifest_toml: &str, files_json: &str, contexts_json: &str) -> String {
     build_project_with(manifest_toml, files_json, contexts_json, None)
@@ -383,8 +390,8 @@ fn build_project_with(
     contexts_json: &str,
     export: Option<(&str, Option<&str>)>,
 ) -> String {
-    let evaluated =
-        evaluate_virtual_project(manifest_toml, files_json, contexts_json).map(|(mut out, vfs)| {
+    let evaluated = evaluate_virtual_project(manifest_toml, files_json, contexts_json).map(
+        |(mut out, session)| {
             if let Some((format, root_key)) = export {
                 out.config.targets = BTreeMap::from([(
                     EXPORT_TARGET.to_owned(),
@@ -398,9 +405,10 @@ fn build_project_with(
                     },
                 )]);
             }
-            (out, vfs)
-        });
-    let (out, vfs) = match evaluated {
+            (out, session)
+        },
+    );
+    let (out, session) = match evaluated {
         Ok(o) => o,
         Err(msg) => {
             return serde_json::to_string(&ProjectBuildResponse {
@@ -427,22 +435,11 @@ fn build_project_with(
         .unwrap_or_default();
     }
 
-    let resolver_pair = load_vfs_resolver(&out.config, &vfs);
-    let resolver_doc = resolver_pair.as_ref().map(|(_, doc)| doc);
     let mut diagnostics = out.check.diagnostics.clone();
 
-    let generated = match generate_targets_with_resolver(
-        &out.config,
-        &out.check,
-        None,
-        resolver_doc,
-        |inputs| match &resolver_pair {
-            Some((raw, _)) => {
-                resolve_document_in_memory(raw, &vfs, inputs, out.config.validation.strict)
-            }
-            None => ResolverRunOutput::default(),
-        },
-    ) {
+    let generated = match build_prepared_targets(&out.config, &out.check, None, session.as_ref())
+        .map(|build| build.files)
+    {
         Ok(files) => files
             .into_iter()
             .map(|f| ProjectBuildFile {
@@ -498,7 +495,7 @@ pub fn check_build_project_json(
             .unwrap_or_default();
         }
     };
-    let (out, vfs) = match evaluate_virtual_project(manifest_toml, files_json, contexts_json) {
+    let (out, session) = match evaluate_virtual_project(manifest_toml, files_json, contexts_json) {
         Ok(o) => o,
         Err(msg) => {
             return serde_json::to_string(&ProjectCheckBuildResponse {
@@ -519,18 +516,11 @@ pub fn check_build_project_json(
         .unwrap_or_default();
     }
 
-    let resolver_pair = load_vfs_resolver(&out.config, &vfs);
-    let resolver_doc = resolver_pair.as_ref().map(|(_, doc)| doc);
     let mut diagnostics = out.check.diagnostics.clone();
 
-    match generate_targets_with_resolver(&out.config, &out.check, None, resolver_doc, |inputs| {
-        match &resolver_pair {
-            Some((raw, _)) => {
-                resolve_document_in_memory(raw, &vfs, inputs, out.config.validation.strict)
-            }
-            None => ResolverRunOutput::default(),
-        }
-    }) {
+    match build_prepared_targets(&out.config, &out.check, None, session.as_ref())
+        .map(|build| build.files)
+    {
         Ok(generated) => {
             let report = check_outputs_in_memory(&generated, &existing);
             let ok = report.ok;
@@ -749,7 +739,7 @@ pub fn test_project_json(manifest_toml: &str, files_json: &str, contexts_json: &
             .unwrap_or_default();
         }
     };
-    let vfs = match parse_string_map(files_json) {
+    let mut vfs = match parse_string_map(files_json) {
         Ok(v) => v,
         Err(err) => {
             return serde_json::to_string(&ProjectTestResponse {
@@ -772,11 +762,15 @@ pub fn test_project_json(manifest_toml: &str, files_json: &str, contexts_json: &
         }
     };
 
-    let resolver_pair = load_vfs_resolver(&config, &vfs);
-    let resolver_doc = resolver_pair.as_ref().map(|(_, doc)| doc);
+    let session = load_vfs_resolver(&config, &mut vfs);
+    let resolver_doc = session
+        .as_ref()
+        .and_then(|result| result.as_ref().ok())
+        .map(PreparedResolver::document);
 
     match run_project_tests_with_resolver(&config, resolver_doc, &explicit_contexts, |ctx| {
-        evaluate_virtual_project_with_config(&config, &vfs, ctx).map_err(CompileError::LoadManifest)
+        evaluate_virtual_project_with_config(&config, &vfs, ctx, session.as_ref())
+            .map_err(CompileError::LoadManifest)
     }) {
         Ok(report) => serde_json::to_string(&ProjectTestResponse {
             ok: report.all_passed(),
@@ -801,7 +795,7 @@ pub fn export_audit_manifest_json(
     files_json: &str,
     contexts_json: &str,
 ) -> String {
-    let (out, vfs) = match evaluate_virtual_project(manifest_toml, files_json, contexts_json) {
+    let (out, session) = match evaluate_virtual_project(manifest_toml, files_json, contexts_json) {
         Ok(o) => o,
         Err(msg) => {
             return serde_json::to_string(&ProjectAuditManifestResponse {
@@ -824,14 +818,11 @@ pub fn export_audit_manifest_json(
         .unwrap_or_default();
     }
 
-    let resolver_pair = load_vfs_resolver(&out.config, &vfs);
-    let resolver_doc = resolver_pair.as_ref().map(|(_, doc)| doc);
+    let resolver_doc = session.as_ref().map(PreparedResolver::document);
     let manifest =
         match build_audit_manifest_with_resolver(&out.config, &out.check, resolver_doc, |inputs| {
-            match &resolver_pair {
-                Some((raw, _)) => {
-                    resolve_document_in_memory(raw, &vfs, inputs, out.config.validation.strict)
-                }
+            match &session {
+                Some(session) => session.resolve(inputs, out.config.validation.strict),
                 None => ResolverRunOutput::default(),
             }
         }) {
@@ -898,7 +889,7 @@ pub fn audit_project_json(
     };
 
     let contexts_str = serde_json::to_string(&opts.contexts).unwrap_or_else(|_| "{}".to_owned());
-    let (out, vfs) = match evaluate_virtual_project(manifest_toml, files_json, &contexts_str) {
+    let (out, session) = match evaluate_virtual_project(manifest_toml, files_json, &contexts_str) {
         Ok(o) => o,
         Err(msg) => {
             return serde_json::to_string(&ProjectAuditResponse {
@@ -923,14 +914,11 @@ pub fn audit_project_json(
         .unwrap_or_default();
     }
 
-    let resolver_pair = load_vfs_resolver(&out.config, &vfs);
-    let resolver_doc = resolver_pair.as_ref().map(|(_, doc)| doc);
+    let resolver_doc = session.as_ref().map(PreparedResolver::document);
     let manifest =
         match build_audit_manifest_with_resolver(&out.config, &out.check, resolver_doc, |inputs| {
-            match &resolver_pair {
-                Some((raw, _)) => {
-                    resolve_document_in_memory(raw, &vfs, inputs, out.config.validation.strict)
-                }
+            match &session {
+                Some(session) => session.resolve(inputs, out.config.validation.strict),
                 None => ResolverRunOutput::default(),
             }
         }) {

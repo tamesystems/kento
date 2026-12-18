@@ -4,7 +4,7 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>Kento — DTCG 2025.10 Design Token Compiler</title>
-<meta name="description" content="Design tokens, locked in registration. Specification-first DTCG 2025.10 design token compiler — 21 targets, 14 color spaces, kento fix autofixer, 41–66× faster." />
+<meta name="description" content="Design tokens, locked in registration. Specification-first DTCG 2025.10 design token compiler — 21 targets, 14 color spaces, kento fix autofixer, 33–57× faster than Terrazzo." />
 <meta property="og:type" content="website" />
 <meta property="og:url" content="https://tamesystems.github.io/kento/" />
 <meta property="og:title" content="Kento — Design tokens, locked in registration." />
@@ -14,7 +14,7 @@
 <meta property="og:image:height" content="630" />
 <meta name="twitter:card" content="summary_large_image" />
 <meta name="twitter:title" content="Kento — Design tokens, locked in registration." />
-<meta name="twitter:description" content="Specification-first DTCG 2025.10 design token compiler · 21 targets · 41–66× faster." />
+<meta name="twitter:description" content="Specification-first DTCG 2025.10 design token compiler · 21 targets · 33–57× faster than Terrazzo." />
 <meta name="twitter:image" content="https://tamesystems.github.io/kento/assets/kento-og.png" />
 <link rel="icon" type="image/svg+xml" href="./assets/kento-icon.svg" />
 <style>
@@ -998,9 +998,9 @@
     <div class="container">
       <div class="section-head">
         <div>
-          <h2>41–66× faster</h2>
+          <h2>33–57× faster</h2>
           <p class="section-sub">
-            Cold CLI → CSS on Apple M3 (median of 7 runs).
+            Cold CLI → CSS on Apple M3 (median of 7 runs; WASM in Node).
           </p>
         </div>
       </div>
@@ -1011,23 +1011,23 @@
             <div class="bar-title"><strong>2,500-token Stress Corpus</strong><span>Lower is faster</span></div>
             <div class="bar-row">
               <span>Kento CLI</span>
-              <div class="bar-track"><div class="bar-fill kento" style="width:2.4%"></div></div>
-              <span>12.9ms</span>
+              <div class="bar-track"><div class="bar-fill kento" style="width:3.0%"></div></div>
+              <span>14.8ms</span>
             </div>
             <div class="bar-row">
               <span>Kento WASM</span>
-              <div class="bar-track"><div class="bar-fill wasm" style="width:4.4%"></div></div>
-              <span>23.4ms</span>
+              <div class="bar-track"><div class="bar-fill wasm" style="width:4.3%"></div></div>
+              <span>21.0ms</span>
             </div>
             <div class="bar-row">
               <span>Style Dict v4</span>
-              <div class="bar-track"><div class="bar-fill other" style="width:39.1%"></div></div>
-              <span>210.1ms</span>
+              <div class="bar-track"><div class="bar-fill other" style="width:42.6%"></div></div>
+              <span>209.5ms</span>
             </div>
             <div class="bar-row">
               <span>Terrazzo 2.11</span>
               <div class="bar-track"><div class="bar-fill other" style="width:100%"></div></div>
-              <span>536.8ms</span>
+              <span>492.0ms</span>
             </div>
           </div>
 
@@ -1035,23 +1035,23 @@
             <div class="bar-title"><strong>Shopify Polaris (67 tokens)</strong><span>Cold CLI → CSS</span></div>
             <div class="bar-row">
               <span>Kento CLI</span>
-              <div class="bar-track"><div class="bar-fill kento" style="width:1.5%"></div></div>
-              <span>2.3ms</span>
+              <div class="bar-track"><div class="bar-fill kento" style="width:1.8%"></div></div>
+              <span>2.8ms</span>
             </div>
             <div class="bar-row">
               <span>Kento WASM</span>
-              <div class="bar-track"><div class="bar-fill wasm" style="width:0.9%"></div></div>
-              <span>1.4ms</span>
+              <div class="bar-track"><div class="bar-fill wasm" style="width:0.7%"></div></div>
+              <span>1.1ms</span>
             </div>
             <div class="bar-row">
               <span>Style Dict v4</span>
-              <div class="bar-track"><div class="bar-fill other" style="width:72.9%"></div></div>
-              <span>111.4ms</span>
+              <div class="bar-track"><div class="bar-fill other" style="width:71.3%"></div></div>
+              <span>111.9ms</span>
             </div>
             <div class="bar-row">
               <span>Terrazzo 2.11</span>
               <div class="bar-track"><div class="bar-fill other" style="width:100%"></div></div>
-              <span>152.8ms</span>
+              <span>157.0ms</span>
             </div>
           </div>
         </div>
@@ -1063,6 +1063,7 @@
                 <th>Corpus</th>
                 <th class="num">Tokens</th>
                 <th class="num">Kento CLI</th>
+                <th class="num">Kento WASM</th>
                 <th class="num">Terrazzo</th>
                 <th class="num">Style Dict</th>
               </tr>
@@ -1071,35 +1072,39 @@
               <tr>
                 <td>Shopify Polaris</td>
                 <td class="num">67</td>
-                <td class="num"><strong style="color:var(--vermilion)">2.3ms</strong></td>
-                <td class="num">152.8ms</td>
-                <td class="num">111.4ms</td>
+                <td class="num"><strong style="color:var(--vermilion)">2.8ms</strong></td>
+                <td class="num">1.1ms</td>
+                <td class="num">157.0ms</td>
+                <td class="num">111.9ms</td>
               </tr>
               <tr>
                 <td>Figma SDS</td>
                 <td class="num">298</td>
-                <td class="num"><strong style="color:var(--vermilion)">3.2ms</strong></td>
-                <td class="num">193.2ms</td>
-                <td class="num">125.6ms</td>
+                <td class="num"><strong style="color:var(--vermilion)">3.6ms</strong></td>
+                <td class="num">3.9ms</td>
+                <td class="num">192.8ms</td>
+                <td class="num">124.7ms</td>
               </tr>
               <tr>
                 <td>GitHub Primer</td>
                 <td class="num">1,473</td>
-                <td class="num"><strong style="color:var(--vermilion)">17.2ms</strong></td>
+                <td class="num"><strong style="color:var(--vermilion)">18.2ms</strong></td>
+                <td class="num">32.7ms</td>
                 <td class="num">—</td>
-                <td class="num">299.3ms</td>
+                <td class="num">301.7ms</td>
               </tr>
               <tr>
                 <td>Stress Corpus</td>
                 <td class="num">2,500</td>
-                <td class="num"><strong style="color:var(--vermilion)">12.9ms</strong></td>
-                <td class="num">536.8ms</td>
-                <td class="num">210.1ms</td>
+                <td class="num"><strong style="color:var(--vermilion)">14.8ms</strong></td>
+                <td class="num">21.0ms</td>
+                <td class="num">492.0ms</td>
+                <td class="num">209.5ms</td>
               </tr>
             </tbody>
           </table>
           <p style="margin:12px 12px 6px;font-size:12px;color:var(--muted)">
-            52-file GitHub Primer (6 contexts → CSS): <strong style="color:var(--fg)">104.2ms</strong>.
+            52-file GitHub Primer (4 themes × 3 sizes → CSS): <strong style="color:var(--fg)">108.9ms</strong>.
           </p>
         </div>
       </div>
@@ -1208,7 +1213,7 @@
               <td><strong>GitHub Primer</strong></td>
               <td class="num">1,473</td>
               <td><span class="pill-warn">5 errors</span></td>
-              <td><span class="pill-ok">0 errors</span> lenient · 6 contexts</td>
+              <td><span class="pill-ok">0 errors</span> lenient · 4 themes × 3 sizes</td>
               <td class="num"><div class="corpus-actions"><a class="btn btn-sm" href="./dist/catalogs/github-primer/index.html" target="_blank" rel="noreferrer">Catalog ↗</a><button class="btn btn-sm load-brand" data-brand="brand:github-primer">Try ↑</button></div></td>
             </tr>
           </tbody>

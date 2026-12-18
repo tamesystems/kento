@@ -3,8 +3,9 @@
 pub mod document;
 
 pub use document::{
-    ResolverDocument, ResolverModifier, ResolverRunOutput, ResolverSet, SUPPORTED_RESOLVER_VERSION,
-    resolve_document_file, resolve_document_in_memory, resolve_document_str,
+    PreparedResolver, ResolverDocument, ResolverModifier, ResolverRunOutput, ResolverSet,
+    SUPPORTED_RESOLVER_VERSION, resolve_document_file, resolve_document_in_memory,
+    resolve_document_str,
 };
 
 use kento_core::role::{self, RoleFacts};
@@ -208,27 +209,38 @@ fn token_role(
     let number = matches!(token_type, Some(TokenType::Number) | None)
         .then(|| value.as_f64())
         .flatten();
-    let mut chain = vec![node];
-    while let TokenValue::Alias(target) = &chain[chain.len() - 1].value
-        && chain.len() <= MAX_RESOLUTION_DEPTH
-        && let Some(next) = graph.get(target)
-    {
-        chain.push(next);
-    }
-    let mut inherited = None;
-    let mut found = (TokenRole::Unknown, RoleSource::Fallback);
-    for link in chain.iter().rev() {
+    // Inheritance is the last precedence step. The first local decision
+    // (including an explicit unknown) terminates the whole-token alias walk.
+    let mut link = node;
+    for depth in 0..=MAX_RESOLUTION_DEPTH {
         let facts = RoleFacts {
             path: link.path.as_str(),
             token_type,
             extensions: &link.extensions,
             number,
         };
-        found = role::classify(&facts, inherited);
-        // An explicit `unknown` on the target is not inherited as a purpose either way.
-        inherited = Some(found.0);
+        let found = role::classify(&facts, None);
+        if found.1 != RoleSource::Fallback {
+            return if depth == 0 {
+                found
+            } else {
+                role::classify(
+                    &RoleFacts {
+                        path: node.path.as_str(),
+                        extensions: &node.extensions,
+                        ..facts
+                    },
+                    Some(found.0),
+                )
+            };
+        }
+        let TokenValue::Alias(target) = &link.value else {
+            break;
+        };
+        let Some(next) = graph.get(target) else { break };
+        link = next;
     }
-    found
+    (TokenRole::Unknown, RoleSource::Fallback)
 }
 
 const MAX_RESOLUTION_DEPTH: usize = 256;
@@ -270,8 +282,15 @@ impl ValueResolver<'_> {
             return None;
         }
 
+        // The root is already known. Compare recursive visits against it
+        // directly, keeping the set allocation lazy for literal tokens.
+        if depth == 0 {
+            return self.resolve_target_value(path, pointer, depth);
+        }
         let location = (path.clone(), pointer.to_owned());
-        if !self.visiting.insert(location.clone()) {
+        if (path == &self.root.path && pointer.is_empty())
+            || !self.visiting.insert(location.clone())
+        {
             self.error(
                 DiagnosticCode::CircularAlias,
                 format!(

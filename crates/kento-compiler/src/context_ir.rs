@@ -8,7 +8,8 @@
 use crate::filter;
 use kento_core::{Severity, TargetConfig, TokenGraph, TokenPath};
 use kento_resolver::{ResolvedToken, ResolverDocument, ResolverRunOutput};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::Arc;
 
 /// Upper bound on cartesian multi-axis combinations evaluated for compound override detection.
 /// Easily accommodates realistic multi-axis systems (e.g. 4 themes × 4 densities × 2 contrasts = 32)
@@ -143,6 +144,44 @@ pub enum ContextNeed {
     PrimaryAxis,
 }
 
+type AxisSlices = BTreeMap<String, BTreeMap<String, Arc<ContextSnapshot>>>;
+
+/// Every write must belong to just one axis, even if it writes the default
+/// value. The resolver has already ruled out group changes and inheritance.
+/// A token reads its own definition and the transitive `alias_chain` (including
+/// property pointers and composite references). If that trace touches only A,
+/// varying B cannot change the trace: the first differing read would have to
+/// be a B write already on the trace. Check every slice because A can reroute
+/// an alias. Requiring monotone keys also makes CSS name membership a union.
+fn independent(slices: &AxisSlices, baseline: &ContextSnapshot) -> bool {
+    let mut owners = HashMap::new();
+    for (axis, values) in slices {
+        for snap in values.values() {
+            let Some(origins) = snap.context_origins.get(axis) else {
+                return false;
+            };
+            for path in origins.keys() {
+                if owners.insert(path, axis).is_some_and(|prior| prior != axis) {
+                    return false;
+                }
+            }
+        }
+    }
+    slices.values().flat_map(BTreeMap::values).all(|snap| {
+        baseline
+            .resolved
+            .keys()
+            .all(|path| snap.resolved.contains_key(path))
+            && snap.resolved.values().all(|token| {
+                let mut reads = std::iter::once(&token.path)
+                    .chain(&token.alias_chain)
+                    .filter_map(|p| owners.get(p));
+                let first = reads.next();
+                reads.all(|axis| Some(axis) == first)
+            })
+    })
+}
+
 /// Unified multi-axis resolved Intermediate Representation (IR).
 #[derive(Debug, Clone)]
 pub struct MultiAxisIR {
@@ -151,10 +190,10 @@ pub struct MultiAxisIR {
     /// Complete baseline modifier assignment (defaults merged with explicit overrides).
     pub baseline_inputs: BTreeMap<String, String>,
     /// Resolved snapshot at `baseline_inputs`.
-    pub baseline: ContextSnapshot,
+    pub baseline: Arc<ContextSnapshot>,
     /// Single-axis slices: `axis_name -> context_value -> ContextSnapshot`
     /// (varying that single axis while holding all other axes at baseline).
-    pub axis_slices: BTreeMap<String, BTreeMap<String, ContextSnapshot>>,
+    pub axis_slices: AxisSlices,
     /// Multi-axis combinations where at least 2 axes differ from baseline.
     pub combinations: Vec<ContextSnapshot>,
     /// Slices and combinations that failed to resolve (and are therefore absent above).
@@ -165,12 +204,24 @@ impl MultiAxisIR {
     /// Builds a [`MultiAxisIR`] from a parsed [`ResolverDocument`], a baseline [`ContextSnapshot`],
     /// and a pure resolver closure (filesystem or in-memory VFS).
     #[must_use]
-    #[allow(clippy::too_many_lines)]
     pub fn build(
         doc: &ResolverDocument,
         base_contexts: &BTreeMap<String, String>,
         baseline: ContextSnapshot,
         resolve: &impl Fn(&BTreeMap<String, String>) -> ResolverRunOutput,
+    ) -> Self {
+        Self::build_for_targets(doc, base_contexts, baseline, resolve, None)
+    }
+
+    /// Only delta emitters can omit independent runs. Public IR and audit
+    /// consumers enumerate actual snapshots, so they always take the full product.
+    #[allow(clippy::too_many_lines)]
+    pub(crate) fn build_for_targets(
+        doc: &ResolverDocument,
+        base_contexts: &BTreeMap<String, String>,
+        baseline: ContextSnapshot,
+        resolve: &impl Fn(&BTreeMap<String, String>) -> ResolverRunOutput,
+        mut omitted: Option<&mut Vec<BTreeMap<String, String>>>,
     ) -> Self {
         let mut axes = Vec::new();
         let mut baseline_inputs = base_contexts.clone();
@@ -212,9 +263,20 @@ impl MultiAxisIR {
         let mut baseline = baseline;
         baseline.inputs.clone_from(&baseline_inputs);
 
+        let baseline = Arc::new(baseline);
+        // Each default must occur in a real run, alongside another axis's variation.
+        let mut overlays = omitted.is_some()
+            && axes.len() == 2
+            && axes.iter().all(|a| {
+                a.values.len() > 1
+                    && !a.default_value.is_empty()
+                    && !a.name.contains(['=', ','])
+                    && a.values.iter().all(|v| !v.contains(','))
+            });
+
         // Resolve single-axis slices (reusing baseline for each axis's default value).
         let mut failed = Vec::new();
-        let mut axis_slices: BTreeMap<String, BTreeMap<String, ContextSnapshot>> = BTreeMap::new();
+        let mut axis_slices: AxisSlices = BTreeMap::new();
         for axis in &axes {
             let mut slices = BTreeMap::new();
             for val in &axis.values {
@@ -225,17 +287,18 @@ impl MultiAxisIR {
                 let mut inputs = baseline_inputs.clone();
                 inputs.insert(axis.name.clone(), val.clone());
                 let run = resolve(&inputs);
+                overlays &= run.token_overlays;
                 if let Some(failure) = ContextFailure::from_run(&inputs, &baseline_inputs, &run) {
                     failed.push(failure);
                 } else {
                     slices.insert(
                         val.clone(),
-                        ContextSnapshot {
+                        Arc::new(ContextSnapshot {
                             inputs,
                             graph: run.graph,
                             resolved: run.resolution.tokens,
                             context_origins: run.context_origins,
-                        },
+                        }),
                     );
                 }
             }
@@ -264,6 +327,7 @@ impl MultiAxisIR {
                     cartesian = next;
                 }
 
+                let skip = overlays && failed.is_empty() && independent(&axis_slices, &baseline);
                 for combo_inputs in cartesian {
                     let diff_axes = axes
                         .iter()
@@ -273,6 +337,10 @@ impl MultiAxisIR {
                         })
                         .count();
                     if diff_axes < 2 {
+                        continue;
+                    }
+                    if skip && let Some(labels) = &mut omitted {
+                        labels.push(combo_inputs);
                         continue;
                     }
                     let run = resolve(&combo_inputs);
@@ -334,7 +402,7 @@ impl MultiAxisIR {
         Self {
             axes: self.axes.clone(),
             baseline_inputs: self.baseline_inputs.clone(),
-            baseline: filter_snap(&self.baseline),
+            baseline: Arc::new(filter_snap(&self.baseline)),
             axis_slices: self
                 .axis_slices
                 .iter()
@@ -343,7 +411,7 @@ impl MultiAxisIR {
                         axis.clone(),
                         slices
                             .iter()
-                            .map(|(val, snap)| (val.clone(), filter_snap(snap)))
+                            .map(|(val, snap)| (val.clone(), Arc::new(filter_snap(snap))))
                             .collect(),
                     )
                 })
@@ -377,7 +445,7 @@ impl MultiAxisIR {
         Self {
             axes: self.axes.clone(),
             baseline_inputs: self.baseline_inputs.clone(),
-            baseline: restrict_snap(&self.baseline),
+            baseline: Arc::new(restrict_snap(&self.baseline)),
             axis_slices: self
                 .axis_slices
                 .iter()
@@ -386,7 +454,7 @@ impl MultiAxisIR {
                         axis.clone(),
                         slices
                             .iter()
-                            .map(|(val, snap)| (val.clone(), restrict_snap(snap)))
+                            .map(|(val, snap)| (val.clone(), Arc::new(restrict_snap(snap))))
                             .collect(),
                     )
                 })
@@ -442,8 +510,13 @@ impl MultiAxisIR {
 
     /// Returns all snapshots (baseline, single-axis slices, and compound combinations).
     pub fn all_snapshots(&self) -> impl Iterator<Item = &ContextSnapshot> {
-        std::iter::once(&self.baseline)
-            .chain(self.axis_slices.values().flat_map(BTreeMap::values))
+        std::iter::once(self.baseline.as_ref())
+            .chain(
+                self.axis_slices
+                    .values()
+                    .flat_map(BTreeMap::values)
+                    .map(Arc::as_ref),
+            )
             .chain(self.combinations.iter())
     }
 

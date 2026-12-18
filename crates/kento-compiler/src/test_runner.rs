@@ -61,13 +61,18 @@ pub fn run_project_tests(
     base_dir: &Path,
     explicit_contexts: &BTreeMap<String, String>,
 ) -> Result<TestReport, CompileError> {
-    let resolver_doc = config.project.resolver.as_ref().and_then(|rel| {
-        let path = base_dir.join(rel);
-        ResolverDocument::load(&path).ok()
-    });
-    run_project_tests_with_resolver(config, resolver_doc.as_ref(), explicit_contexts, |ctx| {
-        check_project(config, base_dir, ctx)
-    })
+    let session = crate::load_target_resolver(config, base_dir);
+    run_project_tests_with_resolver(
+        config,
+        session
+            .as_ref()
+            .map(kento_resolver::PreparedResolver::document),
+        explicit_contexts,
+        |ctx| match &session {
+            Some(session) => Ok(session.resolve(ctx, config.validation.strict).into()),
+            None => check_project(config, base_dir, ctx),
+        },
+    )
 }
 
 /// Runs all declarative `[tests]` assertions against an abstract context resolver closure

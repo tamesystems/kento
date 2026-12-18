@@ -386,41 +386,44 @@ fn without_step(word: &str) -> &str {
 /// never substrings, keeps `blurple`, `misleading` and `alphabet` from matching.
 #[must_use]
 pub fn segment_names(segments: &[Vec<String>], index: usize, keys: &[&str]) -> bool {
-    let named = named_words(&segments[index]);
-    let spells = |start: usize, end: usize| keys.contains(&named[start..end].concat().as_str());
-    let tail_matches = (0..named.len()).any(|start| spells(start, named.len()));
-    let compound_matches =
-        (0..named.len()).any(|start| (start + 2..named.len()).any(|end| spells(start, end)));
-    if tail_matches || compound_matches {
-        return true;
-    }
-    // With the previous segment: a compound again, so it may be followed by more words.
-    index > 0 && {
-        let head = segments[index - 1].concat();
-        (1..=named.len())
-            .any(|end| keys.contains(&format!("{head}{}", named[..end].concat()).as_str()))
-    }
-}
-
-/// `words` without trailing scale steps, whether separate (`radius-2`) or attached to the
-/// last word (`radius2`), unless nothing else is left.
-fn named_words(words: &[String]) -> Vec<&str> {
-    let steps = words
+    let words = &segments[index];
+    let len = words
         .iter()
-        .rev()
-        .take_while(|word| word.chars().all(|ch| ch.is_ascii_digit()))
-        .count();
-    if steps == words.len() {
-        return words.iter().map(String::as_str).collect();
-    }
-    let mut named: Vec<&str> = words[..words.len() - steps]
-        .iter()
-        .map(String::as_str)
-        .collect();
-    if let Some(last) = named.last_mut() {
-        *last = without_step(last);
-    }
-    named
+        .rposition(|word| !word.chars().all(|ch| ch.is_ascii_digit()))
+        .map_or(words.len(), |i| i + 1);
+    // Compare slices directly. The same segment is tested against several
+    // role vocabularies, so allocating each candidate spelling is costly.
+    let spells = |start: usize, end: usize, previous: bool| {
+        let head = if previous {
+            &segments[index - 1][..]
+        } else {
+            &[]
+        };
+        keys.iter().any(|key| {
+            let mut rest = *key;
+            for word in head {
+                let Some(tail) = rest.strip_prefix(word) else {
+                    return false;
+                };
+                rest = tail;
+            }
+            for (i, word) in words[start..end].iter().enumerate() {
+                let part = if start + i + 1 == len {
+                    without_step(word)
+                } else {
+                    word
+                };
+                let Some(tail) = rest.strip_prefix(part) else {
+                    return false;
+                };
+                rest = tail;
+            }
+            rest.is_empty()
+        })
+    };
+    (0..len).any(|start| {
+        spells(start, len, false) || (start + 2..len).any(|end| spells(start, end, false))
+    }) || (index > 0 && (1..=len).any(|end| spells(0, end, true)))
 }
 
 /// The purpose of a `dimension` from whole path words.

@@ -122,13 +122,14 @@ use kento_core::{
     Config, Diagnostic, FontFamilyValue, Severity, StrokeStyleValue, TargetConfig, TokenGraph,
     TokenPath, TokenValue, TypedValue,
 };
-use kento_parser::{merge_token_documents, parse_value_into};
+use kento_parser::{extends::TokenDocument, parse_value_into};
 use kento_plugin::{GenerateContext, GeneratedFile, Generator, PluginError};
 use kento_resolver::{
-    ResolutionResult, ResolvedToken, ResolverDocument, ResolverRunOutput, resolve_document_file,
-    resolve_graph,
+    PreparedResolver, ResolutionResult, ResolvedToken, ResolverDocument, ResolverRunOutput,
+    resolve_document_file, resolve_graph,
 };
-use serde_json::{Map, Value};
+use serde_json::Value;
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -189,6 +190,19 @@ pub struct CheckOutput {
     pub context_origins: BTreeMap<String, BTreeMap<TokenPath, String>>,
 }
 
+impl From<ResolverRunOutput> for CheckOutput {
+    fn from(run: ResolverRunOutput) -> Self {
+        Self {
+            loaded_files: run.loaded_files,
+            active_contexts: run.active_contexts,
+            graph: run.graph,
+            resolved: run.resolution.tokens,
+            diagnostics: run.diagnostics,
+            context_origins: run.context_origins,
+        }
+    }
+}
+
 impl CheckOutput {
     #[must_use]
     pub fn error_count(&self) -> usize {
@@ -233,15 +247,7 @@ pub fn load_snapshot(
     }
 
     if file_name.ends_with(".resolver.json") {
-        let run = resolve_document_file(path, contexts, strict);
-        return Ok(CheckOutput {
-            loaded_files: run.loaded_files,
-            active_contexts: run.active_contexts,
-            graph: run.graph,
-            resolved: run.resolution.tokens,
-            diagnostics: run.diagnostics,
-            context_origins: run.context_origins,
-        });
+        return Ok(resolve_document_file(path, contexts, strict).into());
     }
 
     let raw = std::fs::read_to_string(path).map_err(|source| CompileError::ReadSource {
@@ -292,17 +298,10 @@ pub fn check_project(
     base_dir: &Path,
     contexts: &BTreeMap<String, String>,
 ) -> Result<CheckOutput, CompileError> {
-    if let Some(resolver_rel) = &config.project.resolver {
-        let resolver_path = base_dir.join(resolver_rel);
-        let run = resolve_document_file(&resolver_path, contexts, config.validation.strict);
-        return Ok(CheckOutput {
-            loaded_files: run.loaded_files,
-            active_contexts: run.active_contexts,
-            graph: run.graph,
-            resolved: run.resolution.tokens,
-            diagnostics: run.diagnostics,
-            context_origins: run.context_origins,
-        });
+    if let Some(rel) = &config.project.resolver {
+        return Ok(
+            resolve_document_file(&base_dir.join(rel), contexts, config.validation.strict).into(),
+        );
     }
 
     if config.project.sources.is_empty() {
@@ -311,7 +310,7 @@ pub fn check_project(
 
     let mut graph = TokenGraph::new();
     let mut diagnostics = Vec::new();
-    let mut merged = Value::Object(Map::new());
+    let mut merged = TokenDocument::default();
     let mut last_source = None;
 
     for rel_path in &config.project.sources {
@@ -322,7 +321,7 @@ pub fn check_project(
                 source,
             })?;
         match serde_json::from_str::<Value>(&raw) {
-            Ok(val) => merge_token_documents(&mut merged, &val),
+            Ok(val) => merged.merge_owned(val),
             Err(err) => diagnostics.push(
                 Diagnostic::error(
                     kento_core::DiagnosticCode::InvalidJson,
@@ -334,12 +333,7 @@ pub fn check_project(
         last_source = Some(full_path);
     }
 
-    parse_value_into(
-        &mut merged,
-        last_source.as_deref(),
-        &mut graph,
-        &mut diagnostics,
-    );
+    kento_parser::parse_merged_into(merged, last_source.as_deref(), &mut graph, &mut diagnostics);
 
     if !config.validation.strict {
         for diag in &mut diagnostics {
@@ -399,10 +393,10 @@ pub fn build_audit_manifest(
     check: &CheckOutput,
     base_dir: &Path,
 ) -> Result<AuditManifest, CompileError> {
-    let resolver_pair = load_target_resolver(config, base_dir);
-    let resolver_doc = resolver_pair.as_ref().map(|(_, doc)| doc);
-    build_audit_manifest_with_resolver(config, check, resolver_doc, |inputs| match &resolver_pair {
-        Some((path, _)) => resolve_document_file(path, inputs, config.validation.strict),
+    let session = load_target_resolver(config, base_dir);
+    let resolver_doc = session.as_ref().map(PreparedResolver::document);
+    build_audit_manifest_with_resolver(config, check, resolver_doc, |inputs| match &session {
+        Some(session) => session.resolve(inputs, config.validation.strict),
         None => ResolverRunOutput::default(),
     })
 }
@@ -727,14 +721,29 @@ pub fn build_targets(
     check: &CheckOutput,
     base_dir: &Path,
 ) -> Result<BuildOutput, CompileError> {
-    let resolver_pair = load_target_resolver(config, base_dir);
-    let resolver_doc = resolver_pair.as_ref().map(|(_, doc)| doc);
-    build_targets_with_resolver(config, check, Some(base_dir), resolver_doc, |inputs| {
-        match &resolver_pair {
-            Some((path, _)) => resolve_document_file(path, inputs, config.validation.strict),
+    let session = load_target_resolver(config, base_dir);
+    build_prepared_targets(config, check, Some(base_dir), session.as_ref())
+}
+
+/// Builds with the same resolver session that produced the checked baseline.
+pub fn build_prepared_targets(
+    config: &Config,
+    check: &CheckOutput,
+    base_dir: Option<&Path>,
+    session: Option<&PreparedResolver<'_>>,
+) -> Result<BuildOutput, CompileError> {
+    let resolver_doc = session.map(PreparedResolver::document);
+    check_collisions(run_targets(
+        config,
+        check,
+        base_dir,
+        resolver_doc,
+        &|inputs| match session {
+            Some(session) => session.resolve(inputs, config.validation.strict),
             None => ResolverRunOutput::default(),
-        }
-    })
+        },
+        RunMode::Prepared,
+    )?)
 }
 
 /// Runs all configured target generators using an abstract resolver closure (shared between
@@ -764,7 +773,19 @@ pub fn build_targets_with_resolver(
     resolver_doc: Option<&ResolverDocument>,
     resolve: impl Fn(&BTreeMap<String, String>) -> ResolverRunOutput,
 ) -> Result<BuildOutput, CompileError> {
-    let out = run_targets(config, check, base_dir, resolver_doc, &resolve, false)?;
+    check_collisions(run_targets(
+        config,
+        check,
+        base_dir,
+        resolver_doc,
+        &resolve,
+        RunMode::Exhaustive {
+            tolerate_failures: false,
+        },
+    )?)
+}
+
+fn check_collisions(out: BuildOutput) -> Result<BuildOutput, CompileError> {
     let collisions = out.ledger.check();
     if collisions.is_empty() {
         Ok(out)
@@ -840,7 +861,9 @@ pub fn stylesheet_ledger_with_resolver(
         None,
         resolver_doc,
         &resolve,
-        tolerate_failed_contexts,
+        RunMode::Exhaustive {
+            tolerate_failures: tolerate_failed_contexts,
+        },
     )
     .map(|out| out.ledger)
 }
@@ -856,14 +879,14 @@ pub fn stylesheet_ledger(
     prefix_override: Option<&str>,
     tolerate_failed_contexts: bool,
 ) -> Result<EmitLedger, CompileError> {
-    let resolver_pair = load_target_resolver(config, base_dir);
-    let resolver_doc = resolver_pair.as_ref().map(|(_, doc)| doc);
+    let session = load_target_resolver(config, base_dir);
+    let resolver_doc = session.as_ref().map(PreparedResolver::document);
     stylesheet_ledger_with_resolver(
         config,
         check,
         resolver_doc,
-        |inputs| match &resolver_pair {
-            Some((path, _)) => resolve_document_file(path, inputs, config.validation.strict),
+        |inputs| match &session {
+            Some(session) => session.resolve(inputs, config.validation.strict),
             None => ResolverRunOutput::default(),
         },
         prefix_override,
@@ -952,19 +975,27 @@ struct TargetRun<'a> {
     id: &'a str,
     group: Option<String>,
     target: TargetConfig,
-    tokens: BTreeMap<TokenPath, ResolvedToken>,
+    tokens: Cow<'a, BTreeMap<TokenPath, ResolvedToken>>,
 }
 
 /// The multi-context IR for one run, built on demand so only one run's IR is alive at a time
 /// (every snapshot clones its graph). The per-target filter is kept across a target's groups.
-fn run_ir<'a>(
-    shared: Option<&MultiAxisIR>,
+fn run_ir<'a, 'ir>(
+    shared: Option<&'ir MultiAxisIR>,
     cache: &mut Option<(&'a str, MultiAxisIR)>,
     run: &TargetRun<'a>,
-) -> Option<MultiAxisIR> {
+) -> Option<Cow<'ir, MultiAxisIR>> {
     let shared = shared.filter(|_| run.target.contexts)?;
+    if run.target.include.is_empty() && run.target.exclude.is_empty() {
+        return Some(match &run.group {
+            None => Cow::Borrowed(shared),
+            Some(group) => {
+                Cow::Owned(shared.restrict_where(|path| filter::top_level_group(path) == group))
+            }
+        });
+    }
     if run.group.is_none() {
-        return Some(shared.filter_for_target(&run.target));
+        return Some(Cow::Owned(shared.filter_for_target(&run.target)));
     }
     if cache.as_ref().is_none_or(|(id, _)| *id != run.id) {
         *cache = Some((run.id, shared.filter_for_target(&run.target)));
@@ -974,7 +1005,7 @@ fn run_ir<'a>(
     let group = run.group.as_deref()?;
     cache
         .as_ref()
-        .map(|(_, ir)| ir.restrict_where(|path| filter::top_level_group(path) == group))
+        .map(|(_, ir)| Cow::Owned(ir.restrict_where(|path| filter::top_level_group(path) == group)))
 }
 
 /// Whether `target`'s generator reads any context besides the build's own: from the shared
@@ -1018,7 +1049,7 @@ fn snapshots_read(ir: &MultiAxisIR, need: ContextNeed) -> impl Iterator<Item = &
         .axis_slices
         .iter()
         .filter(move |(axis, _)| need != ContextNeed::PrimaryAxis || Some(*axis) == primary)
-        .flat_map(|(_, slices)| slices.values());
+        .flat_map(|(_, slices)| slices.values().map(std::sync::Arc::as_ref));
     let combinations = ir
         .combinations
         .iter()
@@ -1152,6 +1183,14 @@ fn tokens_without_a_group_file(
     (stranded, failures.into_inner())
 }
 
+// An arbitrary resolver closure may fail on a combination even if its
+// single-axis runs look independent. Only a prepared build can prove otherwise.
+#[derive(Clone, Copy)]
+pub(crate) enum RunMode {
+    Prepared,
+    Exhaustive { tolerate_failures: bool },
+}
+
 #[allow(clippy::too_many_lines)]
 pub(crate) fn run_targets(
     config: &Config,
@@ -1159,8 +1198,20 @@ pub(crate) fn run_targets(
     base_dir: Option<&Path>,
     resolver_doc: Option<&ResolverDocument>,
     resolve: &impl Fn(&BTreeMap<String, String>) -> ResolverRunOutput,
-    tolerate_failed_contexts: bool,
+    mode: RunMode,
 ) -> Result<BuildOutput, CompileError> {
+    let mut omitted = Vec::new();
+    let delta_only = matches!(mode, RunMode::Prepared)
+        && check.error_count() == 0
+        && config.targets.values().filter(|t| t.contexts).all(|t| {
+            matches!(
+                t.plugin.as_str(),
+                "css" | "typescript" | "react-native" | "react-native-stylesheet"
+            ) && !t.light_dark
+                && !t.split_by_group
+                && t.include.is_empty()
+                && t.exclude.is_empty()
+        });
     let needs_contexts = config.targets.values().any(|t| t.contexts);
     let shared_ir = if needs_contexts && let Some(doc) = resolver_doc {
         let baseline = ContextSnapshot {
@@ -1169,7 +1220,13 @@ pub(crate) fn run_targets(
             resolved: check.resolved.clone(),
             context_origins: check.context_origins.clone(),
         };
-        let ir = MultiAxisIR::build(doc, &check.active_contexts, baseline, &resolve);
+        let ir = MultiAxisIR::build_for_targets(
+            doc,
+            &check.active_contexts,
+            baseline,
+            &resolve,
+            delta_only.then_some(&mut omitted),
+        );
         if ir.axes.is_empty() { None } else { Some(ir) }
     } else {
         None
@@ -1182,7 +1239,11 @@ pub(crate) fn run_targets(
             resolved_target.output = dir.join(&target.output);
         }
 
-        let filtered = filter::filter_resolved(&check.resolved, &resolved_target);
+        let filtered = if resolved_target.include.is_empty() && resolved_target.exclude.is_empty() {
+            Cow::Borrowed(&check.resolved)
+        } else {
+            Cow::Owned(filter::filter_resolved(&check.resolved, &resolved_target))
+        };
 
         if resolved_target.split_by_group {
             let ext = fallback_ext_for_plugin(&resolved_target.plugin);
@@ -1194,7 +1255,7 @@ pub(crate) fn run_targets(
                     id,
                     group: Some(group),
                     target: group_target,
-                    tokens: group_tokens,
+                    tokens: Cow::Owned(group_tokens),
                 });
             }
         } else {
@@ -1290,10 +1351,25 @@ pub(crate) fn run_targets(
                 base_dir,
                 &ctx,
                 resolver_doc,
-                ir.as_ref(),
+                ir.as_deref(),
                 &group_resolve,
                 None,
             )?));
+            if !omitted.is_empty()
+                && run.target.plugin == "css"
+                && let Some(ir) = ir.as_deref()
+            {
+                // CSS records each rendered key even when no compound block
+                // survives the diff. Names depend only on path and target.
+                for inputs in &omitted {
+                    let labels = ir
+                        .axes
+                        .iter()
+                        .map(|axis| format!("{}={}", axis.name, inputs[&axis.name]))
+                        .collect::<Vec<_>>();
+                    ledger::record_css_union(&labels);
+                }
+            }
             // What a generator resolved itself is what it consumed, except where its need was
             // already taken from the shared IR (Lit resolves every run before picking a branch).
             let resolved_itself = seen_failures.take();
@@ -1370,7 +1446,13 @@ pub(crate) fn run_targets(
             stranded.into_values().collect(),
         )));
     }
-    if !tolerate_failed_contexts && !failed_contexts.is_empty() {
+    if !matches!(
+        mode,
+        RunMode::Exhaustive {
+            tolerate_failures: true
+        }
+    ) && !failed_contexts.is_empty()
+    {
         return Err(CompileError::ContextResolution(ContextFailureReport(
             failed_contexts.into_values().collect(),
         )));
@@ -1391,7 +1473,7 @@ pub(crate) fn run_targets(
                 base_dir,
                 &ctx,
                 resolver_doc,
-                ir.as_ref(),
+                ir.as_deref(),
                 resolve,
                 Some(&ledger),
             )?);
@@ -1927,7 +2009,12 @@ fn stylesheet_ir(
         resolved: base_ctx.resolved.clone(),
         context_origins: BTreeMap::new(),
     };
-    MultiAxisIR::build(doc, base_contexts, baseline, resolve).filter_for_target(base_ctx.target)
+    let ir = MultiAxisIR::build(doc, base_contexts, baseline, resolve);
+    if base_ctx.target.include.is_empty() && base_ctx.target.exclude.is_empty() {
+        ir
+    } else {
+        ir.filter_for_target(base_ctx.target)
+    }
 }
 
 /// Generates CSS or Tailwind directly from a pre-filtered [`MultiAxisIR`].
@@ -1964,19 +2051,22 @@ pub(crate) fn context_stylesheet_from_ir(
         return stylesheet_file(base_ctx, ld_css);
     }
 
-    let (mut contents, entries) = if base_ctx.target.plugin == "css" {
+    let (mut contents, base_entries, entries) = if base_ctx.target.plugin == "css" {
+        let selector = base_ctx.target.base_selector.as_deref().unwrap_or(":root");
+        let (css, base) = render_css_and_entries(base_ctx, selector);
         (
-            render_css(base_ctx),
+            css,
+            base,
             render_css_entries as fn(&GenerateContext<'_>) -> BTreeMap<String, String>,
         )
     } else {
         (
             tailwind::render_tailwind(base_ctx),
+            tailwind::render_tailwind_entries(base_ctx),
             tailwind::render_tailwind_entries
                 as fn(&GenerateContext<'_>) -> BTreeMap<String, String>,
         )
     };
-    let base_entries = entries(base_ctx);
 
     // Emit independent per-axis selector blocks (no combinatorial explosion when axes are orthogonal).
     let mut axis_entries_map: BTreeMap<(String, String), BTreeMap<String, String>> =
@@ -2095,10 +2185,11 @@ pub(crate) fn context_stylesheet_from_ir(
     stylesheet_file(base_ctx, contents)
 }
 
-fn load_target_resolver(config: &Config, base_dir: &Path) -> Option<(PathBuf, ResolverDocument)> {
+#[must_use]
+pub fn load_target_resolver(config: &Config, base_dir: &Path) -> Option<PreparedResolver<'static>> {
     config.project.resolver.as_ref().and_then(|rel| {
         let path = base_dir.join(rel);
-        ResolverDocument::load(&path).ok().map(|doc| (path, doc))
+        PreparedResolver::file(&path).ok()
     })
 }
 
@@ -2630,6 +2721,13 @@ fn render_css(ctx: &GenerateContext<'_>) -> String {
 /// including optional `@property` registrations, wide-gamut `@supports`, and `@media (forced-colors: active)`.
 #[must_use]
 pub fn render_css_with_selector(ctx: &GenerateContext<'_>, base_selector: &str) -> String {
+    render_css_and_entries(ctx, base_selector).0
+}
+
+fn render_css_and_entries(
+    ctx: &GenerateContext<'_>,
+    base_selector: &str,
+) -> (String, BTreeMap<String, String>) {
     let mut buf = String::from("/* Generated by Kento — do not edit manually */\n");
 
     if ctx.target.register_properties {
@@ -2637,7 +2735,8 @@ pub fn render_css_with_selector(ctx: &GenerateContext<'_>, base_selector: &str) 
     }
 
     let _ = writeln!(buf, "{base_selector} {{");
-    for (var_name, css_val) in render_css_entries(ctx) {
+    let entries = render_css_entries(ctx);
+    for (var_name, css_val) in &entries {
         let _ = writeln!(buf, "  {var_name}: {css_val};");
     }
     buf.push_str("}\n");
@@ -2653,7 +2752,7 @@ pub fn render_css_with_selector(ctx: &GenerateContext<'_>, base_selector: &str) 
         write_forced_colors_block(&mut buf, ctx, base_selector);
     }
 
-    buf
+    (buf, entries)
 }
 
 fn write_css_property_registrations(buf: &mut String, ctx: &GenerateContext<'_>) {

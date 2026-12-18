@@ -55,6 +55,58 @@ pub fn merge_token_documents_checked(base: &mut Value, overlay: &Value) -> Resul
     Ok(())
 }
 
+/// A merge accumulator whose depth has already been checked. Merging at
+/// matching keys cannot produce a path deeper than either input, so only
+/// the incoming layer needs a scan, even for a long sequence of files.
+#[derive(Clone)]
+pub struct TokenDocument(Value);
+
+impl Default for TokenDocument {
+    fn default() -> Self {
+        Self(Value::Object(serde_json::Map::new()))
+    }
+}
+
+impl TokenDocument {
+    pub fn merge(&mut self, layer: &Value) -> Result<(), Diagnostic> {
+        if exceeds_json_depth(layer) {
+            return Err(Diagnostic::error(
+                DiagnosticCode::InvalidJson,
+                "token document merge exceeds the maximum JSON nesting depth",
+            ));
+        }
+        merge(&mut self.0, layer);
+        Ok(())
+    }
+
+    /// Like `merge_token_documents`, ignoring over-depth inputs. Take
+    /// ownership of the first file so single-source projects need no copy.
+    pub fn merge_owned(&mut self, layer: Value) {
+        if self.0.as_object().is_some_and(serde_json::Map::is_empty) {
+            if !exceeds_json_depth(&layer) {
+                self.0 = layer;
+            }
+        } else {
+            let _ = self.merge(&layer);
+        }
+    }
+
+    #[must_use]
+    pub fn has_group_extends(&self) -> bool {
+        has_group_extends(&self.0)
+    }
+
+    #[must_use]
+    pub fn value(&self) -> &Value {
+        &self.0
+    }
+
+    #[must_use]
+    pub fn into_value(self) -> Value {
+        self.0
+    }
+}
+
 fn merge(base: &mut Value, overlay: &Value) {
     match (base, overlay) {
         (Value::Object(base_map), Value::Object(over_map))
@@ -121,14 +173,26 @@ pub fn expansion_count() -> usize {
     EXPANSIONS.with(std::cell::Cell::get)
 }
 
+/// Whether expansion could visit a group with an inheritance directive.
+#[must_use]
+fn has_group_extends(value: &Value) -> bool {
+    value.as_object().is_some_and(|group| {
+        !group.contains_key("$value")
+            && (group.contains_key("$extends")
+                || group
+                    .iter()
+                    .any(|(key, child)| !key.starts_with('$') && has_group_extends(child)))
+    })
+}
+
 fn expand(
     root: &mut Value,
     source: Option<&Path>,
     diagnostics: &mut Vec<Diagnostic>,
     trace: Option<&mut Vec<InheritedToken>>,
 ) {
-    EXPANSIONS.with(|count| count.set(count.get() + 1));
     if exceeds_json_depth(root) {
+        EXPANSIONS.with(|count| count.set(count.get() + 1));
         let mut diagnostic = Diagnostic::error(
             DiagnosticCode::InvalidJson,
             "token document exceeds the maximum JSON nesting depth",
@@ -138,6 +202,22 @@ fn expand(
         }
         diagnostics.push(diagnostic);
         return;
+    }
+
+    expand_bounded(root, source, diagnostics, trace);
+}
+
+/// The parser has checked the input depth already. Only expansion can
+/// increase it, so report whether the caller needs to check again.
+pub(crate) fn expand_bounded(
+    root: &mut Value,
+    source: Option<&Path>,
+    diagnostics: &mut Vec<Diagnostic>,
+    trace: Option<&mut Vec<InheritedToken>>,
+) -> bool {
+    EXPANSIONS.with(|count| count.set(count.get() + 1));
+    if !has_group_extends(root) {
+        return false;
     }
 
     let snapshot = root.clone();
@@ -151,6 +231,7 @@ fn expand(
         inheriting: 0,
     };
     expansion.expand(root, "", "");
+    true
 }
 
 struct GroupExpansion<'a> {

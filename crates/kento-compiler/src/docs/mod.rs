@@ -380,8 +380,17 @@ impl SnippetIndex {
         };
         let no_resolver =
             |_: &BTreeMap<String, String>| kento_resolver::ResolverRunOutput::default();
-        let ledger = crate::run_targets(&config, &check, None, None, &no_resolver, true)
-            .map_or_else(|_| EmitLedger::default(), |out| out.ledger);
+        let ledger = crate::run_targets(
+            &config,
+            &check,
+            None,
+            None,
+            &no_resolver,
+            crate::RunMode::Exhaustive {
+                tolerate_failures: true,
+            },
+        )
+        .map_or_else(|_| EmitLedger::default(), |out| out.ledger);
         Self::from_ledger(&ledger, true)
     }
 

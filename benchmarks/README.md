@@ -10,14 +10,14 @@ Reproducible head-to-head benchmark comparing **Kento** (native Rust CLI & `@tam
 
 | Corpus | Tokens | Kento CLI (Rust) | Kento WASM (Node) | Terrazzo CLI `2.11.0` | Style Dictionary `4.4.0` | Kento vs Terrazzo | Kento vs Style Dictionary |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| **Shopify Polaris** | 67 | **2.3ms** | 1.4ms | 152.8ms | 111.4ms | **66.6×** | **48.6×** |
-| **Figma SDS (fixed)** | 298 | **3.2ms** | 4.2ms | 193.2ms | 125.6ms | **60.0×** | **39.0×** |
-| **GitHub Primer** | 1,473 | **17.2ms** | 35.5ms | failed on upstream `custom-string` | 299.3ms | — | **17.4×** |
-| **Stress Corpus (2,500)** | 2,500 | **12.9ms** | 23.4ms | 536.8ms | 210.1ms | **41.5×** | **16.3×** |
+| **Shopify Polaris** | 67 | **2.8ms** | 1.1ms | 157.0ms | 111.9ms | 56.9× | 40.6× |
+| **Figma SDS (fixed)** | 298 | **3.6ms** | 3.9ms | 192.8ms | 124.7ms | 54.1× | 35.0× |
+| **GitHub Primer** | 1,473 | **18.2ms** | 32.7ms | build failed | 301.7ms | — | 16.6× |
+| **Stress Corpus (2,500)** | 2,500 | **14.8ms** | 21.0ms | 492.0ms | 209.5ms | 33.3× | 14.2× |
 
-Multi-context **52-file GitHub Primer** (resolving all 6 `theme` + `size` contexts into a single multi-theme CSS bundle): **104.2ms** cold-to-disk with Kento CLI.
+Multi-context **52-file GitHub Primer** (4 themes × 3 sizes in one CSS bundle) took **108.9ms** from cold CLI start to disk write.
 
-> **Fairness note:** CLI wall-clock timings include Node.js startup overhead for Terrazzo and Style Dictionary (which is also what developers experience in CI, git hooks, and `npm run build`). For in-process JS embedding without CLI spawn overhead, Kento WASM (`@tamesystems/kento/node`) compiles the 2,500-token corpus in **23.4ms**.
+> **Fairness note:** CLI wall-clock timings include Node.js startup overhead for Terrazzo and Style Dictionary (which is also what developers experience in CI, git hooks, and `npm run build`). For in-process JS embedding without CLI spawn overhead, Kento WASM (`@tamesystems/kento/node`) compiles the 2,500-token corpus in **21.0ms**.
 
 ## Reproduce Locally
 

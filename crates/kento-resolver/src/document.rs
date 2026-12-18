@@ -3,12 +3,15 @@
 use crate::{ResolutionResult, resolve_graph};
 use kento_core::{Diagnostic, DiagnosticCode, TokenGraph, TokenPath};
 use kento_parser::{
-    is_valid_json_pointer, merge_token_documents_checked, parse_value_into, parse_value_into_traced,
+    extends::TokenDocument, is_valid_json_pointer, parse_merged_into, parse_value_into_traced,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+use std::borrow::Cow;
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 /// Supported DTCG Resolver specification version.
 pub const SUPPORTED_RESOLVER_VERSION: &str = "2025.10";
@@ -53,6 +56,9 @@ pub struct ResolverModifier {
 /// Output of executing a DTCG 2025.10 Resolver document for a set of modifier inputs.
 #[derive(Debug, Default)]
 pub struct ResolverRunOutput {
+    /// All modifiers follow the sets and only write token leaves under existing
+    /// groups. No group inheritance or context-dependent metadata is involved.
+    pub token_overlays: bool,
     pub loaded_files: usize,
     pub active_contexts: BTreeMap<String, String>,
     pub graph: TokenGraph,
@@ -179,65 +185,21 @@ pub fn resolve_document_file(
     inputs: &BTreeMap<String, String>,
     strict_types: bool,
 ) -> ResolverRunOutput {
-    let mut out = ResolverRunOutput::default();
+    run_once(PreparedResolver::file(resolver_path), inputs, strict_types)
+}
 
-    let raw = match std::fs::read_to_string(resolver_path) {
-        Ok(s) => s,
-        Err(err) => {
-            out.diagnostics.push(
-                Diagnostic::error(
-                    DiagnosticCode::InvalidResolver,
-                    format!("failed to read resolver document: {err}"),
-                )
-                .with_source(resolver_path),
-            );
-            return out;
-        }
-    };
-
-    let raw_json: Value = match serde_json::from_str(&raw) {
-        Ok(v) => v,
-        Err(err) => {
-            out.diagnostics.push(
-                Diagnostic::error(
-                    DiagnosticCode::InvalidJson,
-                    format!("invalid resolver JSON: {err}"),
-                )
-                .with_source(resolver_path),
-            );
-            return out;
-        }
-    };
-
-    let doc: ResolverDocument = match serde_json::from_value(raw_json.clone()) {
-        Ok(d) => d,
-        Err(err) => {
-            out.diagnostics.push(
-                Diagnostic::error(
-                    DiagnosticCode::InvalidResolver,
-                    format!("invalid DTCG resolver schema: {err}"),
-                )
-                .with_source(resolver_path),
-            );
-            return out;
-        }
-    };
-
-    let base_dir = resolver_path
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
-
-    let ctx = ResolverCtx {
-        raw_json: &raw_json,
-        resolver_path: Some(resolver_path),
-        base_dir,
-        virtual_files: None,
-        inputs,
-    };
-    execute_resolver(&doc, &ctx, strict_types, &mut out);
-
-    out
+fn run_once(
+    session: Result<PreparedResolver<'_>, Diagnostic>,
+    inputs: &BTreeMap<String, String>,
+    strict: bool,
+) -> ResolverRunOutput {
+    match session {
+        Ok(session) => session.resolve(inputs, strict),
+        Err(error) => ResolverRunOutput {
+            diagnostics: vec![error],
+            ..Default::default()
+        },
+    }
 }
 
 /// Executes an in-memory DTCG 2025.10 resolver JSON string (resolving any relative `$ref`
@@ -249,7 +211,11 @@ pub fn resolve_document_str(
     inputs: &BTreeMap<String, String>,
     strict_types: bool,
 ) -> ResolverRunOutput {
-    resolve_document_with_vfs(input, base_dir, None, inputs, strict_types)
+    run_once(
+        PreparedResolver::new(input, base_dir.to_owned(), None, None),
+        inputs,
+        strict_types,
+    )
 }
 
 /// Executes an in-memory DTCG 2025.10 resolver JSON string against a virtual file map
@@ -261,88 +227,205 @@ pub fn resolve_document_in_memory(
     inputs: &BTreeMap<String, String>,
     strict_types: bool,
 ) -> ResolverRunOutput {
-    resolve_document_with_vfs(
-        input,
-        Path::new("."),
-        Some(virtual_files),
+    run_once(
+        PreparedResolver::in_memory(input, Cow::Borrowed(virtual_files)),
         inputs,
         strict_types,
     )
+}
+
+type Files = BTreeMap<String, String>;
+
+/// One build's immutable resolver inputs. Files are parsed on first use, including
+/// files behind fragments, so inactive contexts cannot introduce diagnostics.
+pub struct PreparedResolver<'a> {
+    doc: ResolverDocument,
+    raw_json: Value,
+    resolver_path: Option<PathBuf>,
+    base_dir: PathBuf,
+    virtual_files: Option<Cow<'a, Files>>,
+    files: RefCell<HashMap<String, Rc<Value>>>,
+    prefix: TokenDocument,
+    prefix_len: usize,
+    seen: Seen,
+    diagnostics: Vec<Diagnostic>,
+    loaded_files: usize,
+    token_overlays: bool,
+}
+
+impl<'a> PreparedResolver<'a> {
+    /// Prepares a filesystem resolver and its leading sets.
+    pub fn file(path: &Path) -> Result<Self, Diagnostic> {
+        let input = std::fs::read_to_string(path).map_err(|err| {
+            Diagnostic::error(
+                DiagnosticCode::InvalidResolver,
+                format!("failed to read resolver document: {err}"),
+            )
+            .with_source(path)
+        })?;
+        let base = path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        Self::new(&input, base.to_owned(), Some(path.to_owned()), None)
+    }
+
+    /// Prepares a resolver backed exclusively by virtual files.
+    pub fn in_memory(input: &str, files: Cow<'a, Files>) -> Result<Self, Diagnostic> {
+        Self::new(input, PathBuf::from("."), None, Some(files))
+    }
+
+    fn new(
+        input: &str,
+        base_dir: PathBuf,
+        resolver_path: Option<PathBuf>,
+        virtual_files: Option<Cow<'a, Files>>,
+    ) -> Result<Self, Diagnostic> {
+        let error = |code, message| {
+            let diag = Diagnostic::error(code, message);
+            if let Some(path) = &resolver_path {
+                diag.with_source(path)
+            } else {
+                diag
+            }
+        };
+        let raw_json: Value = serde_json::from_str(input).map_err(|err| {
+            error(
+                DiagnosticCode::InvalidJson,
+                format!("invalid resolver JSON: {err}"),
+            )
+        })?;
+        let doc: ResolverDocument = serde_json::from_value(raw_json.clone()).map_err(|err| {
+            error(
+                DiagnosticCode::InvalidResolver,
+                format!("invalid DTCG resolver schema: {err}"),
+            )
+        })?;
+        let prefix_len = doc
+            .resolution_order
+            .iter()
+            .take_while(|item| match item.get("$ref") {
+                Some(reference) => reference.as_str().is_some_and(|r| r.starts_with("#/sets/")),
+                None => item.get("type").and_then(Value::as_str) == Some("set"),
+            })
+            .count();
+        let mut session = Self {
+            doc,
+            raw_json,
+            resolver_path,
+            base_dir,
+            virtual_files,
+            files: RefCell::default(),
+            prefix: TokenDocument::default(),
+            prefix_len,
+            seen: Seen::default(),
+            diagnostics: Vec::new(),
+            loaded_files: 0,
+            token_overlays: false,
+        };
+        let mut out = ResolverRunOutput::default();
+        if session.doc.version == SUPPORTED_RESOLVER_VERSION {
+            let mut prefix = TokenDocument::default();
+            let mut seen = Seen::default();
+            apply_order(
+                &session.doc,
+                &session.context(&Files::new()),
+                0..prefix_len,
+                &mut seen,
+                &mut prefix,
+                &mut out,
+            );
+            session.token_overlays = !prefix.has_group_extends()
+                && session.doc.resolution_order[prefix_len..]
+                    .iter()
+                    .all(|item| match item.get("$ref") {
+                        Some(reference) => reference
+                            .as_str()
+                            .is_some_and(|r| r.starts_with("#/modifiers/")),
+                        None => item.get("type").and_then(Value::as_str) == Some("modifier"),
+                    });
+            session.prefix = prefix;
+            session.seen = seen;
+        } else {
+            push_resolver_err(
+                &mut out,
+                DiagnosticCode::UnsupportedResolverVersion,
+                format!(
+                    "unsupported DTCG resolver version '{}'; expected '{SUPPORTED_RESOLVER_VERSION}'",
+                    session.doc.version
+                ),
+                session.resolver_path.as_deref(),
+            );
+        }
+        session.diagnostics = out.diagnostics;
+        session.loaded_files = out.loaded_files;
+        Ok(session)
+    }
+
+    #[must_use]
+    pub fn document(&self) -> &ResolverDocument {
+        &self.doc
+    }
+
+    fn context<'b>(&'b self, inputs: &'b Files) -> ResolverCtx<'b> {
+        ResolverCtx {
+            raw_json: &self.raw_json,
+            resolver_path: self.resolver_path.as_deref(),
+            base_dir: &self.base_dir,
+            virtual_files: self.virtual_files.as_deref(),
+            inputs,
+            files: &self.files,
+            prefix: self.prefix.value(),
+        }
+    }
+
+    /// Resolves a fresh snapshot, replaying the prefix's diagnostics and logical file count.
+    #[must_use]
+    pub fn resolve(&self, inputs: &Files, strict_types: bool) -> ResolverRunOutput {
+        let mut out = ResolverRunOutput {
+            diagnostics: self.diagnostics.clone(),
+            loaded_files: self.loaded_files,
+            token_overlays: self.token_overlays,
+            ..Default::default()
+        };
+        if self.doc.version == SUPPORTED_RESOLVER_VERSION {
+            let ctx = self.context(inputs);
+            let mut merged = self.prefix.clone();
+            let mut seen = self.seen.clone();
+            apply_order(
+                &self.doc,
+                &ctx,
+                self.prefix_len..self.doc.resolution_order.len(),
+                &mut seen,
+                &mut merged,
+                &mut out,
+            );
+            finish(&ctx, strict_types, &seen, merged, &mut out);
+        }
+        out
+    }
 }
 
 struct ResolverCtx<'a> {
     raw_json: &'a Value,
     resolver_path: Option<&'a Path>,
     base_dir: &'a Path,
-    virtual_files: Option<&'a BTreeMap<String, String>>,
-    inputs: &'a BTreeMap<String, String>,
+    virtual_files: Option<&'a Files>,
+    inputs: &'a Files,
+    files: &'a RefCell<HashMap<String, Rc<Value>>>,
+    prefix: &'a Value,
 }
 
-fn resolve_document_with_vfs(
-    input: &str,
-    base_dir: &Path,
-    virtual_files: Option<&BTreeMap<String, String>>,
-    inputs: &BTreeMap<String, String>,
-    strict_types: bool,
-) -> ResolverRunOutput {
-    let mut out = ResolverRunOutput::default();
-
-    let raw_json: Value = match serde_json::from_str(input) {
-        Ok(v) => v,
-        Err(err) => {
-            out.diagnostics.push(Diagnostic::error(
-                DiagnosticCode::InvalidJson,
-                format!("invalid resolver JSON: {err}"),
-            ));
-            return out;
-        }
-    };
-
-    let doc: ResolverDocument = match serde_json::from_value(raw_json.clone()) {
-        Ok(d) => d,
-        Err(err) => {
-            out.diagnostics.push(Diagnostic::error(
-                DiagnosticCode::InvalidResolver,
-                format!("invalid DTCG resolver schema: {err}"),
-            ));
-            return out;
-        }
-    };
-
-    let ctx = ResolverCtx {
-        raw_json: &raw_json,
-        resolver_path: None,
-        base_dir,
-        virtual_files,
-        inputs,
-    };
-    execute_resolver(&doc, &ctx, strict_types, &mut out);
-    out
-}
-
-fn execute_resolver(
+fn apply_order(
     doc: &ResolverDocument,
     ctx: &ResolverCtx<'_>,
-    strict_types: bool,
+    range: std::ops::Range<usize>,
+    seen: &mut Seen,
+    merged: &mut TokenDocument,
     out: &mut ResolverRunOutput,
 ) {
-    if doc.version != SUPPORTED_RESOLVER_VERSION {
-        push_resolver_err(
-            out,
-            DiagnosticCode::UnsupportedResolverVersion,
-            format!(
-                "unsupported DTCG resolver version '{}'; expected '{SUPPORTED_RESOLVER_VERSION}'",
-                doc.version
-            ),
-            ctx.resolver_path,
-        );
-        return;
-    }
-
-    let mut merged = Value::Object(Map::new());
-    let mut seen = Seen::default();
-
-    for (idx, item) in doc.resolution_order.iter().enumerate() {
+    for idx in range {
+        let item = &doc.resolution_order[idx];
         let Some(obj) = item.as_object() else {
             push_resolver_err(
                 out,
@@ -355,7 +438,7 @@ fn execute_resolver(
 
         match obj.get("$ref") {
             Some(Value::String(reference)) => {
-                resolve_order_ref(reference, doc, ctx, &mut seen, &mut merged, out);
+                resolve_order_ref(reference, doc, ctx, seen, merged, out);
             }
             Some(_) => push_resolver_err(
                 out,
@@ -364,11 +447,19 @@ fn execute_resolver(
                 ctx.resolver_path,
             ),
             None => {
-                apply_inline_order_item(idx, item, obj, ctx, &mut seen, &mut merged, out);
+                apply_inline_order_item(idx, item, obj, ctx, seen, merged, out);
             }
         }
     }
+}
 
+fn finish(
+    ctx: &ResolverCtx<'_>,
+    strict_types: bool,
+    seen: &Seen,
+    merged: TokenDocument,
+    out: &mut ResolverRunOutput,
+) {
     for input_key in ctx.inputs.keys() {
         if !seen.modifiers.contains(input_key) {
             push_resolver_err(
@@ -380,10 +471,10 @@ fn execute_resolver(
         }
     }
 
-    let directives = directives_in_force(&seen.extending, &merged);
+    let directives = directives_in_force(&seen.extending, merged.value());
     if directives.is_empty() {
-        parse_value_into(
-            &mut merged,
+        parse_merged_into(
+            merged,
             ctx.resolver_path,
             &mut out.graph,
             &mut out.diagnostics,
@@ -392,7 +483,7 @@ fn execute_resolver(
         // One expansion, which says for each inherited token which group's `$extends` put
         // it there.
         let inherited = parse_value_into_traced(
-            &mut merged,
+            &mut merged.into_value(),
             ctx.resolver_path,
             &mut out.graph,
             &mut out.diagnostics,
@@ -435,7 +526,7 @@ fn apply_inline_order_item(
     obj: &Map<String, Value>,
     ctx: &ResolverCtx<'_>,
     seen: &mut Seen,
-    merged: &mut Value,
+    merged: &mut TokenDocument,
     out: &mut ResolverRunOutput,
 ) {
     match obj.get("type").and_then(Value::as_str) {
@@ -469,7 +560,7 @@ fn apply_inline_order_item(
             };
             match serde_json::from_value::<ResolverModifier>(item.clone()) {
                 Ok(modifier) => {
-                    seen.modifiers.insert(mod_name.to_owned());
+                    out.token_overlays &= seen.modifiers.insert(mod_name.to_owned());
                     apply_modifier(mod_name, &modifier, ctx, seen, merged, out);
                 }
                 Err(err) => {
@@ -500,7 +591,7 @@ fn resolve_order_ref(
     doc: &ResolverDocument,
     ctx: &ResolverCtx<'_>,
     seen: &mut Seen,
-    merged: &mut Value,
+    merged: &mut TokenDocument,
     out: &mut ResolverRunOutput,
 ) {
     if let Some(decoded) = named_reference(ref_str, "#/sets/") {
@@ -519,7 +610,7 @@ fn resolve_order_ref(
 
     if let Some(decoded) = named_reference(ref_str, "#/modifiers/") {
         if let Some(modifier) = doc.modifiers.get(&decoded) {
-            seen.modifiers.insert(decoded.clone());
+            out.token_overlays &= seen.modifiers.insert(decoded.clone());
             apply_modifier(&decoded, modifier, ctx, seen, merged, out);
         } else {
             push_resolver_err(
@@ -547,7 +638,7 @@ fn apply_modifier(
     modifier: &ResolverModifier,
     ctx: &ResolverCtx<'_>,
     seen: &mut Seen,
-    merged: &mut Value,
+    merged: &mut TokenDocument,
     out: &mut ResolverRunOutput,
 ) {
     let selected = ctx.inputs.get(name).or(modifier.default.as_ref()).cloned();
@@ -594,7 +685,7 @@ fn apply_modifier(
 }
 
 /// What the resolution order has gone through so far.
-#[derive(Default)]
+#[derive(Default, Clone)]
 struct Seen {
     modifiers: HashSet<String>,
     /// Every `$extends` an active context's sources declare: modifier, group keys, target.
@@ -697,11 +788,35 @@ fn collect_token_paths(value: &Value, prefix: &str, into: &mut BTreeSet<TokenPat
     });
 }
 
+fn token_overlay(base: &Value, overlay: &Value) -> bool {
+    let (Some(group), Some(entries)) = (base.as_object(), overlay.as_object()) else {
+        return false;
+    };
+    !group.contains_key("$value")
+        && entries.iter().all(|(key, value)| {
+            if key == "$schema" {
+                return value.is_string();
+            }
+            if key.starts_with('$') || key.contains('.') || key.is_empty() {
+                return false;
+            }
+            if value.get("$value").is_some() {
+                group
+                    .get(key)
+                    .is_none_or(|prior| prior.get("$value").is_some())
+            } else {
+                group
+                    .get(key)
+                    .is_some_and(|child| token_overlay(child, value))
+            }
+        })
+}
+
 fn apply_sources(
     sources: &[Value],
     ctx: &ResolverCtx<'_>,
     owner_name: &str,
-    merged: &mut Value,
+    merged: &mut TokenDocument,
     out: &mut ResolverRunOutput,
     mut declared: Option<&mut Declared>,
 ) {
@@ -712,6 +827,7 @@ fn apply_sources(
     for (index, src) in sources.iter().enumerate() {
         if let Some(doc_val) = load_source_value(src, ctx, owner_name, &mut refs, out) {
             if let Some(declared) = declared.as_deref_mut() {
+                out.token_overlays &= token_overlay(ctx.prefix, &doc_val);
                 let mut tokens = BTreeSet::new();
                 collect_token_paths(&doc_val, "", &mut tokens);
                 let entry = source_identity(src, owner_name, &declared.context, index);
@@ -759,7 +875,7 @@ fn load_source_value<'a>(
     owner_name: &str,
     refs: &mut SourceRefs<'a>,
     out: &mut ResolverRunOutput,
-) -> Option<Value> {
+) -> Option<Rc<Value>> {
     if refs.active.len() == MAX_SOURCE_REF_DEPTH || refs.remaining <= 1 {
         refs.remaining = refs.remaining.saturating_sub(1);
         push_resolver_err(
@@ -785,7 +901,7 @@ fn load_source_value<'a>(
     };
 
     let Some(reference) = obj.get("$ref") else {
-        return Some(src.clone());
+        return Some(Rc::new(src.clone()));
     };
     let Some(ref_str) = reference.as_str().filter(|reference| !reference.is_empty()) else {
         push_resolver_err(
@@ -818,7 +934,7 @@ fn load_internal_ref<'a>(
     owner_name: &str,
     refs: &mut SourceRefs<'a>,
     out: &mut ResolverRunOutput,
-) -> Option<Value> {
+) -> Option<Rc<Value>> {
     if matches!(
         pointer.split('/').nth(1),
         Some("modifiers" | "resolutionOrder")
@@ -839,7 +955,7 @@ fn load_internal_ref<'a>(
         if let Some(name) = named_reference(pointer, "/sets/")
             && let Some(sources) = target.get("sources").and_then(Value::as_array)
         {
-            let mut combined = Value::Object(Map::new());
+            let mut combined = TokenDocument::default();
             for nested in sources {
                 if let Some(val) = load_source_value(nested, ctx, &name, refs, out) {
                     merge_source(&mut combined, &val, ctx, out);
@@ -848,7 +964,7 @@ fn load_internal_ref<'a>(
                     break;
                 }
             }
-            return Some(combined);
+            return Some(Rc::new(combined.into_value()));
         }
 
         // A source reference cannot select an enclosing node that contains itself.
@@ -885,12 +1001,12 @@ fn contains_referrer(root: &Value, source: &Value) -> bool {
 }
 
 fn merge_source(
-    base: &mut Value,
+    base: &mut TokenDocument,
     source: &Value,
     ctx: &ResolverCtx<'_>,
     out: &mut ResolverRunOutput,
 ) {
-    if let Err(mut diagnostic) = merge_token_documents_checked(base, source) {
+    if let Err(mut diagnostic) = base.merge(source) {
         if let Some(path) = ctx.resolver_path {
             diagnostic = diagnostic.with_source(path);
         }
@@ -911,58 +1027,63 @@ fn load_external_ref(
     ref_str: &str,
     ctx: &ResolverCtx<'_>,
     out: &mut ResolverRunOutput,
-) -> Option<Value> {
+) -> Option<Rc<Value>> {
     let (file_part, fragment) = match ref_str.split_once('#') {
         Some((f, frag)) => (f, Some(frag)),
         None => (ref_str, None),
     };
 
     let full_path: PathBuf = ctx.base_dir.join(file_part);
-    let raw_file = if let Some(vfs) = ctx.virtual_files {
-        let normalized = file_part.trim_start_matches("./").replace('\\', "/");
-        if let Some(content) = vfs.get(&normalized).or_else(|| vfs.get(file_part)).cloned() {
-            content
-        } else {
-            push_resolver_err(
-                out,
-                DiagnosticCode::UnresolvedRef,
-                format!("referenced source '{normalized}' not found in virtual files"),
-                ctx.resolver_path,
-            );
-            return None;
-        }
-    } else {
-        match std::fs::read_to_string(&full_path) {
-            Ok(content) => content,
-            Err(err) => {
+    let mut files = ctx.files.borrow_mut();
+    if !files.contains_key(file_part) {
+        let raw_file = if let Some(vfs) = ctx.virtual_files {
+            let normalized = file_part.trim_start_matches("./").replace('\\', "/");
+            if let Some(content) = vfs.get(&normalized).or_else(|| vfs.get(file_part)) {
+                Cow::Borrowed(content.as_str())
+            } else {
                 push_resolver_err(
                     out,
                     DiagnosticCode::UnresolvedRef,
-                    format!(
-                        "failed to read referenced source '{}': {err}",
-                        full_path.display()
-                    ),
+                    format!("referenced source '{normalized}' not found in virtual files"),
                     ctx.resolver_path,
                 );
                 return None;
             }
-        }
-    };
+        } else {
+            match std::fs::read_to_string(&full_path) {
+                Ok(content) => Cow::Owned(content),
+                Err(err) => {
+                    push_resolver_err(
+                        out,
+                        DiagnosticCode::UnresolvedRef,
+                        format!(
+                            "failed to read referenced source '{}': {err}",
+                            full_path.display()
+                        ),
+                        ctx.resolver_path,
+                    );
+                    return None;
+                }
+            }
+        };
 
-    let parsed: Value = match serde_json::from_str(&raw_file) {
-        Ok(v) => v,
-        Err(err) => {
-            out.diagnostics.push(
-                Diagnostic::error(
-                    DiagnosticCode::InvalidJson,
-                    format!("invalid JSON in referenced source: {err}"),
-                )
-                .with_source(&full_path),
-            );
-            return None;
-        }
-    };
+        let parsed: Value = match serde_json::from_str(&raw_file) {
+            Ok(v) => v,
+            Err(err) => {
+                out.diagnostics.push(
+                    Diagnostic::error(
+                        DiagnosticCode::InvalidJson,
+                        format!("invalid JSON in referenced source: {err}"),
+                    )
+                    .with_source(&full_path),
+                );
+                return None;
+            }
+        };
 
+        files.insert(file_part.to_owned(), Rc::new(parsed));
+    }
+    let parsed = &files[file_part];
     out.loaded_files += 1;
 
     if let Some(ptr) = fragment {
@@ -980,10 +1101,10 @@ fn load_external_ref(
             return None;
         };
         if sub.is_object() {
-            return Some(sub.clone());
+            return Some(Rc::new(sub.clone()));
         }
     } else if parsed.is_object() {
-        return Some(parsed);
+        return Some(parsed.clone());
     }
 
     push_resolver_err(

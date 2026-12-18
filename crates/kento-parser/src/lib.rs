@@ -93,25 +93,10 @@ pub fn parse_str_into(
 
     let spans = index_json_key_spans(input);
     let diag_start = diagnostics.len();
-    parse_value_into(&mut root, source, graph, diagnostics);
+    parse_document::<true>(&mut root, source, graph, diagnostics, None);
 
     // Attach exact source spans to parsed nodes and diagnostics.
-    let updated_nodes: Vec<TokenNode> = graph
-        .iter()
-        .filter_map(|(path, node)| {
-            if node.span.is_none()
-                && let Some(&span) = spans.get(path.as_str())
-            {
-                let mut cloned = node.clone();
-                cloned.span = Some(span);
-                return Some(cloned);
-            }
-            None
-        })
-        .collect();
-    for node in updated_nodes {
-        graph.insert(node);
-    }
+    graph.attach_spans(&spans);
 
     for diag in &mut diagnostics[diag_start..] {
         if diag.span.is_none()
@@ -131,7 +116,7 @@ pub fn parse_value_into(
     graph: &mut TokenGraph,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
-    parse_document(root, source, graph, diagnostics, None);
+    parse_document::<false>(root, source, graph, diagnostics, None);
 }
 
 /// [`parse_value_into`], also returning the tokens that are in the document through a
@@ -143,11 +128,22 @@ pub fn parse_value_into_traced(
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Vec<InheritedToken> {
     let mut inherited = Vec::new();
-    parse_document(root, source, graph, diagnostics, Some(&mut inherited));
+    parse_document::<false>(root, source, graph, diagnostics, Some(&mut inherited));
     inherited
 }
 
-fn parse_document(
+/// Consume a checked merge result, moving token values and extensions into
+/// the graph. The public borrowed-value functions keep the expanded JSON intact.
+pub fn parse_merged_into(
+    document: extends::TokenDocument,
+    source: Option<&Path>,
+    graph: &mut TokenGraph,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    parse_document::<true>(&mut document.into_value(), source, graph, diagnostics, None);
+}
+
+fn parse_document<const TAKE: bool>(
     root: &mut Value,
     source: Option<&Path>,
     graph: &mut TokenGraph,
@@ -170,11 +166,7 @@ fn parse_document(
         return;
     }
 
-    match inherited {
-        Some(inherited) => *inherited = expand_extends_traced(root, source, diagnostics),
-        None => expand_extends(root, source, diagnostics),
-    }
-    if exceeds_json_depth(root) {
+    if extends::expand_bounded(root, source, diagnostics, inherited) && exceeds_json_depth(root) {
         let mut diag = Diagnostic::error(
             DiagnosticCode::InvalidJson,
             "expanded token document exceeds the maximum JSON nesting depth",
@@ -186,12 +178,12 @@ fn parse_document(
         return;
     }
 
-    let Some(obj) = root.as_object() else {
+    let Some(obj) = root.as_object_mut() else {
         return;
     };
 
     let src_buf = source.map(Path::to_path_buf);
-    walk_group(obj, None, None, None, src_buf.as_ref(), graph, diagnostics);
+    walk_group::<TAKE>(obj, None, None, None, src_buf.as_ref(), graph, diagnostics);
 }
 
 /// Parses a single DTCG JSON string into a new [`ParseOutput`].
@@ -202,8 +194,8 @@ pub fn parse_str(input: &str, source: Option<&Path>) -> ParseOutput {
     output
 }
 
-fn walk_group(
-    obj: &Map<String, Value>,
+fn walk_group<const TAKE: bool>(
+    obj: &mut Map<String, Value>,
     prefix: Option<&TokenPath>,
     inherited_type: Option<TokenType>,
     inherited_custom_type: Option<&str>,
@@ -231,14 +223,14 @@ fn walk_group(
                 .get("$extends")
                 .and_then(Value::as_str)
                 .map(ToOwned::to_owned),
-            extensions: parse_extensions_field(obj),
+            extensions: parse_extensions_field::<TAKE>(obj),
         };
         graph.insert_group(group_path.clone(), meta);
     }
 
     // Per DTCG 2025.10, a group may declare a `$root` token alongside sibling tokens/subgroups.
-    if let Some(root_val) = obj.get("$root") {
-        parse_root_token(
+    if let Some(root_val) = obj.get_mut("$root") {
+        parse_root_token::<TAKE>(
             root_val,
             prefix,
             group_type,
@@ -272,7 +264,7 @@ fn walk_group(
             }
         };
 
-        let Some(child_obj) = value.as_object() else {
+        let Some(child_obj) = value.as_object_mut() else {
             let mut diag = Diagnostic::error(
                 DiagnosticCode::InvalidJson,
                 format!("expected token or group object at '{path}'"),
@@ -286,7 +278,7 @@ fn walk_group(
         };
 
         if child_obj.contains_key("$value") {
-            parse_token(
+            parse_token::<TAKE>(
                 child_obj,
                 &path,
                 group_type,
@@ -296,7 +288,7 @@ fn walk_group(
                 diagnostics,
             );
         } else {
-            walk_group(
+            walk_group::<TAKE>(
                 child_obj,
                 Some(&path),
                 group_type,
@@ -310,8 +302,8 @@ fn walk_group(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn parse_root_token(
-    root_val: &Value,
+fn parse_root_token<const TAKE: bool>(
+    root_val: &mut Value,
     prefix: Option<&TokenPath>,
     group_type: Option<TokenType>,
     group_custom_type: Option<&str>,
@@ -325,10 +317,10 @@ fn parse_root_token(
     };
     match root_path_res {
         Ok(root_path) => {
-            if let Some(root_obj) = root_val.as_object()
+            if let Some(root_obj) = root_val.as_object_mut()
                 && root_obj.contains_key("$value")
             {
-                parse_token(
+                parse_token::<TAKE>(
                     root_obj,
                     &root_path,
                     group_type,
@@ -359,8 +351,8 @@ fn parse_root_token(
     }
 }
 
-fn parse_token(
-    obj: &Map<String, Value>,
+fn parse_token<const TAKE: bool>(
+    obj: &mut Map<String, Value>,
     path: &TokenPath,
     inherited_type: Option<TokenType>,
     inherited_custom_type: Option<&str>,
@@ -375,9 +367,9 @@ fn parse_token(
     } else {
         own_custom_type.or_else(|| inherited_custom_type.map(ToOwned::to_owned))
     };
-    let raw_val = &obj["$value"];
+    let raw_val = &mut obj["$value"];
 
-    let value = parse_value(raw_val, path, source, diagnostics);
+    let value = parse_value::<TAKE>(raw_val, path, source, diagnostics);
 
     let description = obj
         .get("$description")
@@ -385,7 +377,7 @@ fn parse_token(
         .map(ToOwned::to_owned);
 
     let deprecated = parse_deprecated_field(obj);
-    let extensions = parse_extensions_field(obj);
+    let extensions = parse_extensions_field::<TAKE>(obj);
 
     let node = TokenNode {
         path: path.clone(),
@@ -420,7 +412,15 @@ fn parse_deprecated_field(obj: &Map<String, Value>) -> Option<TokenDeprecation> 
     })
 }
 
-fn parse_extensions_field(obj: &Map<String, Value>) -> BTreeMap<String, Value> {
+fn parse_extensions_field<const TAKE: bool>(
+    obj: &mut Map<String, Value>,
+) -> BTreeMap<String, Value> {
+    if TAKE {
+        return match obj.remove("$extensions") {
+            Some(Value::Object(entries)) => entries.into_iter().collect(),
+            _ => BTreeMap::new(),
+        };
+    }
     obj.get("$extensions")
         .and_then(Value::as_object)
         .map_or_else(BTreeMap::new, |m| {
@@ -470,8 +470,8 @@ fn parse_type_field(
     }
 }
 
-fn parse_value(
-    raw: &Value,
+fn parse_value<const TAKE: bool>(
+    raw: &mut Value,
     path: &TokenPath,
     source: Option<&PathBuf>,
     diagnostics: &mut Vec<Diagnostic>,
@@ -482,7 +482,7 @@ fn parse_value(
         && let Some(pointer) = pointer.strip_prefix('#')
         && (pointer.contains("/$value/") || !is_valid_json_pointer(pointer))
     {
-        return TokenValue::Raw(raw.clone());
+        return TokenValue::Raw(if TAKE { raw.take() } else { raw.clone() });
     }
 
     if let Some(ref_res) = parse_inline_ref(raw) {
@@ -502,5 +502,5 @@ fn parse_value(
         }
     }
 
-    TokenValue::Raw(raw.clone())
+    TokenValue::Raw(if TAKE { raw.take() } else { raw.clone() })
 }

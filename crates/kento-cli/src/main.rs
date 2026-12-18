@@ -602,6 +602,23 @@ fn load_and_check_with_options(
     raw_contexts: &[String],
     lenient: bool,
 ) -> Result<(Config, PathBuf, CheckOutput), ExitCode> {
+    load_prepared(manifest, raw_contexts, lenient)
+        .map(|(config, dir, output, _)| (config, dir, output))
+}
+
+fn load_prepared(
+    manifest: Option<&Path>,
+    raw_contexts: &[String],
+    lenient: bool,
+) -> Result<
+    (
+        Config,
+        PathBuf,
+        CheckOutput,
+        Option<kento_resolver::PreparedResolver<'static>>,
+    ),
+    ExitCode,
+> {
     let contexts = parse_contexts(raw_contexts)?;
     let (mut config, base_dir) = match Config::load_or_discover(manifest) {
         Ok(pair) => pair,
@@ -614,15 +631,19 @@ fn load_and_check_with_options(
         config.validation.strict = false;
     }
 
-    let output = match check_project(&config, &base_dir, &contexts) {
-        Ok(o) => o,
-        Err(err) => {
-            eprintln!("error: {err}");
-            return Err(ExitCode::FAILURE);
+    let session = kento_compiler::load_target_resolver(&config, &base_dir);
+    let output = if let Some(session) = &session {
+        session.resolve(&contexts, config.validation.strict).into()
+    } else {
+        match check_project(&config, &base_dir, &contexts) {
+            Ok(o) => o,
+            Err(err) => {
+                eprintln!("error: {err}");
+                return Err(ExitCode::FAILURE);
+            }
         }
     };
-
-    Ok((config, base_dir, output))
+    Ok((config, base_dir, output, session))
 }
 
 #[derive(Serialize)]
@@ -855,8 +876,7 @@ fn run_build(
     check_mode: bool,
     format: OutputFormat,
 ) -> ExitCode {
-    let Ok((config, base_dir, output)) = load_and_check_with_options(manifest, contexts, lenient)
-    else {
+    let Ok((config, base_dir, output, session)) = load_prepared(manifest, contexts, lenient) else {
         return ExitCode::FAILURE;
     };
 
@@ -870,7 +890,12 @@ fn run_build(
         return ExitCode::FAILURE;
     }
 
-    let build = match build_targets(&config, &output, &base_dir) {
+    let build = match kento_compiler::build_prepared_targets(
+        &config,
+        &output,
+        Some(&base_dir),
+        session.as_ref(),
+    ) {
         Ok(build) => build,
         Err(err) => {
             report_generate_error(err, manifest);

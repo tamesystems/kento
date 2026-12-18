@@ -34,18 +34,17 @@ impl TokenPath {
         if s.is_empty() {
             return Err(TokenPathError::Empty);
         }
-        let segments: Vec<&str> = s.split('.').collect();
-        let last_idx = segments.len() - 1;
-        for (idx, segment) in segments.iter().enumerate() {
+        let mut segments = s.split('.').peekable();
+        while let Some(segment) = segments.next() {
             if segment.is_empty() {
                 return Err(TokenPathError::EmptySegment(s.to_owned()));
             }
-            if segment.starts_with('$') && !(idx == last_idx && *segment == "$root") {
-                return Err(TokenPathError::ReservedPrefix((*segment).to_owned()));
+            if segment.starts_with('$') && !(segments.peek().is_none() && segment == "$root") {
+                return Err(TokenPathError::ReservedPrefix(segment.to_owned()));
             }
             for ch in ['{', '}'] {
                 if segment.contains(ch) {
-                    return Err(TokenPathError::ForbiddenChar((*segment).to_owned(), ch));
+                    return Err(TokenPathError::ForbiddenChar(segment.to_owned(), ch));
                 }
             }
         }

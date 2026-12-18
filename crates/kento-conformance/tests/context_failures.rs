@@ -632,3 +632,152 @@ fn cli_names_the_axis_of_a_failing_selected_context() {
         assert!(stderr.contains("axis 'theme', context 'dark'"), "{stderr}");
     }
 }
+
+#[test]
+fn independent_axes_match_exhaustive_css_ts_and_native_including_ledger() {
+    use kento_compiler::{build_targets_with_resolver, load_target_resolver};
+    use kento_parser::extends::expansion_count;
+    let targets = ["css", "typescript", "react-native"]
+        .map(|id| target(id, true))
+        .concat();
+    let project = Project::new(
+        "independent",
+        &json!({"a":color(1.0),"b":color(0.0),"alias":alias("a")}),
+        &[
+            (
+                "theme",
+                &[("light", json!({})), ("dark", json!({"a":color(0.25)}))],
+            ),
+            (
+                "density",
+                &[
+                    ("normal", json!({})),
+                    ("compact", json!({"b":color(0.75),"extra":color(0.1)})),
+                ],
+            ),
+        ],
+        &targets,
+    );
+    let (config, dir) = Config::load_or_discover(Some(&project.dir)).unwrap();
+    let check = check_project(&config, &dir, &BTreeMap::new()).unwrap();
+    let session = load_target_resolver(&config, &dir).unwrap();
+    let start = expansion_count();
+    let optimized = build_targets(&config, &check, &dir).unwrap();
+    assert_eq!(
+        expansion_count() - start,
+        2,
+        "only the two single-axis variations"
+    );
+    let exhaustive = build_targets_with_resolver(
+        &config,
+        &check,
+        Some(&dir),
+        Some(session.document()),
+        |inputs| session.resolve(inputs, false),
+    )
+    .unwrap();
+    assert_eq!(expansion_count() - start, 5);
+    let files = |build: &BuildOutput| {
+        build
+            .files
+            .iter()
+            .map(|file| (file.path.clone(), file.contents.clone()))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(files(&optimized), files(&exhaustive));
+    assert_eq!(
+        format!("{:?}", optimized.ledger.records()),
+        format!("{:?}", exhaustive.ledger.records())
+    );
+}
+
+#[test]
+fn shared_writes_extends_and_composites_keep_compound_runs() {
+    use kento_parser::extends::expansion_count;
+    let number = |n| json!({"$type":"number","$value":n});
+    for (base, a, b, compound) in [
+        (
+            json!({"x":number(0)}),
+            json!({"x":number(1)}),
+            json!({"x":number(0)}),
+            true,
+        ),
+        (
+            json!({"g":{"x":number(0)},"h":{"$extends":"{g}"},"y":number(0)}),
+            json!({"g":{"x":number(1)}}),
+            json!({"y":number(1)}),
+            false,
+        ),
+        (
+            json!({"g":{"x":number(0)},"h":{}}),
+            json!({"g":{"x":number(1)}}),
+            json!({"h":{"$extends":"{g}"}}),
+            true,
+        ),
+        (
+            json!({"x":number(0),"y":number(0),"pair":{"$value":["{x}","{y}"]}}),
+            json!({"x":number(1)}),
+            json!({"y":number(2)}),
+            true,
+        ),
+        (
+            json!({"x":number(0),"y":number(0)}),
+            json!({"x":{"$value":"{y}"}}),
+            json!({"y":number(2)}),
+            true,
+        ),
+    ] {
+        let project = Project::new(
+            "dependent",
+            &base,
+            &[
+                ("theme", &[("light", json!({})), ("dark", a)]),
+                ("density", &[("normal", json!({})), ("compact", b)]),
+            ],
+            &target("typescript", true),
+        );
+        let start = expansion_count();
+        let build = project.build().unwrap();
+        assert_eq!(
+            expansion_count() - start,
+            4,
+            "baseline, both slices and compound for {base}"
+        );
+        assert_eq!(
+            build.files[0]
+                .contents
+                .contains("export const compoundOverrides ="),
+            compound,
+            "{base}"
+        );
+    }
+}
+
+#[test]
+fn file_session_reuses_parsed_modifiers_and_new_sessions_see_edits() {
+    use kento_resolver::PreparedResolver;
+    let project = Project::new(
+        "cache",
+        &json!({"x":color(0.0)}),
+        &[("mode", &[("a", json!({"x":color(1.0)}))])],
+        &target("css", true),
+    );
+    let path = project.dir.join("system.resolver.json");
+    let session = PreparedResolver::file(&path).unwrap();
+    let run = || session.resolve(&BTreeMap::new(), true);
+    let first = run();
+    assert_eq!(first.loaded_files, 2);
+    std::fs::write(project.dir.join("mode-a.tokens.json"), "invalid").unwrap();
+    let second = run();
+    assert_eq!(second.loaded_files, 2);
+    assert!(second.diagnostics.is_empty(), "{:?}", second.diagnostics);
+    assert_eq!(first.context_origins, second.context_origins);
+    assert_eq!(first.context_tokens, second.context_tokens);
+    let fresh = PreparedResolver::file(&path)
+        .unwrap()
+        .resolve(&BTreeMap::new(), true);
+    assert_eq!(
+        fresh.diagnostics[0].code,
+        kento_core::DiagnosticCode::InvalidJson
+    );
+}

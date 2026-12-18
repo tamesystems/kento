@@ -160,3 +160,39 @@ fn resolves_example_system_resolver_file_for_light_and_dark_themes() {
         "oklch"
     );
 }
+
+#[test]
+fn prepared_prefix_replays_diagnostics_counts_and_provenance() {
+    use kento_resolver::PreparedResolver;
+    use std::borrow::Cow;
+    let raw = r#"{
+        "version":"2025.10",
+        "resolutionOrder":[
+            {"type":"set","sources":[{"$ref":"missing.json"},{"$ref":"shared.json#/base"}]},
+            {"type":"modifier","name":"mode","default":"a","contexts":{
+                "a":[{"$ref":"shared.json#/a"}],"b":[{"$ref":"shared.json#/b"}]}},
+            {"type":"set","sources":[{"tail":{"$value":"{x}"}}]}
+        ]
+    }"#;
+    let files = BTreeMap::from([(
+        "shared.json".to_owned(),
+        r#"{"base":{"x":{"$value":0}},"a":{"x":{"$value":1}},"b":{"x":{"$value":2}}}"#.to_owned(),
+    )]);
+    let session = PreparedResolver::in_memory(raw, Cow::Borrowed(&files)).unwrap();
+    let path = TokenPath::parse("x").unwrap();
+    for (mode, n) in [("a", 1), ("b", 2), ("a", 1)] {
+        let run = session.resolve(
+            &BTreeMap::from([("mode".to_owned(), mode.to_owned())]),
+            false,
+        );
+        assert_eq!(run.loaded_files, 2);
+        assert_eq!(run.diagnostics.len(), 1);
+        assert_eq!(run.diagnostics[0].code, DiagnosticCode::UnresolvedRef);
+        assert_eq!(
+            run.resolution.tokens[&TokenPath::parse("tail").unwrap()].value,
+            n
+        );
+        assert!(run.context_tokens["mode"].contains(&path));
+        assert!(run.context_origins["mode"][&path].contains(&format!("shared.json#/{mode}")));
+    }
+}

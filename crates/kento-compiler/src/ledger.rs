@@ -1358,6 +1358,25 @@ pub(crate) fn in_file<R>(file: &Path, f: impl FnOnce() -> R) -> R {
     result
 }
 
+/// Preserve the same context labels as rendering an independent CSS combination.
+pub(crate) fn record_css_union(labels: &[String]) {
+    with_active(|a| {
+        let context: Arc<str> = Arc::from(labels.join(","));
+        for record in &mut a.ledger.records {
+            if record.target == a.target
+                && &*record.scope.label == CSS_CUSTOM_PROPERTIES
+                && record
+                    .contexts
+                    .iter()
+                    .any(|c| labels.iter().any(|label| label == &**c))
+                && let Err(at) = record.contexts.binary_search(&context)
+            {
+                record.contexts.insert(at, context.clone());
+            }
+        }
+    });
+}
+
 /// Records one declaration for `path`. `emit` only runs while a ledger is capturing.
 pub(crate) fn record(path: &TokenPath, emit: impl FnOnce() -> Emit) {
     with_active(|a| {

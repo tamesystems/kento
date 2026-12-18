@@ -516,3 +516,17 @@ fn tear_fix_dtcg_str_is_idempotent_on_messy_tokens() {
     )
     .check();
 }
+
+#[test]
+fn primer_css_only_needs_five_non_default_slices() {
+    use kento_parser::extends::expansion_count;
+    let (mut config, dir) =
+        Config::load_or_discover(Some(&real_world_dir("github-primer"))).unwrap();
+    config.validation.strict = false;
+    config.targets.retain(|_, target| target.plugin == "css");
+    let check = check_project(&config, &dir, &BTreeMap::new()).unwrap();
+    let start = expansion_count();
+    let outputs = generate_targets(&config, &check, &dir).unwrap();
+    assert_eq!(outputs.len(), 1);
+    assert_eq!(expansion_count() - start, 5, "three themes and two sizes");
+}

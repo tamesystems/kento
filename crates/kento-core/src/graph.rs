@@ -81,6 +81,15 @@ impl TokenGraph {
         self.tokens.get(path)
     }
 
+    /// Attach missing source locations without replacing nodes or rebuilding edges.
+    pub fn attach_spans(&mut self, spans: &BTreeMap<String, crate::SourceSpan>) {
+        for (path, node) in &mut self.tokens {
+            if node.span.is_none() {
+                node.span = spans.get(path.as_str()).copied();
+            }
+        }
+    }
+
     /// Iterates over all tokens in deterministic path order.
     pub fn iter(&self) -> impl Iterator<Item = (&TokenPath, &TokenNode)> {
         self.tokens.iter()

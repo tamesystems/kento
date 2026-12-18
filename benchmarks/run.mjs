@@ -313,7 +313,7 @@ for (const row of results) {
   );
 }
 console.log(
-  `\nMulti-context 52-file GitHub Primer (all 6 theme/size contexts -> CSS): Kento CLI = **${fmt(primerMulti)}**`,
+  `\nMulti-context 52-file GitHub Primer (4 themes × 3 sizes -> CSS): Kento CLI = **${fmt(primerMulti)}**`,
 );
 
 rmSync(tmpDir, { recursive: true, force: true });
