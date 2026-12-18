@@ -306,23 +306,12 @@ impl GroupExpansion<'_> {
         self.expand(&mut inherited, &pointer, &target_path);
         self.inheriting -= 1;
         if self.diagnostics.len() == before {
-            if let Some(map) = inherited.as_object_mut() {
-                let has_standard_type = map
-                    .get("$type")
-                    .and_then(Value::as_str)
-                    .and_then(TokenType::from_dtcg_str)
-                    .is_some();
-                if !has_standard_type
-                    && let Some(ancestor_type) = effective_ancestor_type(self.snapshot, &pointer)
-                {
-                    let is_standard = ancestor_type
-                        .as_str()
-                        .and_then(TokenType::from_dtcg_str)
-                        .is_some();
-                    if !map.contains_key("$type") || is_standard {
-                        map.insert("$type".to_owned(), ancestor_type);
-                    }
-                }
+            if let Some(map) = inherited.as_object_mut()
+                && !map.get("$type").is_some_and(is_standard_type)
+                && let Some(ancestor_type) = effective_ancestor_type(self.snapshot, &pointer)
+                && (!map.contains_key("$type") || is_standard_type(&ancestor_type))
+            {
+                map.insert("$type".to_owned(), ancestor_type);
             }
             Some(inherited)
         } else {
@@ -390,12 +379,15 @@ fn lookup_group_target<'a>(root: &'a Value, pointer: &str) -> Option<&'a Value> 
     Some(current)
 }
 
+fn is_standard_type(value: &Value) -> bool {
+    value.as_str().and_then(TokenType::from_dtcg_str).is_some()
+}
+
 /// The `$type` a group at `pointer` inherits from its proper ancestors in `snapshot`
 /// (including through an ancestor's own `$extends`), with a standard DTCG type taking
 /// precedence over a custom one, matching [`crate::parse_value_into`].
 fn effective_ancestor_type(snapshot: &Value, pointer: &str) -> Option<Value> {
-    let mut visiting = HashSet::new();
-    effective_ancestor_type_inner(snapshot, pointer, &mut visiting)
+    effective_ancestor_type_inner(snapshot, pointer, &mut HashSet::new())
 }
 
 fn effective_ancestor_type_inner(
@@ -411,12 +403,15 @@ fn effective_ancestor_type_inner(
     let mut current_ptr = String::new();
     let mut std_type: Option<Value> = None;
     let mut any_type: Option<Value> = None;
-    for segment in &segments[..segments.len() - 1] {
+    for (idx, segment) in segments.iter().enumerate() {
         if let Some(found) = group_effective_type(snapshot, current, &current_ptr, visiting) {
-            if found.as_str().and_then(TokenType::from_dtcg_str).is_some() {
+            if is_standard_type(&found) {
                 std_type = Some(found.clone());
             }
             any_type = Some(found);
+        }
+        if idx + 1 == segments.len() {
+            break;
         }
         let group = current.as_object()?;
         if group.contains_key("$value") {
@@ -425,12 +420,6 @@ fn effective_ancestor_type_inner(
         current_ptr.push('/');
         current_ptr.push_str(segment);
         current = group.get(&segment.replace("~1", "/").replace("~0", "~"))?;
-    }
-    if let Some(found) = group_effective_type(snapshot, current, &current_ptr, visiting) {
-        if found.as_str().and_then(TokenType::from_dtcg_str).is_some() {
-            std_type = Some(found.clone());
-        }
-        any_type = Some(found);
     }
     std_type.or(any_type)
 }
@@ -446,15 +435,10 @@ fn group_effective_type(
         return None;
     }
     let own = obj.get("$type").cloned();
-    if own
-        .as_ref()
-        .and_then(Value::as_str)
-        .and_then(TokenType::from_dtcg_str)
-        .is_some()
+    if own.as_ref().is_some_and(is_standard_type)
+        || visiting.len() >= MAX_EXTENDS_STEPS
+        || !visiting.insert(pointer.to_owned())
     {
-        return own;
-    }
-    if visiting.len() >= MAX_EXTENDS_STEPS || !visiting.insert(pointer.to_owned()) {
         return own;
     }
     let inherited = obj
@@ -464,23 +448,13 @@ fn group_effective_type(
         .and_then(|target_ptr| {
             let target = lookup_group_target(snapshot, &target_ptr)?;
             let target_own = group_effective_type(snapshot, target, &target_ptr, visiting);
-            if target_own
-                .as_ref()
-                .and_then(Value::as_str)
-                .and_then(TokenType::from_dtcg_str)
-                .is_some()
-            {
+            if target_own.as_ref().is_some_and(is_standard_type) {
                 return target_own;
             }
             effective_ancestor_type_inner(snapshot, &target_ptr, visiting).or(target_own)
         });
     visiting.remove(pointer);
-    if inherited
-        .as_ref()
-        .and_then(Value::as_str)
-        .and_then(TokenType::from_dtcg_str)
-        .is_some()
-    {
+    if inherited.as_ref().is_some_and(is_standard_type) {
         inherited
     } else {
         own.or(inherited)

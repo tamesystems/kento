@@ -72,6 +72,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 /// Where a token is: the file of its document, and its keys from the root.
 pub(crate) type Place = (String, Vec<String>);
 
+/// One resolver context: its optional theme name and ordered document file paths.
+pub(crate) type ContextSources = (Option<String>, Vec<String>);
+
 /// The one `$extensions` key of a token in a private copy: the number of its use.
 const MARK: &str = "org.kento.import.mark";
 
@@ -90,26 +93,6 @@ fn reference_of(value: &Value) -> Option<TokenPath> {
         Ok(reference) => Some(reference.target().clone()),
         Err(_) => None,
     }
-}
-
-/// A `$ref` JSON Pointer into a property of another token's `$value`, such as
-/// `{ "$ref": "#/base/$value/fontSize" }`.
-fn property_ref_of(value: &Value) -> Option<(TokenPath, String)> {
-    let obj = value.as_object()?;
-    if obj.len() != 1 {
-        return None;
-    }
-    let reference = obj.get("$ref")?.as_str()?;
-    let pointer = reference.strip_prefix('#')?;
-    if !pointer.starts_with('/') || !kento_parser::is_valid_json_pointer(pointer) {
-        return None;
-    }
-    let (token, property) = reference.split_once("/$value/")?;
-    if token == "#" {
-        return None;
-    }
-    let target = TokenPath::from_json_pointer(token).ok()?;
-    Some((target, format!("/{property}")))
 }
 
 /// What a declaration's line height is in one context: what the contexts have to agree
@@ -232,23 +215,21 @@ fn is_child(key: &str) -> bool {
 
 /// Settles every line height of `documents` (token documents by file path) that depends on
 /// a reference. `natives` are the places among them, tokens and groups, where the set
-/// itself says the Tokens Studio type `lineHeights`; `inherited` are the tokens whose
-/// `$type` the set does not say, and the import wrote from a group above them in the same
-/// set; `resolver` is the resolver document that names those files; `themes` are the
-/// contexts of its `theme` modifier, the default first, or empty when it has none.
+/// itself says the Tokens Studio type `lineHeights`; `inherited` lazily returns tokens
+/// whose `$type` the set does not say (written from a group above them in the same set);
+/// `context_sources` lists each context's optional theme name and ordered document paths.
 pub(crate) fn settle(
     documents: &mut BTreeMap<String, Value>,
     natives: &BTreeSet<Place>,
     inherited: impl FnOnce(Option<&HashSet<String>>) -> HashSet<Place>,
-    resolver: &Value,
-    themes: &[String],
+    context_sources: &[ContextSources],
 ) -> Settled {
     let Some((uses, kept)) = candidates(documents, natives) else {
         return Settled::default();
     };
     let inherited = inherited(kept.as_ref());
     let marks = Marks::new(natives, &uses, kept).without_types_at(inherited);
-    let contexts = contexts_read(documents, &marks, resolver, themes, &uses);
+    let contexts = contexts_read(documents, &marks, context_sources, &uses);
     let mut heights: Vec<Vec<Found<'_, '_>>> = vec![Vec::new(); uses.len()];
     for context in &contexts {
         for (index, at, outcome) in &context.found {
@@ -393,7 +374,7 @@ fn candidates(
             .and_then(|fields| fields.get("fontSize"))
             .and_then(|value| {
                 reference_of(value)
-                    .or_else(|| property_ref_of(value).map(|(target, _)| target))
+                    .or_else(|| kento_parser::parse_property_ref(value).map(|(target, _)| target))
                     .map(|target| target.as_str().to_owned())
             });
         [field(place, "lineHeight"), size_target]
@@ -427,9 +408,9 @@ fn find_uses(
         let depends = !typed_otherwise
             && value.as_object().is_some_and(|fields| {
                 let height = fields.get("lineHeight");
-                let size_is_reference = fields
-                    .get("fontSize")
-                    .is_some_and(|v| reference_of(v).is_some() || property_ref_of(v).is_some());
+                let size_is_reference = fields.get("fontSize").is_some_and(|v| {
+                    reference_of(v).is_some() || kento_parser::parse_property_ref(v).is_some()
+                });
                 (references && height.and_then(reference_of).is_some())
                     || (size_is_reference
                         && matches!(
@@ -510,7 +491,10 @@ impl Reach {
                 let target = target.as_str().to_owned();
                 self.next.entry(path.clone()).or_default().push(target);
             } else if value.get("$ref").is_some()
-                || value.get("fontSize").and_then(property_ref_of).is_some()
+                || value
+                    .get("fontSize")
+                    .and_then(kento_parser::parse_property_ref)
+                    .is_some()
             {
                 self.any = true;
             }
@@ -577,40 +561,6 @@ impl Reach {
         kept.extend(above);
         Some(kept)
     }
-}
-
-/// The files a context takes its tokens from, in the order the resolver merges them:
-/// `resolutionOrder`, with each set's sources and, for the `theme` modifier, the sources
-/// of `theme`'s context. (This reads the resolver document the import itself writes: sets
-/// and one modifier, every source a file.)
-fn sources_of<'r>(resolver: &'r Value, theme: Option<&str>) -> Vec<&'r str> {
-    let mut files = Vec::new();
-    let order = resolver.get("resolutionOrder").and_then(Value::as_array);
-    for entry in order.into_iter().flatten() {
-        let Some(pointer) = entry.get("$ref").and_then(Value::as_str) else {
-            continue;
-        };
-        let sources = if pointer == "#/modifiers/theme" {
-            theme.and_then(|theme| {
-                resolver
-                    .pointer("/modifiers/theme/contexts")
-                    .and_then(|contexts| contexts.get(theme))
-            })
-        } else {
-            pointer
-                .strip_prefix('#')
-                .and_then(|pointer| resolver.pointer(pointer))
-                .and_then(|set| set.get("sources"))
-        };
-        let sources = sources.and_then(Value::as_array);
-        files.extend(
-            sources
-                .into_iter()
-                .flatten()
-                .filter_map(|source| source.get("$ref").and_then(Value::as_str)),
-        );
-    }
-    files
 }
 
 /// What a private copy says of its tokens that the document does not.
@@ -778,40 +728,21 @@ impl<'g> Context<'g> {
     fn resolve_size(&self, mut current: &'g Value) -> Option<&'g Value> {
         const MAX_DEPTH: usize = 256;
         let mut visiting: HashSet<(TokenPath, String)> = HashSet::new();
+        let mut alias_target: Option<TokenPath> = None;
         for _ in 0..=MAX_DEPTH {
-            if let Some(target) = reference_of(current) {
-                let key = (target.clone(), String::new());
-                if !visiting.insert(key) {
+            if let Some(target) = alias_target.take().or_else(|| reference_of(current)) {
+                if !visiting.insert((target.clone(), String::new())) {
                     return None;
                 }
-                let token = self.graph.get(&target)?;
-                match &token.value {
-                    TokenValue::Alias(next) => {
-                        let mut path = next.clone();
-                        loop {
-                            let key = (path.clone(), String::new());
-                            if !visiting.insert(key) || visiting.len() > MAX_DEPTH {
-                                return None;
-                            }
-                            let token = self.graph.get(&path)?;
-                            match &token.value {
-                                TokenValue::Alias(next) => path = next.clone(),
-                                TokenValue::Raw(raw) => {
-                                    current = raw;
-                                    break;
-                                }
-                            }
-                        }
-                    }
+                match &self.graph.get(&target)?.value {
+                    TokenValue::Alias(next) => alias_target = Some(next.clone()),
                     TokenValue::Raw(raw) => current = raw,
                 }
-            } else if let Some((target, pointer)) = property_ref_of(current) {
-                let key = (target.clone(), pointer.clone());
-                if !visiting.insert(key) {
+            } else if let Some((target, pointer)) = kento_parser::parse_property_ref(current) {
+                if !visiting.insert((target.clone(), pointer.clone())) {
                     return None;
                 }
-                let token = self.graph.get(&target)?;
-                let TokenValue::Raw(raw) = &token.value else {
+                let TokenValue::Raw(raw) = &self.graph.get(&target)?.value else {
                     return None;
                 };
                 current = raw.pointer(&pointer)?;
@@ -853,7 +784,9 @@ impl<'g> Context<'g> {
         let size = match fields.get("fontSize") {
             None => Err(SizeFault::Missing),
             Some(font_size) => {
-                if reference_of(font_size).is_some() || property_ref_of(font_size).is_some() {
+                if reference_of(font_size).is_some()
+                    || kento_parser::parse_property_ref(font_size).is_some()
+                {
                     match self.resolve_size(font_size) {
                         Some(value) => font_size_px(Some(value))
                             .ok_or_else(|| SizeFault::NotPixels(shown(value))),
@@ -902,28 +835,23 @@ struct Copies<'d> {
     made: HashMap<&'d str, Value>,
 }
 
-/// The line heights of every context that has a file of a use, in the order of `themes`.
+/// The line heights of every context that has a file of a use, in declaration order.
 /// Contexts with the same sources in the same order are merged and parsed once.
 fn contexts_read<'t>(
     documents: &BTreeMap<String, Value>,
     marks: &Marks,
-    resolver: &Value,
-    themes: &'t [String],
+    context_sources: &'t [ContextSources],
     uses: &[Place],
 ) -> Vec<Read<'t>> {
     let files: HashSet<&str> = uses.iter().map(|(file, _)| file.as_str()).collect();
-    let contexts: Vec<Option<&str>> = if themes.is_empty() {
-        vec![None]
-    } else {
-        themes.iter().map(|theme| Some(theme.as_str())).collect()
-    };
     let mut lists: Vec<(Vec<&str>, Vec<Option<&str>>)> = Vec::new();
     let mut known: HashMap<Vec<&str>, usize> = HashMap::new();
-    for theme in contexts {
-        let sources = sources_of(resolver, theme);
+    for (theme, sources) in context_sources {
+        let sources: Vec<&str> = sources.iter().map(String::as_str).collect();
         if !sources.iter().any(|file| files.contains(file)) {
             continue;
         }
+        let theme = theme.as_deref();
         if let Some(index) = known.get(&sources) {
             lists[*index].1.push(theme);
         } else {
@@ -1025,25 +953,16 @@ fn token_at_mut<'d>(document: &'d mut Value, path: &[String]) -> Option<&'d mut 
 mod tests {
     use super::*;
 
-    fn themed(themes: &[(&str, &[&str])]) -> (Value, Vec<String>) {
-        let contexts: Map<String, Value> = themes
+    fn themed(themes: &[(&str, &[&str])]) -> Vec<(Option<String>, Vec<String>)> {
+        themes
             .iter()
             .map(|(theme, files)| {
-                let sources: Vec<Value> =
-                    files.iter().map(|file| json!({ "$ref": file })).collect();
-                ((*theme).to_owned(), Value::Array(sources))
+                (
+                    Some((*theme).to_owned()),
+                    files.iter().map(|file| (*file).to_owned()).collect(),
+                )
             })
-            .collect();
-        let resolver = json!({
-            "version": "2025.10",
-            "modifiers": { "theme": { "contexts": contexts } },
-            "resolutionOrder": [{ "$ref": "#/modifiers/theme" }]
-        });
-        let names = themes
-            .iter()
-            .map(|(theme, _)| (*theme).to_owned())
-            .collect();
-        (resolver, names)
+            .collect()
     }
 
     fn body(line_height: &str) -> Value {
@@ -1085,14 +1004,8 @@ mod tests {
         } });
         for natives in [BTreeSet::new(), BTreeSet::from([lh.clone()])] {
             let mut documents = BTreeMap::from([("a.json".to_owned(), plain.clone())]);
-            let (resolver, themes) = themed(&forty);
-            let settled = settle(
-                &mut documents,
-                &natives,
-                |_| HashSet::new(),
-                &resolver,
-                &themes,
-            );
+            let contexts = themed(&forty);
+            let settled = settle(&mut documents, &natives, |_| HashSet::new(), &contexts);
             assert_eq!(settled.contexts, 0);
             assert_eq!(documents["a.json"], plain);
         }
@@ -1100,13 +1013,12 @@ mod tests {
         // multiple, and nothing to settle.
         let alias = json!({ "n": { "$type": "number", "$value": 1.5 }, "body": body("{n}") });
         let mut documents = BTreeMap::from([("a.json".to_owned(), alias.clone())]);
-        let (resolver, themes) = themed(&forty);
+        let contexts = themed(&forty);
         let settled = settle(
             &mut documents,
             &BTreeSet::new(),
             |_| HashSet::new(),
-            &resolver,
-            &themes,
+            &contexts,
         );
         assert_eq!(settled.contexts, 0);
         assert_eq!(documents["a.json"], alias);
@@ -1115,14 +1027,8 @@ mod tests {
         let used = json!({ "lh": native(24), "body": body("{lh}") });
         let mut documents = BTreeMap::from([("a.json".to_owned(), used)]);
         let natives = BTreeSet::from([lh.clone()]);
-        let (resolver, themes) = themed(&forty);
-        let settled = settle(
-            &mut documents,
-            &natives,
-            |_| HashSet::new(),
-            &resolver,
-            &themes,
-        );
+        let contexts = themed(&forty);
+        let settled = settle(&mut documents, &natives, |_| HashSet::new(), &contexts);
         assert_eq!(settled.contexts, 1);
         assert_eq!(settled.warnings.len(), 0);
         assert_eq!(
@@ -1138,24 +1044,16 @@ mod tests {
             ("b.json".to_owned(), json!({ "lh": native(20) })),
         ]);
         let natives = BTreeSet::from([lh, place("b.json", &["lh"])]);
-        let (resolver, themes) = themed(&[
+        let contexts = themed(&[
             ("one", &["a.json", "b.json"]),
             ("two", &["b.json", "a.json"]),
             ("three", &["a.json", "b.json"]),
             ("four", &["b.json", "a.json"]),
             ("five", &["b.json"]),
         ]);
-        let before = resolver.clone();
-        let settled = settle(
-            &mut documents,
-            &natives,
-            |_| HashSet::new(),
-            &resolver,
-            &themes,
-        );
+        let settled = settle(&mut documents, &natives, |_| HashSet::new(), &contexts);
         assert_eq!(settled.contexts, 2);
-        // They disagree: nothing is generated, in the documents or the resolver.
-        assert_eq!(resolver, before);
+        // They disagree: nothing is generated.
         let mut expected = shared;
         expected["body"]["$value"]["lineHeight"] = json!("{lh}px");
         assert_eq!(documents["a.json"], expected);
@@ -1191,14 +1089,8 @@ mod tests {
             documents.insert(name.clone(), json!({ "unused": native(24) }));
             natives.insert(place(name, &["unused"]));
         }
-        let (resolver, themes) = themed(&themes);
-        let settled = settle(
-            &mut documents,
-            &natives,
-            |_| HashSet::new(),
-            &resolver,
-            &themes,
-        );
+        let contexts = themed(&themes);
+        let settled = settle(&mut documents, &natives, |_| HashSet::new(), &contexts);
         assert_eq!(settled.contexts, 0);
         assert_eq!(documents["common"], common);
 
@@ -1208,13 +1100,7 @@ mod tests {
             "t7".to_owned(),
             json!({ "unused": native(24), "factor": { "$type": "number", "$value": "{unused}" } }),
         );
-        let settled = settle(
-            &mut documents,
-            &natives,
-            |_| HashSet::new(),
-            &resolver,
-            &themes,
-        );
+        let settled = settle(&mut documents, &natives, |_| HashSet::new(), &contexts);
         assert_eq!(settled.contexts, 40);
         assert_eq!(settled.warnings.len(), 1);
 
@@ -1226,14 +1112,8 @@ mod tests {
                     "body": body("{alt.lh}") }),
         )]);
         let natives = BTreeSet::from([place("common", &["base", "lh"])]);
-        let (resolver, themes) = themed(&[("one", &["common"])]);
-        let settled = settle(
-            &mut documents,
-            &natives,
-            |_| HashSet::new(),
-            &resolver,
-            &themes,
-        );
+        let contexts = themed(&[("one", &["common"])]);
+        let settled = settle(&mut documents, &natives, |_| HashSet::new(), &contexts);
         assert_eq!(settled.contexts, 1);
         assert_eq!(
             documents["common"]["body"]["$value"]["lineHeight"],
@@ -1264,15 +1144,9 @@ mod tests {
 
         // It is not a `lineHeights` token, and `{fake}` stays.
         let mut documents = BTreeMap::from([("a.json".to_owned(), document.clone())]);
-        let (resolver, themes) = themed(&[("one", &["a.json"])]);
+        let contexts = themed(&[("one", &["a.json"])]);
         // (The filter stops this one; the graph below is what it would have come to.)
-        let settled = settle(
-            &mut documents,
-            &natives,
-            |_| HashSet::new(),
-            &resolver,
-            &themes,
-        );
+        let settled = settle(&mut documents, &natives, |_| HashSet::new(), &contexts);
         assert_eq!(settled.contexts, 0);
         assert_eq!(documents["a.json"], document);
         let documents = BTreeMap::from([("a.json".to_owned(), document)]);
@@ -1483,25 +1357,5 @@ mod tests {
 
         // Without any place typed `lineHeights` beneath or at it, nothing is read.
         assert!(candidates(&documents, &BTreeSet::from([place("native", &["other"])])).is_none());
-    }
-
-    /// The order the import's own resolver documents merge their files in.
-    #[test]
-    fn sources_are_read_in_resolution_order() {
-        let sets = json!({
-            "version": "2025.10",
-            "sets": {
-                "core": { "sources": [{ "$ref": "tokens/core.tokens.json" }] },
-                "dense": { "sources": [{ "$ref": "tokens/dense.tokens.json" }] }
-            },
-            "resolutionOrder": [{ "$ref": "#/sets/dense" }, { "$ref": "#/sets/core" }]
-        });
-        assert_eq!(
-            sources_of(&sets, None),
-            ["tokens/dense.tokens.json", "tokens/core.tokens.json"]
-        );
-        let (themed, _) = themed(&[("light", &["b.json", "a.json"])]);
-        assert_eq!(sources_of(&themed, Some("light")), ["b.json", "a.json"]);
-        assert_eq!(sources_of(&themed, Some("dark")).len(), 0);
     }
 }

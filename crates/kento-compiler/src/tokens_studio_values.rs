@@ -97,7 +97,7 @@ pub(crate) fn export_value<'a>(
     }
 }
 
-fn float_to_u8(channel: f64) -> u8 {
+pub(crate) fn float_to_u8(channel: f64) -> u8 {
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     {
         (channel.clamp(0.0, 1.0) * 255.0).round() as u8
@@ -400,7 +400,7 @@ fn read_dimension(value: &Value) -> Option<Value> {
     }
 }
 
-fn parse_dimension(text: &str) -> Option<Value> {
+pub(crate) fn parse_dimension(text: &str) -> Option<Value> {
     let (number, unit) = if let Some(number) = text.strip_suffix("rem") {
         (number, "rem")
     } else if let Some(number) = text.strip_suffix("px") {
@@ -416,8 +416,7 @@ fn parse_dimension(text: &str) -> Option<Value> {
     Some(json!({ "value": value, "unit": unit }))
 }
 
-fn read_duration(value: &Value) -> Option<Value> {
-    let text = value.as_str()?.trim();
+pub(crate) fn parse_duration(text: &str) -> Option<Value> {
     let (number, unit) = if let Some(number) = text.strip_suffix("ms") {
         (number, "ms")
     } else {
@@ -429,6 +428,10 @@ fn read_duration(value: &Value) -> Option<Value> {
         .ok()
         .filter(|v| v.is_finite())?;
     Some(json!({ "value": value, "unit": unit }))
+}
+
+fn read_duration(value: &Value) -> Option<Value> {
+    parse_duration(value.as_str()?.trim())
 }
 
 fn read_color(value: &Value) -> Option<Value> {

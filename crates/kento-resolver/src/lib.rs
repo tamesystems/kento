@@ -366,13 +366,11 @@ impl ValueResolver<'_> {
                 );
                 return None;
             };
-            if let Some((token, property)) = pointer.split_once("/$value/") {
-                let target = if token == "#" {
-                    Err(TokenPathError::Empty)
-                } else {
-                    TokenPath::from_json_pointer(token)
+            if let Some(parsed) = kento_parser::parse_property_pointer(pointer) {
+                return match parsed {
+                    Ok((target, property)) => self.follow_reference(Ok(target), &property, depth),
+                    Err(err) => self.follow_reference(Err(err), "", depth),
                 };
-                return self.follow_reference(target, &format!("/{property}"), depth);
             }
         }
 

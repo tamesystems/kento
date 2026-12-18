@@ -12,7 +12,9 @@ use crate::format::canonicalize_json;
 use crate::import_names::{ImportOptions, NameHint};
 use crate::react_native::{REM_TO_DP, dimension_to_dp_with_base};
 use crate::tokens_studio_heights;
-use crate::tokens_studio_values::{References, export_value, import_value};
+use crate::tokens_studio_values::{
+    References, export_value, float_to_u8, import_value, parse_dimension, parse_duration,
+};
 use kento_color::{ColorComponent, ColorSpace, ColorValue};
 use kento_core::{
     DurationUnit, FontFamilyValue, TokenGraph, TokenPath, TokenRole, TokenValue, TypedValue, role,
@@ -535,7 +537,6 @@ pub fn import_tokens_studio(raw_json: &str) -> Result<ImportedProject, InteropEr
 /// child key `root_key` becomes its group's `$root` token again, and every reference to it
 /// (`{color.blue.DEFAULT}`) is rewritten to match (`{color.blue.$root}`). A group at that key
 /// is left as it is.
-#[allow(clippy::too_many_lines)]
 pub fn import_tokens_studio_with(
     raw_json: &str,
     root_key: Option<&RootKey>,
@@ -561,8 +562,7 @@ pub fn import_tokens_studio_with(
     let themes = root_obj
         .get("$themes")
         .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
+        .map_or(&[][..], Vec::as_slice);
 
     // Collect top-level token set names (everything not starting with '$').
     let mut set_names: Vec<String> = Vec::new();
@@ -583,13 +583,6 @@ pub fn import_tokens_studio_with(
         ));
     }
 
-    let mut files: BTreeMap<PathBuf, String> = BTreeMap::new();
-    // The token document of each set, by the path it is written at.
-    let mut documents: BTreeMap<String, Value> = BTreeMap::new();
-    let mut natives: BTreeSet<tokens_studio_heights::Place> = BTreeSet::new();
-    let mut set_file_paths: BTreeMap<String, String> = BTreeMap::new();
-    let mut token_count = 0usize;
-
     // Which tokens sit at the root key, in any set: a reference names one of them whichever
     // set it is written in.
     let mut roots = BTreeSet::new();
@@ -600,6 +593,12 @@ pub fn import_tokens_studio_with(
             }
         }
     }
+
+    let mut documents: BTreeMap<String, Value> = BTreeMap::new();
+    let mut natives: BTreeSet<tokens_studio_heights::Place> = BTreeSet::new();
+    let mut set_file_paths: BTreeMap<String, String> = BTreeMap::new();
+    let mut token_count = 0usize;
+
     for set_name in &set_names {
         let Some(set_val) = root_obj.get(set_name) else {
             continue;
@@ -625,72 +624,16 @@ pub fn import_tokens_studio_with(
         set_file_paths.insert(set_name.clone(), rel_path);
     }
 
-    let mut resolver_sets = Map::new();
-    let mut resolver_modifiers = Map::new();
-    let mut resolution_order: Vec<Value> = Vec::new();
-    let mut modes_imported = 0usize;
-    let mut theme_contexts: Vec<String> = Vec::new();
-
-    if themes.is_empty() {
-        for set_name in &set_names {
-            let slug = slugify(set_name);
-            let rel_path = &set_file_paths[set_name];
-            resolver_sets.insert(slug.clone(), json!({ "sources": [{ "$ref": rel_path }] }));
-            resolution_order.push(json!({ "$ref": format!("#/sets/{slug}") }));
-        }
-        modes_imported = 1;
-    } else {
-        let mut contexts_obj = Map::new();
-        let mut default_theme = None;
-
-        for theme in &themes {
-            let Some(theme_name) = theme.get("name").and_then(Value::as_str) else {
-                continue;
-            };
-            let theme_slug = slugify(theme_name);
-            if default_theme.is_none() {
-                default_theme = Some(theme_slug.clone());
-            }
-
-            let mut sources: Vec<Value> = Vec::new();
-            if let Some(selected) = theme.get("selectedTokenSets").and_then(Value::as_object) {
-                for set_name in &set_names {
-                    let status = selected
-                        .get(set_name)
-                        .and_then(Value::as_str)
-                        .unwrap_or("disabled");
-                    if status == "enabled" || status == "source" {
-                        sources.push(json!({ "$ref": set_file_paths[set_name] }));
-                    }
-                }
-            }
-
-            if !sources.is_empty() {
-                theme_contexts.push(theme_slug.clone());
-                contexts_obj.insert(theme_slug, Value::Array(sources));
-                modes_imported += 1;
-            }
-        }
-
-        if !contexts_obj.is_empty() {
-            let mut mod_obj = Map::new();
-            mod_obj.insert("contexts".to_owned(), Value::Object(contexts_obj));
-            if let Some(def) = default_theme {
-                mod_obj.insert("default".to_owned(), Value::String(def));
-            }
-            resolver_modifiers.insert("theme".to_owned(), Value::Object(mod_obj));
-            resolution_order.push(json!({ "$ref": "#/modifiers/theme" }));
-        }
-    }
-
-    let resolver_val = build_resolver_json(resolver_sets, resolver_modifiers, resolution_order);
+    let (resolver_val, context_sources, modes_imported) =
+        build_tokens_studio_resolver(&set_names, &set_file_paths, themes);
     let settled = tokens_studio_heights::settle(
         &mut documents,
         &natives,
         |kept| collect_inherited_tokens(root_obj, &set_names, &set_file_paths, root_key, kept),
-        &resolver_val,
-        &theme_contexts,
+        &context_sources,
     );
+
+    let mut files: BTreeMap<PathBuf, String> = BTreeMap::new();
     for (rel_path, document) in &documents {
         files.insert(PathBuf::from(rel_path), format_pretty_json(document));
     }
@@ -710,6 +653,79 @@ pub fn import_tokens_studio_with(
         modes_imported,
         warnings: settled.warnings,
     })
+}
+
+fn build_tokens_studio_resolver(
+    set_names: &[String],
+    set_file_paths: &BTreeMap<String, String>,
+    themes: &[Value],
+) -> (Value, Vec<tokens_studio_heights::ContextSources>, usize) {
+    let mut resolver_sets = Map::new();
+    let mut resolver_modifiers = Map::new();
+    let mut resolution_order: Vec<Value> = Vec::new();
+    let mut context_sources: Vec<tokens_studio_heights::ContextSources> = Vec::new();
+    let mut modes_imported = 0usize;
+
+    if themes.is_empty() {
+        let mut all_sources = Vec::with_capacity(set_names.len());
+        for set_name in set_names {
+            let slug = slugify(set_name);
+            let rel_path = &set_file_paths[set_name];
+            all_sources.push(rel_path.clone());
+            resolver_sets.insert(slug.clone(), json!({ "sources": [{ "$ref": rel_path }] }));
+            resolution_order.push(json!({ "$ref": format!("#/sets/{slug}") }));
+        }
+        context_sources.push((None, all_sources));
+        modes_imported = 1;
+    } else {
+        let mut contexts_obj = Map::new();
+        let mut default_theme = None;
+
+        for theme in themes {
+            let Some(theme_name) = theme.get("name").and_then(Value::as_str) else {
+                continue;
+            };
+            let theme_slug = slugify(theme_name);
+            if default_theme.is_none() {
+                default_theme = Some(theme_slug.clone());
+            }
+
+            let mut source_paths = Vec::new();
+            let mut sources: Vec<Value> = Vec::new();
+            if let Some(selected) = theme.get("selectedTokenSets").and_then(Value::as_object) {
+                for set_name in set_names {
+                    let status = selected
+                        .get(set_name)
+                        .and_then(Value::as_str)
+                        .unwrap_or("disabled");
+                    if status == "enabled" || status == "source" {
+                        let rel_path = &set_file_paths[set_name];
+                        source_paths.push(rel_path.clone());
+                        sources.push(json!({ "$ref": rel_path }));
+                    }
+                }
+            }
+
+            if !sources.is_empty() {
+                context_sources.push((Some(theme_slug.clone()), source_paths));
+                contexts_obj.insert(theme_slug, Value::Array(sources));
+                modes_imported += 1;
+            }
+        }
+
+        if !contexts_obj.is_empty() {
+            let mut mod_obj = Map::new();
+            mod_obj.insert("contexts".to_owned(), Value::Object(contexts_obj));
+            if let Some(def) = default_theme {
+                mod_obj.insert("default".to_owned(), Value::String(def));
+            }
+            resolver_modifiers.insert("theme".to_owned(), Value::Object(mod_obj));
+            resolution_order.push(json!({ "$ref": "#/modifiers/theme" }));
+        }
+    }
+
+    let resolver_val = build_resolver_json(resolver_sets, resolver_modifiers, resolution_order);
+    (resolver_val, context_sources, modes_imported)
 }
 
 fn is_tokens_studio_token(node: &Value) -> bool {
@@ -743,6 +759,64 @@ fn collect_root_key_tokens(node: &Value, at: &str, root_key: &str, out: &mut BTr
     }
 }
 
+struct InheritedCollector<'a> {
+    root_key: Option<&'a str>,
+    kept: Option<&'a HashSet<String>>,
+    path: Vec<String>,
+    dotted: String,
+    out: HashSet<tokens_studio_heights::Place>,
+}
+
+impl InheritedCollector<'_> {
+    fn walk(&mut self, node: &Value, inherited_type: Option<&str>, rel_path: &str) {
+        let Some(obj) = node.as_object() else {
+            return;
+        };
+        let own_type = obj
+            .get("$type")
+            .or_else(|| obj.get("type"))
+            .and_then(Value::as_str);
+        if obj.contains_key("$value") || obj.contains_key("value") {
+            if own_type.is_none() && inherited_type.is_some() {
+                self.out.insert((rel_path.to_owned(), self.path.clone()));
+            }
+            return;
+        }
+        let effective_type = own_type.or(inherited_type);
+        let renamed = self
+            .root_key
+            .filter(|key| obj.get(*key).is_some_and(is_tokens_studio_token));
+        for (k, v) in obj {
+            if matches!(
+                k.as_str(),
+                "$type" | "type" | "$description" | "description"
+            ) || (k.starts_with('$') && k != "$root")
+            {
+                continue;
+            }
+            let key = if renamed == Some(k.as_str()) {
+                "$root"
+            } else {
+                k.as_str()
+            };
+            let prev_len = self.dotted.len();
+            if prev_len > 0 {
+                self.dotted.push('.');
+            }
+            self.dotted.push_str(key);
+            if self
+                .kept
+                .is_none_or(|kept| kept.contains(self.dotted.as_str()))
+            {
+                self.path.push(key.to_owned());
+                self.walk(v, effective_type, rel_path);
+                self.path.pop();
+            }
+            self.dotted.truncate(prev_len);
+        }
+    }
+}
+
 /// Tokens whose `$type` is not their own (written from an enclosing group of the same
 /// set), collected lazily only when line-height settlement runs, and pruned to `kept` when
 /// reachability pruning is active.
@@ -753,91 +827,21 @@ fn collect_inherited_tokens(
     root_key: Option<&RootKey>,
     kept: Option<&HashSet<String>>,
 ) -> HashSet<tokens_studio_heights::Place> {
-    let mut out = HashSet::new();
-    let root_key = root_key.map(RootKey::as_str);
-    let mut path = Vec::new();
-    let mut dotted = String::new();
-    for set_name in set_names {
-        let Some(set_val) = root_obj.get(set_name) else {
-            continue;
-        };
-        let Some(rel_path) = set_file_paths.get(set_name) else {
-            continue;
-        };
-        collect_inherited_node(
-            set_val,
-            None,
-            root_key,
-            rel_path,
-            kept,
-            &mut path,
-            &mut dotted,
-            &mut out,
-        );
-    }
-    out
-}
-
-#[allow(clippy::too_many_arguments)]
-fn collect_inherited_node(
-    node: &Value,
-    inherited_type: Option<&str>,
-    root_key: Option<&str>,
-    rel_path: &str,
-    kept: Option<&HashSet<String>>,
-    path: &mut Vec<String>,
-    dotted: &mut String,
-    out: &mut HashSet<tokens_studio_heights::Place>,
-) {
-    let Some(obj) = node.as_object() else {
-        return;
+    let mut collector = InheritedCollector {
+        root_key: root_key.map(RootKey::as_str),
+        kept,
+        path: Vec::new(),
+        dotted: String::new(),
+        out: HashSet::new(),
     };
-    let own_type = obj
-        .get("$type")
-        .or_else(|| obj.get("type"))
-        .and_then(Value::as_str);
-    if obj.contains_key("$value") || obj.contains_key("value") {
-        if own_type.is_none() && inherited_type.is_some() {
-            out.insert((rel_path.to_owned(), path.clone()));
-        }
-        return;
-    }
-    let effective_type = own_type.or(inherited_type);
-    let renamed = root_key.filter(|key| obj.get(*key).is_some_and(is_tokens_studio_token));
-    for (k, v) in obj {
-        if matches!(
-            k.as_str(),
-            "$type" | "type" | "$description" | "description"
-        ) || (k.starts_with('$') && k != "$root")
+    for set_name in set_names {
+        if let (Some(set_val), Some(rel_path)) =
+            (root_obj.get(set_name), set_file_paths.get(set_name))
         {
-            continue;
+            collector.walk(set_val, None, rel_path);
         }
-        let key = if renamed == Some(k.as_str()) {
-            "$root"
-        } else {
-            k.as_str()
-        };
-        let prev_len = dotted.len();
-        if prev_len > 0 {
-            dotted.push('.');
-        }
-        dotted.push_str(key);
-        if kept.is_none_or(|kept| kept.contains(dotted.as_str())) {
-            path.push(key.to_owned());
-            collect_inherited_node(
-                v,
-                effective_type,
-                root_key,
-                rel_path,
-                kept,
-                path,
-                dotted,
-                out,
-            );
-            path.pop();
-        }
-        dotted.truncate(prev_len);
     }
+    collector.out
 }
 
 /// One set of a Tokens Studio document on its way to DTCG.
@@ -988,12 +992,12 @@ fn upgrade_tokens_studio_value(val: &Value, token_type: Option<&str>, is_dtcg: b
             return color_val;
         }
         if token_type == Some("dimension")
-            && let Some(dim_val) = parse_legacy_dimension_to_dtcg(trimmed)
+            && let Some(dim_val) = parse_dimension(trimmed)
         {
             return dim_val;
         }
         if token_type == Some("duration")
-            && let Some(dur_val) = parse_legacy_duration_to_dtcg(trimmed)
+            && let Some(dur_val) = parse_duration(trimmed)
         {
             return dur_val;
         }
@@ -1058,37 +1062,6 @@ pub fn parse_legacy_hex_to_dtcg(raw: &str) -> Option<Value> {
         hex: Some(hex6),
     };
     serde_json::to_value(color).ok()
-}
-
-fn parse_legacy_dimension_to_dtcg(raw: &str) -> Option<Value> {
-    if let Some(num) = raw.strip_suffix("rem")
-        && let Ok(v) = num.trim().parse::<f64>()
-    {
-        return Some(json!({ "value": v, "unit": "rem" }));
-    }
-    if let Some(num) = raw.strip_suffix("px")
-        && let Ok(v) = num.trim().parse::<f64>()
-    {
-        return Some(json!({ "value": v, "unit": "px" }));
-    }
-    if let Ok(v) = raw.parse::<f64>() {
-        return Some(json!({ "value": v, "unit": "px" }));
-    }
-    None
-}
-
-fn parse_legacy_duration_to_dtcg(raw: &str) -> Option<Value> {
-    if let Some(num) = raw.strip_suffix("ms")
-        && let Ok(v) = num.trim().parse::<f64>()
-    {
-        return Some(json!({ "value": v, "unit": "ms" }));
-    }
-    if let Some(num) = raw.strip_suffix('s')
-        && let Ok(v) = num.trim().parse::<f64>()
-    {
-        return Some(json!({ "value": v, "unit": "s" }));
-    }
-    None
 }
 
 fn figma_var_to_dtcg(
@@ -1600,11 +1573,6 @@ fn slugify(raw: &str) -> String {
 
 fn round6(v: f64) -> f64 {
     (v * 1_000_000.0).round() / 1_000_000.0
-}
-
-#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-fn float_to_u8(v: f64) -> u8 {
-    (v.clamp(0.0, 1.0) * 255.0).round() as u8
 }
 
 /// [`export_tokens_studio`], checked like `kento export tokens-studio`: a tree the format

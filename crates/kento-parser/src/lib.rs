@@ -12,7 +12,7 @@ pub use extends::{
 pub use spans::index_json_key_spans;
 pub use validate::{validate_typed_value, validate_typed_value_lenient};
 
-use kento_core::token::parse_inline_ref;
+use kento_core::token::{TokenPathError, parse_inline_ref};
 use kento_core::{
     Diagnostic, DiagnosticCode, GroupMetadata, TokenDeprecation, TokenGraph, TokenNode, TokenPath,
     TokenType, TokenValue,
@@ -28,6 +28,36 @@ pub fn is_valid_json_pointer(pointer: &str) -> bool {
         && pointer
             .match_indices('~')
             .all(|(index, _)| matches!(pointer.as_bytes().get(index + 1), Some(b'0' | b'1')))
+}
+
+/// Parses a `#/.../$value/...` property JSON Pointer into its target token path and
+/// sub-value JSON Pointer (leading `/`). Returns `None` for non-property pointers.
+#[must_use]
+pub fn parse_property_pointer(
+    pointer: &str,
+) -> Option<Result<(TokenPath, String), TokenPathError>> {
+    let raw = pointer.strip_prefix('#')?;
+    if !raw.starts_with('/') || !is_valid_json_pointer(raw) {
+        return None;
+    }
+    let (token, property) = pointer.split_once("/$value/")?;
+    let target = if token == "#" {
+        Err(TokenPathError::Empty)
+    } else {
+        TokenPath::from_json_pointer(token)
+    };
+    Some(target.map(|path| (path, format!("/{property}"))))
+}
+
+/// Parses a `{ "$ref": "#/.../$value/..." }` JSON object into its target token path and
+/// sub-value JSON Pointer.
+#[must_use]
+pub fn parse_property_ref(val: &Value) -> Option<(TokenPath, String)> {
+    let obj = val.as_object()?;
+    if obj.len() != 1 {
+        return None;
+    }
+    parse_property_pointer(obj.get("$ref")?.as_str()?)?.ok()
 }
 
 /// Output of parsing one or more DTCG token documents.

@@ -761,20 +761,16 @@ impl EmitLedger {
         }
         if let Some((d_key, d_file, d_name, d_path)) = self.displaced.take() {
             if d_key == key && d_file == file && d_path != rec.path {
-                self.observed.push(Collision {
-                    kind: CollisionKind::LeafGroup,
-                    target: rec.target.to_string(),
-                    plugin: rec.plugin.to_string(),
-                    file: self.file_path(file),
-                    scope: rec.scope.label.to_string(),
-                    name: d_name,
-                    paths: vec![d_path.as_str().to_owned(), rec.path.as_str().to_owned()],
-                    detail: "the group was mistaken for a leaf value and moved, so the first \
-                             token no longer resolves"
+                self.observed.push(Collision::for_record(
+                    CollisionKind::LeafGroup,
+                    &rec,
+                    self.file_path(file),
+                    d_name,
+                    vec![d_path.as_str().to_owned(), rec.path.as_str().to_owned()],
+                    "the group was mistaken for a leaf value and moved, so the first \
+                     token no longer resolves"
                         .to_owned(),
-                    implicit_target: false,
-                    standalone: false,
-                });
+                ));
             } else {
                 self.displaced = Some((d_key, d_file, d_name, d_path));
             }
@@ -907,16 +903,28 @@ impl EmitLedger {
 
     /// Runs every check over what was emitted. An empty result means nothing was lost.
     #[must_use]
-    #[allow(clippy::too_many_lines)]
     pub fn check(&self) -> Vec<Collision> {
         let mut out: BTreeSet<Collision> = self.observed.iter().cloned().collect();
+        self.check_name_collisions(&mut out);
+        self.check_leaf_group_collisions(&mut out);
+        self.check_leaf_markers(&mut out);
+        self.check_reserved_keys(&mut out);
+        self.check_reserved_helpers(&mut out);
+        self.check_generated_collisions(&mut out);
+        self.check_file_collisions(&mut out);
+        out.into_iter().collect()
+    }
 
-        // 1. Same (normalised) name, same scope, different token paths, in one file.
-        let scope_of = |id: ScopeId| &self.scopes[id as usize].1;
+    fn scope_of(&self, id: ScopeId) -> &Scope {
+        &self.scopes[id as usize].1
+    }
+
+    /// 1. Same (normalised) name, same scope, different token paths, in one file.
+    fn check_name_collisions(&self, out: &mut BTreeSet<Collision>) {
         let mut by_norm: BTreeMap<(ScopeId, String), Vec<usize>> = BTreeMap::new();
         for ((key, name), idxs) in &self.by_name {
             by_norm
-                .entry((*key, scope_of(*key).normalize(name)))
+                .entry((*key, self.scope_of(*key).normalize(name)))
                 .or_default()
                 .extend(idxs.iter().copied());
         }
@@ -927,38 +935,36 @@ impl EmitLedger {
                 let first = &self.records[i];
                 sorted[n + 1..].iter().find_map(|&j| {
                     let other = &self.records[j];
-                    if other.path == first.path {
-                        return None;
-                    }
-                    Self::shared_file(first, other).map(|f| (first, other, f))
+                    (other.path != first.path)
+                        .then(|| Self::shared_file(first, other).map(|f| (first, other, f)))
+                        .flatten()
                 })
             });
             if let Some((first, other, file)) = hit {
-                out.insert(Collision {
-                    kind: CollisionKind::Name,
-                    target: first.target.to_string(),
-                    plugin: first.plugin.to_string(),
-                    file: self.file_path(file),
-                    scope: first.scope.label.to_string(),
-                    name: if first.name == other.name {
-                        first.name.clone()
-                    } else {
-                        format!("{}' / '{}", first.name, other.name)
-                    },
-                    paths: vec![
+                let name = if first.name == other.name {
+                    first.name.clone()
+                } else {
+                    format!("{}' / '{}", first.name, other.name)
+                };
+                out.insert(Collision::for_record(
+                    CollisionKind::Name,
+                    first,
+                    self.file_path(file),
+                    name,
+                    vec![
                         first.path.as_str().to_owned(),
                         other.path.as_str().to_owned(),
                     ],
-                    detail: String::new(),
-                    implicit_target: false,
-                    standalone: false,
-                });
+                    String::new(),
+                ));
             }
         }
+    }
 
-        // 2. A leaf whose key is also a group in the same nested scope (and file).
+    /// 2. A leaf whose key is also a group in the same nested scope (and file).
+    fn check_leaf_group_collisions(&self, out: &mut BTreeSet<Collision>) {
         for ((key, name), idxs) in &self.by_name {
-            if scope_of(*key).rule != NameRule::Nested {
+            if self.scope_of(*key).rule != NameRule::Nested {
                 continue;
             }
             let prefix = format!("{name}.");
@@ -974,38 +980,36 @@ impl EmitLedger {
                         })
                     })
                 });
-            let Some((leaf, below, child, file)) = hit else {
-                continue;
-            };
-            out.insert(Collision {
-                kind: CollisionKind::LeafGroup,
-                target: leaf.target.to_string(),
-                plugin: leaf.plugin.to_string(),
-                file: self.file_path(file),
-                scope: leaf.scope.label.to_string(),
-                name: name.clone(),
-                paths: vec![
-                    leaf.path.as_str().to_owned(),
-                    below.path.as_str().to_owned(),
-                ],
-                detail: format!(
-                    "the first is written as a value at '{name}' and the second needs '{name}' \
-                     to be a group (for '{child}'), so one replaces the other"
-                ),
-                implicit_target: false,
-                standalone: false,
-            });
+            if let Some((leaf, below, child, file)) = hit {
+                out.insert(Collision::for_record(
+                    CollisionKind::LeafGroup,
+                    leaf,
+                    self.file_path(file),
+                    name.clone(),
+                    vec![
+                        leaf.path.as_str().to_owned(),
+                        below.path.as_str().to_owned(),
+                    ],
+                    format!(
+                        "the first is written as a value at '{name}' and the second needs '{name}' \
+                         to be a group (for '{child}'), so one replaces the other"
+                    ),
+                ));
+            }
         }
+    }
 
-        // 2b. A group that holds the framework's leaf marker next to other keys: the framework
-        //     reads the whole group as one leaf. Checked on the final shape, per file.
+    /// 2b. A group that holds the framework's leaf marker next to other keys: the framework
+    ///     reads the whole group as one leaf. Checked on the final shape, per file.
+    fn check_leaf_markers(&self, out: &mut BTreeSet<Collision>) {
         for ((key, name), idxs) in &self.by_name {
-            let Some(marker) = scope_of(*key).leaf_marker else {
+            let Some(marker) = self.scope_of(*key).leaf_marker else {
                 continue;
             };
             let segs: Vec<&str> = name.split('.').collect();
             for at in (1..segs.len()).filter(|&at| segs[at] == marker) {
-                let prefix = format!("{}.", segs[..at].join("."));
+                let group = segs[..at].join(".");
+                let prefix = format!("{group}.");
                 let hit = self
                     .by_name
                     .range((*key, prefix.clone())..)
@@ -1019,34 +1023,30 @@ impl EmitLedger {
                             })
                         })
                     });
-                let Some((holder, sibling, file)) = hit else {
-                    continue;
-                };
-                let group = segs[..at].join(".");
-                out.insert(Collision {
-                    kind: CollisionKind::LeafGroup,
-                    target: holder.target.to_string(),
-                    plugin: holder.plugin.to_string(),
-                    file: self.file_path(file),
-                    scope: holder.scope.label.to_string(),
-                    name: group.clone(),
-                    paths: vec![
-                        holder.path.as_str().to_owned(),
-                        sibling.path.as_str().to_owned(),
-                    ],
-                    detail: format!(
-                        "the first puts the key '{marker}' inside group '{group}', which makes \
-                         the whole group read as a single value and hides the second"
-                    ),
-                    implicit_target: false,
-                    standalone: false,
-                });
+                if let Some((holder, sibling, file)) = hit {
+                    out.insert(Collision::for_record(
+                        CollisionKind::LeafGroup,
+                        holder,
+                        self.file_path(file),
+                        group.clone(),
+                        vec![
+                            holder.path.as_str().to_owned(),
+                            sibling.path.as_str().to_owned(),
+                        ],
+                        format!(
+                            "the first puts the key '{marker}' inside group '{group}', which makes \
+                             the whole group read as a single value and hides the second"
+                        ),
+                    ));
+                }
             }
         }
+    }
 
-        // 2c. A key segment the consuming format reads itself, anywhere in a token's key.
+    /// 2c. A key segment the consuming format reads itself, anywhere in a token's key.
+    fn check_reserved_keys(&self, out: &mut BTreeSet<Collision>) {
         for ((key, name), idxs) in &self.by_name {
-            let (reserved, meaning) = scope_of(*key).reserved_keys;
+            let (reserved, meaning) = self.scope_of(*key).reserved_keys;
             let Some(segment) = name.split('.').find(|seg| reserved.contains(seg)) else {
                 continue;
             };
@@ -1054,22 +1054,20 @@ impl EmitLedger {
                 let Some(&file) = rec.files.first() else {
                     continue;
                 };
-                out.insert(Collision {
-                    kind: CollisionKind::Reserved,
-                    target: rec.target.to_string(),
-                    plugin: rec.plugin.to_string(),
-                    file: self.file_path(file),
-                    scope: rec.scope.label.to_string(),
-                    name: segment.to_owned(),
-                    paths: vec![rec.path.as_str().to_owned()],
-                    detail: meaning.to_owned(),
-                    implicit_target: false,
-                    standalone: false,
-                });
+                out.insert(Collision::for_record(
+                    CollisionKind::Reserved,
+                    rec,
+                    self.file_path(file),
+                    segment.to_owned(),
+                    vec![rec.path.as_str().to_owned()],
+                    meaning.to_owned(),
+                ));
             }
         }
+    }
 
-        // 3. Token names that equal a helper the generator emits itself.
+    /// 3. Token names that equal a helper the generator emits itself.
+    fn check_reserved_helpers(&self, out: &mut BTreeSet<Collision>) {
         let mut helper_hits: BTreeMap<(ScopeId, String), Vec<usize>> = BTreeMap::new();
         for res in &self.reserved {
             let Some(key) = self.scope_id(&res.target, &res.scope) else {
@@ -1089,24 +1087,21 @@ impl EmitLedger {
                 .map(|&i| &self.records[i])
                 .find(|rec| !res.scope.per_file || rec.files.contains(&res.file));
             if let Some(rec) = hit {
-                out.insert(Collision {
-                    kind: CollisionKind::Reserved,
-                    target: rec.target.to_string(),
-                    plugin: rec.plugin.to_string(),
-                    file: self.file_path(res.file),
-                    scope: rec.scope.label.to_string(),
-                    name: rec.name.clone(),
-                    paths: vec![rec.path.as_str().to_owned()],
-                    detail: res.what.clone(),
-                    implicit_target: false,
-                    standalone: false,
-                });
+                out.insert(Collision::for_record(
+                    CollisionKind::Reserved,
+                    rec,
+                    self.file_path(res.file),
+                    rec.name.clone(),
+                    vec![rec.path.as_str().to_owned()],
+                    res.what.clone(),
+                ));
             }
         }
+    }
 
-        // 3b. Names the generator derives itself (per-context declarations, condition keys,
-        //     fixed helpers): two different owners of one name in one scope. The same owner
-        //     declaring its name again (another file, another token) is one declaration.
+    /// 3b. Names the generator derives itself (per-context declarations, condition keys,
+    ///     fixed helpers): two different owners of one name in one scope.
+    fn check_generated_collisions(&self, out: &mut BTreeSet<Collision>) {
         let mut generated: BTreeMap<(&str, &Scope, Option<FileId>, String), Vec<&Reserved>> =
             BTreeMap::new();
         for res in &self.reserved {
@@ -1129,26 +1124,29 @@ impl EmitLedger {
             let Some(other) = group.iter().find(|r| r.owner != first.owner) else {
                 continue;
             };
+            let name = if first.name == other.name {
+                first.name.clone()
+            } else {
+                format!("{}' / '{}", first.name, other.name)
+            };
             out.insert(Collision {
                 kind: CollisionKind::Generated,
                 target: first.target.clone(),
                 plugin: first.plugin.clone(),
                 file: self.file_path(first.file),
                 scope: first.scope.label.to_string(),
-                name: if first.name == other.name {
-                    first.name.clone()
-                } else {
-                    format!("{}' / '{}", first.name, other.name)
-                },
+                name,
                 paths: Vec::new(),
                 detail: format!("{} and by {}", first.describe(), other.describe()),
                 implicit_target: false,
                 standalone: false,
             });
         }
+    }
 
-        // 4. Two writers of one output file, by spelling. Whether two different spellings
-        //    name one file is the filesystem's call: `write_outputs` asks it before writing.
+    /// 4. Two writers of one output file, by spelling. Whether two different spellings
+    ///    name one file is the filesystem's call: `write_outputs` asks it before writing.
+    fn check_file_collisions(&self, out: &mut BTreeSet<Collision>) {
         let mut by_file: BTreeMap<PathBuf, Vec<&Writer>> = BTreeMap::new();
         for w in &self.writers {
             by_file.entry(lexical_path(&w.file)).or_default().push(w);
@@ -1158,8 +1156,6 @@ impl EmitLedger {
                 out.insert(file_collision(first, second));
             }
         }
-
-        out.into_iter().collect()
     }
 
     /// The collision between the writers of `first` and `second`, which the filesystem
@@ -1179,6 +1175,30 @@ impl EmitLedger {
                 })
         };
         file_collision(&writer(first), &writer(second))
+    }
+}
+
+impl Collision {
+    fn for_record(
+        kind: CollisionKind,
+        rec: &EmitRecord,
+        file: PathBuf,
+        name: String,
+        paths: Vec<String>,
+        detail: String,
+    ) -> Self {
+        Self {
+            kind,
+            target: rec.target.to_string(),
+            plugin: rec.plugin.to_string(),
+            file,
+            scope: rec.scope.label.to_string(),
+            name,
+            paths,
+            detail,
+            implicit_target: false,
+            standalone: false,
+        }
     }
 }
 
