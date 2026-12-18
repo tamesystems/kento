@@ -4,6 +4,7 @@
 //! fontWeight, borderRadius, boxShadow, transitionDuration, transitionTimingFunction}`
 //! ready to drop into `tailwind.config.ts` / `tailwind.config.js`.
 
+use crate::ledger::{self, Emit, NameRule, Scope};
 use crate::{filter, format_css_value, to_css_var_for_target};
 use kento_core::{FontFamilyValue, TokenPath, TokenType, TypedValue};
 use kento_plugin::{GenerateContext, GeneratedFile, Generator, PluginError};
@@ -51,7 +52,11 @@ pub fn render_tailwind_v3(ctx: &GenerateContext<'_>) -> Result<String, PluginErr
         match resolved.token_type {
             Some(TokenType::Color) => {
                 let trimmed = raw_key.strip_prefix("color.").unwrap_or(&raw_key);
-                insert_nested(&mut colors, trimmed, value);
+                if let Some(key) = insert_nested(&mut colors, trimmed, value) {
+                    ledger::record(path, || {
+                        Emit::new(colors_scope(), key).nested_access(theme_access)
+                    });
+                }
             }
             Some(TokenType::Dimension) => {
                 if let Some(rest) = raw_key
@@ -59,14 +64,17 @@ pub fn render_tailwind_v3(ctx: &GenerateContext<'_>) -> Result<String, PluginErr
                     .or_else(|| raw_key.strip_prefix("borderRadius."))
                     .or_else(|| raw_key.strip_prefix("border.radius."))
                 {
+                    record_flat(path, "borderRadius", slug(rest));
                     border_radius.insert(slug(rest), value);
                 } else if let Some(rest) = raw_key
                     .strip_prefix("font.size.")
                     .or_else(|| raw_key.strip_prefix("fontSize."))
                 {
+                    record_flat(path, "fontSize", slug(rest));
                     font_size.insert(slug(rest), value);
                 } else {
                     let rest = raw_key.strip_prefix("spacing.").unwrap_or(&raw_key);
+                    record_flat(path, "spacing", slug(rest));
                     spacing.insert(slug(rest), value);
                 }
             }
@@ -76,6 +84,7 @@ pub fn render_tailwind_v3(ctx: &GenerateContext<'_>) -> Result<String, PluginErr
                     .or_else(|| raw_key.strip_prefix("fontFamily."))
                     .or_else(|| raw_key.strip_prefix("font."))
                     .unwrap_or(&raw_key);
+                record_flat(path, "fontFamily", slug(rest));
                 font_family.insert(slug(rest), value);
             }
             Some(TokenType::FontWeight) => {
@@ -83,6 +92,7 @@ pub fn render_tailwind_v3(ctx: &GenerateContext<'_>) -> Result<String, PluginErr
                     .strip_prefix("font.weight.")
                     .or_else(|| raw_key.strip_prefix("fontWeight."))
                     .unwrap_or(&raw_key);
+                record_flat(path, "fontWeight", slug(rest));
                 font_weight.insert(slug(rest), value);
             }
             Some(TokenType::Shadow) => {
@@ -90,6 +100,7 @@ pub fn render_tailwind_v3(ctx: &GenerateContext<'_>) -> Result<String, PluginErr
                     .strip_prefix("shadow.")
                     .or_else(|| raw_key.strip_prefix("elevation."))
                     .unwrap_or(&raw_key);
+                record_flat(path, "boxShadow", slug(rest));
                 box_shadow.insert(slug(rest), value);
             }
             Some(TokenType::Duration) => {
@@ -97,6 +108,7 @@ pub fn render_tailwind_v3(ctx: &GenerateContext<'_>) -> Result<String, PluginErr
                     .strip_prefix("motion.duration.")
                     .or_else(|| raw_key.strip_prefix("duration."))
                     .unwrap_or(&raw_key);
+                record_flat(path, "transitionDuration", slug(rest));
                 transition_duration.insert(slug(rest), value);
             }
             Some(TokenType::CubicBezier) => {
@@ -104,6 +116,7 @@ pub fn render_tailwind_v3(ctx: &GenerateContext<'_>) -> Result<String, PluginErr
                     .strip_prefix("motion.easing.")
                     .or_else(|| raw_key.strip_prefix("easing."))
                     .unwrap_or(&raw_key);
+                record_flat(path, "transitionTimingFunction", slug(rest));
                 transition_timing.insert(slug(rest), value);
             }
             _ => {}
@@ -144,6 +157,25 @@ pub fn render_tailwind_v3(ctx: &GenerateContext<'_>) -> Result<String, PluginErr
     ))
 }
 
+/// `theme.extend.colors` is a nested object; every other section is a flat map.
+fn colors_scope() -> Scope {
+    Scope::file("theme.extend.colors").rule(NameRule::Nested)
+}
+
+fn theme_access(scope: &str, key: &str) -> String {
+    let section = scope.strip_prefix("theme.extend.").unwrap_or(scope);
+    let arg = serde_json::to_string(&format!("{section}.{key}")).unwrap_or_default();
+    format!("theme({arg})")
+}
+
+fn record_flat(path: &TokenPath, section: &str, key: String) {
+    ledger::record(path, || {
+        let scope = Scope::file(format!("theme.extend.{section}"));
+        let access = theme_access(&scope.label, &key);
+        Emit::new(scope, key).access(access)
+    });
+}
+
 fn tailwind_v3_value(resolved: &ResolvedToken) -> Value {
     if let Some(TypedValue::FontFamily(ff)) = &resolved.typed {
         let items: Vec<Value> = match ff {
@@ -159,23 +191,25 @@ fn slug(raw: &str) -> String {
     raw.strip_suffix(".$root").unwrap_or(raw).replace('.', "-")
 }
 
-fn insert_nested(root: &mut Map<String, Value>, dot_path: &str, value: Value) {
+/// Inserts `value` and returns the dotted key it was actually written at.
+fn insert_nested(root: &mut Map<String, Value>, dot_path: &str, value: Value) -> Option<String> {
     let trimmed = dot_path.strip_suffix(".$root").unwrap_or(dot_path);
     let segments: Vec<&str> = trimmed.split('.').filter(|s| !s.is_empty()).collect();
     if segments.is_empty() {
-        return;
+        return None;
     }
 
     let mut cursor = root;
     for (idx, seg) in segments.iter().enumerate() {
         let is_last = idx + 1 == segments.len();
+        let here = segments[..=idx].join(".");
         if is_last {
             if let Some(Value::Object(existing)) = cursor.get_mut(*seg) {
                 existing.insert("DEFAULT".to_owned(), value);
-            } else {
-                cursor.insert((*seg).to_owned(), value);
+                return Some(format!("{here}.DEFAULT"));
             }
-            return;
+            cursor.insert((*seg).to_owned(), value);
+            return Some(here);
         }
 
         let needs_wrap = matches!(cursor.get(*seg), Some(v) if !v.is_object());
@@ -183,6 +217,7 @@ fn insert_nested(root: &mut Map<String, Value>, dot_path: &str, value: Value) {
             let mut obj = Map::new();
             obj.insert("DEFAULT".to_owned(), prev);
             cursor.insert((*seg).to_owned(), Value::Object(obj));
+            ledger::relocate(colors_scope, &here, &format!("{here}.DEFAULT"));
         }
 
         cursor = cursor
@@ -191,6 +226,7 @@ fn insert_nested(root: &mut Map<String, Value>, dot_path: &str, value: Value) {
             .as_object_mut()
             .expect("inserted object");
     }
+    None
 }
 
 #[allow(dead_code)]

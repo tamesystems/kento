@@ -1,7 +1,7 @@
 //! Model Context Protocol (MCP) JSON-RPC 2.0 server exposing Kento's live design token graph
 //! so AI coding agents can query, inspect, search, and verify design tokens accurately.
 
-use kento_compiler::{CheckOutput, load_snapshot};
+use kento_compiler::{CheckOutput, load_snapshot, project_stylesheet_ledger};
 use kento_core::{TokenPath, TypedValue};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -169,12 +169,61 @@ impl McpServer {
         load_snapshot(&self.manifest_path, contexts, false).map_err(|e| e.to_string())
     }
 
+    /// [`Self::load`] for tools that report tokens: a context that does not resolve is an
+    /// error naming the context and the resolver diagnostics, not a partial token list.
+    fn load_resolved(&self, contexts: &BTreeMap<String, String>) -> Result<CheckOutput, String> {
+        let out = self.load(contexts)?;
+        if out.error_count() == 0 {
+            return Ok(out);
+        }
+        let errors: Vec<String> = out
+            .diagnostics
+            .iter()
+            .filter(|d| d.severity == kento_core::Severity::Error)
+            .map(ToString::to_string)
+            .collect();
+        let which = if contexts.is_empty() {
+            "the default context".to_owned()
+        } else {
+            contexts
+                .iter()
+                .map(|(axis, context)| format!("axis '{axis}', context '{context}'"))
+                .collect::<Vec<_>>()
+                .join(" combined with ")
+        };
+        Err(format!("{which} failed to resolve: {}", errors.join("; ")))
+    }
+
+    /// The custom property each token of `out` is declared as by the project's stylesheet
+    /// targets in a default build, for the requested `contexts` (`null` in responses for
+    /// tokens the build does not declare there). Contexts that fail to resolve are skipped:
+    /// the requested snapshot was validated by [`Self::load_resolved`] already.
+    fn css_vars(
+        &self,
+        out: &CheckOutput,
+        contexts: &BTreeMap<String, String>,
+    ) -> Result<BTreeMap<TokenPath, String>, String> {
+        let ledger = project_stylesheet_ledger(&self.manifest_path).map_err(|e| e.to_string())?;
+        let names = ledger.css_names();
+        let wanted: Vec<String> = contexts.iter().map(|(k, v)| format!("{k}={v}")).collect();
+        let wanted: Vec<&str> = wanted.iter().map(String::as_str).collect();
+        Ok(out
+            .resolved
+            .keys()
+            .filter_map(|path| {
+                let name = names.get(path, &wanted, wanted.is_empty())?;
+                Some((path.clone(), name.to_owned()))
+            })
+            .collect())
+    }
+
     fn tool_list_tokens(
         &self,
         args: &Value,
         contexts: &BTreeMap<String, String>,
     ) -> Result<Value, String> {
-        let out = self.load(contexts)?;
+        let out = self.load_resolved(contexts)?;
+        let css_vars = self.css_vars(&out, contexts)?;
         let filter_type = args.get("type").and_then(Value::as_str);
         let filter_prefix = args.get("prefix").and_then(Value::as_str);
 
@@ -197,7 +246,7 @@ impl McpServer {
             .map(|(path, tok)| {
                 json!({
                     "path": path.as_str(),
-                    "cssVar": css_var_name(path),
+                    "cssVar": css_vars.get(path),
                     "type": tok.token_type.map(|t| t.as_dtcg_str()),
                     "value": tok.value,
                     "description": tok.description,
@@ -223,7 +272,7 @@ impl McpServer {
             .and_then(Value::as_str)
             .ok_or_else(|| "Missing required 'path' argument".to_owned())?;
         let path = TokenPath::parse(raw_path).map_err(|e| e.to_string())?;
-        let out = self.load(contexts)?;
+        let out = self.load_resolved(contexts)?;
 
         let resolved = out
             .resolved
@@ -242,7 +291,7 @@ impl McpServer {
 
         Ok(json!({
             "path": path.as_str(),
-            "cssVar": css_var_name(&path),
+            "cssVar": self.css_vars(&out, contexts)?.get(&path),
             "activeContexts": out.active_contexts,
             "token": resolved,
             "directDependencies": dependencies,
@@ -262,7 +311,8 @@ impl McpServer {
             .to_lowercase();
         let filter_type = args.get("type").and_then(Value::as_str);
 
-        let out = self.load(contexts)?;
+        let out = self.load_resolved(contexts)?;
+        let css_vars = self.css_vars(&out, contexts)?;
         let matches: Vec<Value> = out
             .resolved
             .iter()
@@ -283,7 +333,7 @@ impl McpServer {
             .map(|(path, tok)| {
                 json!({
                     "path": path.as_str(),
-                    "cssVar": css_var_name(path),
+                    "cssVar": css_vars.get(path),
                     "type": tok.token_type.map(|t| t.as_dtcg_str()),
                     "value": tok.value,
                     "description": tok.description,
@@ -325,7 +375,7 @@ impl McpServer {
 
         let fg_path = TokenPath::parse(fg_raw).map_err(|e| e.to_string())?;
         let bg_path = TokenPath::parse(bg_raw).map_err(|e| e.to_string())?;
-        let out = self.load(contexts)?;
+        let out = self.load_resolved(contexts)?;
 
         let fg_tok = out
             .resolved
@@ -381,12 +431,6 @@ impl McpServer {
             }
         }))
     }
-}
-
-fn css_var_name(path: &TokenPath) -> String {
-    let raw = path.as_str();
-    let trimmed = raw.strip_suffix(".$root").unwrap_or(raw);
-    format!("--{}", trimmed.replace('.', "-"))
 }
 
 fn extract_context_map(args: &Value) -> BTreeMap<String, String> {

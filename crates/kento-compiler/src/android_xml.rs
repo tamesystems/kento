@@ -5,6 +5,7 @@
 //! files (e.g. `values-night/tokens.xml` for `dark`) containing only context overrides.
 
 use crate::filter;
+use crate::ledger::{self, Emit, Scope};
 use crate::react_native::{dimension_to_dp_with_base, duration_to_ms};
 use kento_color::ColorValue;
 use kento_core::{FontFamilyValue, Severity, TargetConfig, TokenPath, TypedValue};
@@ -45,14 +46,41 @@ fn collect_android_xml_entries(
     let mut entries = BTreeMap::new();
     for (path, token) in resolved {
         let name = android_res_name(path, target);
-        if let Some(entry) = token_to_xml_entry(path, token, target.rem_base) {
+        if let Some(entry) = token_to_xml_entry(path, token, target.rem_base, target.roles) {
+            // Android namespaces resources by type across the whole target, but each generated
+            // file is one name-keyed map, so both scopes are recorded.
+            let res_type = if entry.tag == "item" {
+                "dimen"
+            } else {
+                entry.tag
+            };
+            ledger::record(path, || {
+                Emit::new(
+                    Scope::target(format!("Android @{res_type} resources")),
+                    &name,
+                )
+                .access(format!("@{res_type}/{name}"))
+                .role(
+                    token.token_type,
+                    token.role,
+                    !target.roles && roles_change(path, token),
+                )
+            });
+            ledger::record(path, || {
+                Emit::new(Scope::file("Android resource file entries"), &name)
+            });
             entries.insert(name, entry);
         }
     }
     entries
 }
 
-fn token_to_xml_entry(path: &TokenPath, token: &ResolvedToken, rem_base: f64) -> Option<XmlEntry> {
+fn token_to_xml_entry(
+    path: &TokenPath,
+    token: &ResolvedToken,
+    rem_base: f64,
+    roles: bool,
+) -> Option<XmlEntry> {
     let typed = token.typed.as_ref()?;
     match typed {
         TypedValue::Color(c) => Some(XmlEntry {
@@ -62,7 +90,11 @@ fn token_to_xml_entry(path: &TokenPath, token: &ResolvedToken, rem_base: f64) ->
         }),
         TypedValue::Dimension(d) => {
             let dp = dimension_to_dp_with_base(*d, rem_base);
-            let unit = if is_text_dimension(path) { "sp" } else { "dp" };
+            let unit = if is_text_measure(path, token, roles) {
+                "sp"
+            } else {
+                "dp"
+            };
             Some(XmlEntry {
                 tag: "dimen",
                 extra_attrs: "",
@@ -142,7 +174,7 @@ fn render_xml_document(entries: &BTreeMap<String, XmlEntry>) -> String {
 
 /// Generates base Android XML resources plus qualified override files (e.g. `values-night/tokens.xml`).
 #[must_use]
-pub fn generate_multi_context_android_xml(
+pub(crate) fn multi_context_android_xml(
     base_ctx: &GenerateContext<'_>,
     doc: &ResolverDocument,
     base_contexts: &BTreeMap<String, String>,
@@ -175,14 +207,27 @@ pub fn generate_multi_context_android_xml(
                 continue;
             }
             let filtered = filter::filter_resolved(&run.resolution.tokens, base_ctx.target);
-            let ctx_entries = collect_android_xml_entries(&filtered, base_ctx.target);
+            // Only the entries that differ from the base file are written to the qualifier file.
+            let (ctx_entries, held) =
+                ledger::hold(|| collect_android_xml_entries(&filtered, base_ctx.target));
             let diffs: BTreeMap<String, XmlEntry> = ctx_entries
                 .into_iter()
                 .filter(|(k, v)| base_entries.get(k) != Some(v))
                 .collect();
 
+            // Two tokens of this context that asked for one resource name: the map kept one,
+            // and the survivor may equal the base and drop out of the diff. Those attempts are
+            // recorded either way; unchanged entries nobody contested stay out of the ledger.
+            let contested = held.contested();
+            let qualifier_path = android_qualifier_path(&base_ctx.target.output, ctx_name);
+            ledger::in_file(&qualifier_path, || {
+                ledger::in_context(&format!("{mod_name}={ctx_name}"), || {
+                    ledger::commit(held, |name| {
+                        diffs.contains_key(name) || contested.contains(name)
+                    });
+                });
+            });
             if !diffs.is_empty() {
-                let qualifier_path = android_qualifier_path(&base_ctx.target.output, ctx_name);
                 files.push(GeneratedFile {
                     path: qualifier_path,
                     contents: render_xml_document(&diffs),
@@ -265,6 +310,22 @@ fn android_res_name(path: &TokenPath, target: &TargetConfig) -> String {
     }
 }
 
+/// Text measures are written in `sp`: by role with `roles = true`, otherwise by the frozen
+/// path-substring guess.
+fn is_text_measure(path: &TokenPath, token: &ResolvedToken, roles: bool) -> bool {
+    if roles {
+        token.role.is_text_measure()
+    } else {
+        is_text_dimension(path)
+    }
+}
+
+/// Whether `roles = true` would change this token's unit.
+pub(crate) fn roles_change(path: &TokenPath, token: &ResolvedToken) -> bool {
+    matches!(token.typed, Some(TypedValue::Dimension(_)))
+        && is_text_measure(path, token, true) != is_text_measure(path, token, false)
+}
+
 fn is_text_dimension(path: &TokenPath) -> bool {
     let lower = path.as_str().to_ascii_lowercase();
     lower.contains("font.size")
@@ -301,4 +362,20 @@ fn xml_escape(input: &str) -> String {
         }
     }
     out
+}
+
+/// Generates base Android XML resources plus qualified override files (e.g. `values-night/tokens.xml`).
+///
+/// # Errors
+/// [`CompileError::ContextResolution`](crate::CompileError::ContextResolution) when a modifier
+/// context fails to resolve: the output would silently lack it.
+pub fn generate_multi_context_android_xml(
+    base_ctx: &GenerateContext<'_>,
+    doc: &ResolverDocument,
+    base_contexts: &BTreeMap<String, String>,
+    resolve: impl Fn(&BTreeMap<String, String>) -> ResolverRunOutput,
+) -> Result<Vec<GeneratedFile>, crate::CompileError> {
+    crate::require_contexts(base_contexts, resolve, |resolve| {
+        multi_context_android_xml(base_ctx, doc, base_contexts, resolve)
+    })
 }

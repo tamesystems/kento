@@ -6,7 +6,7 @@
 //! - `tokensSheet`: lazy-compatible Constructable `CSSStyleSheet` ready for Lit
 //!   (`static styles = [tokensSheet]`) or vanilla Shadow DOM (`adoptedStyleSheets`).
 
-use crate::{generate_context_stylesheet, render_css_with_selector};
+use crate::{context_stylesheet, render_css_with_selector};
 use kento_plugin::{GenerateContext, GeneratedFile, Generator, PluginError};
 use kento_resolver::{ResolverDocument, ResolverRunOutput};
 use std::collections::BTreeMap;
@@ -34,28 +34,57 @@ impl Generator for LitGenerator {
 }
 
 /// Generates a multi-context Lit / Constructable `CSSStyleSheet` module from a resolver project.
-#[must_use]
+///
+/// # Errors
+/// [`CompileError::ContextResolution`](crate::CompileError::ContextResolution) when a context
+/// run the stylesheet is written from fails to resolve: the output would silently lack it.
 pub fn generate_multi_context_lit(
     base_ctx: &GenerateContext<'_>,
     doc: &ResolverDocument,
     base_contexts: &BTreeMap<String, String>,
     resolve: impl Fn(&BTreeMap<String, String>) -> ResolverRunOutput,
-) -> GeneratedFile {
-    let mut css_target = base_ctx.target.clone();
-    "css".clone_into(&mut css_target.plugin);
-    if css_target.base_selector.is_none() {
-        css_target.base_selector = Some(":host, :root".to_owned());
-    }
+) -> Result<GeneratedFile, crate::CompileError> {
+    let css_target = css_target(base_ctx);
     let css_ctx = GenerateContext {
         graph: base_ctx.graph,
         resolved: base_ctx.resolved,
         target: &css_target,
     };
-    let css_file = generate_context_stylesheet(&css_ctx, doc, base_contexts, resolve);
+    let css_file = crate::generate_context_stylesheet(&css_ctx, doc, base_contexts, resolve)?;
+    Ok(GeneratedFile {
+        path: base_ctx.target.output.clone(),
+        contents: wrap_constructable_sheet(&css_file.contents),
+    })
+}
+
+/// [`generate_multi_context_lit`] that skips failed context runs; the caller accounts for them.
+pub(crate) fn multi_context_lit(
+    base_ctx: &GenerateContext<'_>,
+    doc: &ResolverDocument,
+    base_contexts: &BTreeMap<String, String>,
+    resolve: impl Fn(&BTreeMap<String, String>) -> ResolverRunOutput,
+) -> GeneratedFile {
+    let css_target = css_target(base_ctx);
+    let css_ctx = GenerateContext {
+        graph: base_ctx.graph,
+        resolved: base_ctx.resolved,
+        target: &css_target,
+    };
+    let css_file = context_stylesheet(&css_ctx, doc, base_contexts, resolve);
     GeneratedFile {
         path: base_ctx.target.output.clone(),
         contents: wrap_constructable_sheet(&css_file.contents),
     }
+}
+
+/// The CSS target a Lit module's stylesheet is rendered as.
+fn css_target(base_ctx: &GenerateContext<'_>) -> kento_core::TargetConfig {
+    let mut css_target = base_ctx.target.clone();
+    "css".clone_into(&mut css_target.plugin);
+    if css_target.base_selector.is_none() {
+        css_target.base_selector = Some(":host, :root".to_owned());
+    }
+    css_target
 }
 
 fn wrap_constructable_sheet(css: &str) -> String {

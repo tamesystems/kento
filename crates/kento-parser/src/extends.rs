@@ -1,7 +1,7 @@
 //! DTCG 2025.10 deep-merge and `$extends` group inheritance expansion.
 
 use crate::is_valid_json_pointer;
-use kento_core::{Diagnostic, DiagnosticCode, TokenPath};
+use kento_core::{Diagnostic, DiagnosticCode, TokenPath, TokenType};
 use serde_json::Value;
 use std::collections::HashSet;
 use std::path::Path;
@@ -75,8 +75,59 @@ fn merge(base: &mut Value, overlay: &Value) {
     }
 }
 
+/// A token that a group has because of its `$extends`, as [`expand_extends_traced`] reports
+/// it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InheritedToken {
+    /// The token's path in the expanded document, keys joined with `.`.
+    pub path: String,
+    /// JSON Pointer (without the `#`) of the group in the document whose `$extends` put the
+    /// token there.
+    pub group: String,
+}
+
 /// Expands group-level `$extends` references and reports invalid targets and cycles.
 pub fn expand_extends(root: &mut Value, source: Option<&Path>, diagnostics: &mut Vec<Diagnostic>) {
+    expand(root, source, diagnostics, None);
+}
+
+/// [`expand_extends`], also returning every token of the expanded document that is there
+/// through an `$extends`, with the group that declares it.
+///
+/// A token belongs to the directive that actually places it: a group's own declarations win
+/// over what it inherits, and what an outer group inherits wins over what a group nested in
+/// it inherits through an `$extends` of its own. A token is reported for the group it ends up
+/// in, not for the groups an inherited subtree was itself built from. The trace is collected
+/// during the one expansion pass.
+pub fn expand_extends_traced(
+    root: &mut Value,
+    source: Option<&Path>,
+    diagnostics: &mut Vec<Diagnostic>,
+) -> Vec<InheritedToken> {
+    let mut inherited = Vec::new();
+    expand(root, source, diagnostics, Some(&mut inherited));
+    inherited
+}
+
+thread_local! {
+    static EXPANSIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// How many documents this thread has expanded, with either function. Expanding is the
+/// costly part of reading a document, so a test can pin how often a caller does it.
+#[doc(hidden)]
+#[must_use]
+pub fn expansion_count() -> usize {
+    EXPANSIONS.with(std::cell::Cell::get)
+}
+
+fn expand(
+    root: &mut Value,
+    source: Option<&Path>,
+    diagnostics: &mut Vec<Diagnostic>,
+    trace: Option<&mut Vec<InheritedToken>>,
+) {
+    EXPANSIONS.with(|count| count.set(count.get() + 1));
     if exceeds_json_depth(root) {
         let mut diagnostic = Diagnostic::error(
             DiagnosticCode::InvalidJson,
@@ -96,6 +147,8 @@ pub fn expand_extends(root: &mut Value, source: Option<&Path>, diagnostics: &mut
         diagnostics,
         visiting: HashSet::new(),
         remaining: MAX_INHERITED_VALUES,
+        trace,
+        inheriting: 0,
     };
     expansion.expand(root, "", "");
 }
@@ -106,6 +159,50 @@ struct GroupExpansion<'a> {
     diagnostics: &'a mut Vec<Diagnostic>,
     visiting: HashSet<String>,
     remaining: usize,
+    trace: Option<&'a mut Vec<InheritedToken>>,
+    /// How many targets are being expanded for a group that extends them. What is inherited
+    /// in there is traced once, for the group of the document it ends up in.
+    inheriting: usize,
+}
+
+/// Records the tokens of `inherited` that survive a merge of `local` over it.
+fn trace_inherited(
+    inherited: &Value,
+    local: Option<&Value>,
+    path: &str,
+    group: &str,
+    into: &mut Vec<InheritedToken>,
+) {
+    let Some(object) = inherited.as_object() else {
+        return;
+    };
+    if object.contains_key("$value") {
+        if local.is_none() {
+            into.push(InheritedToken {
+                path: path.to_owned(),
+                group: group.to_owned(),
+            });
+        }
+        return;
+    }
+    let local = match local {
+        None => None,
+        Some(Value::Object(local)) if !local.contains_key("$value") => Some(local),
+        // Anything else replaces the inherited group whole.
+        Some(_) => return,
+    };
+    for (key, child) in object {
+        if key.starts_with('$') && key != "$root" {
+            continue;
+        }
+        let child_path = if path.is_empty() {
+            key.clone()
+        } else {
+            format!("{path}.{key}")
+        };
+        let local = local.and_then(|local| local.get(key));
+        trace_inherited(child, local, &child_path, group, into);
+    }
 }
 
 impl GroupExpansion<'_> {
@@ -131,6 +228,11 @@ impl GroupExpansion<'_> {
             .and_then(|reference| self.inherit(reference, path))
         {
             group.remove("$extends");
+            if self.inheriting == 0
+                && let Some(trace) = self.trace.as_deref_mut()
+            {
+                trace_inherited(&inherited, Some(node), path, pointer, trace);
+            }
             merge(&mut inherited, node);
             *node = inherited;
         }
@@ -200,8 +302,28 @@ impl GroupExpansion<'_> {
             .join(".");
         let mut inherited = target.clone();
         let before = self.diagnostics.len();
+        self.inheriting += 1;
         self.expand(&mut inherited, &pointer, &target_path);
+        self.inheriting -= 1;
         if self.diagnostics.len() == before {
+            if let Some(map) = inherited.as_object_mut() {
+                let has_standard_type = map
+                    .get("$type")
+                    .and_then(Value::as_str)
+                    .and_then(TokenType::from_dtcg_str)
+                    .is_some();
+                if !has_standard_type
+                    && let Some(ancestor_type) = effective_ancestor_type(self.snapshot, &pointer)
+                {
+                    let is_standard = ancestor_type
+                        .as_str()
+                        .and_then(TokenType::from_dtcg_str)
+                        .is_some();
+                    if !map.contains_key("$type") || is_standard {
+                        map.insert("$type".to_owned(), ancestor_type);
+                    }
+                }
+            }
             Some(inherited)
         } else {
             None
@@ -266,4 +388,101 @@ fn lookup_group_target<'a>(root: &'a Value, pointer: &str) -> Option<&'a Value> 
         current = group.get(&segment.replace("~1", "/").replace("~0", "~"))?;
     }
     Some(current)
+}
+
+/// The `$type` a group at `pointer` inherits from its proper ancestors in `snapshot`
+/// (including through an ancestor's own `$extends`), with a standard DTCG type taking
+/// precedence over a custom one, matching [`crate::parse_value_into`].
+fn effective_ancestor_type(snapshot: &Value, pointer: &str) -> Option<Value> {
+    let mut visiting = HashSet::new();
+    effective_ancestor_type_inner(snapshot, pointer, &mut visiting)
+}
+
+fn effective_ancestor_type_inner(
+    snapshot: &Value,
+    pointer: &str,
+    visiting: &mut HashSet<String>,
+) -> Option<Value> {
+    let segments: Vec<&str> = pointer.split('/').skip(1).collect();
+    if segments.is_empty() {
+        return None;
+    }
+    let mut current = snapshot;
+    let mut current_ptr = String::new();
+    let mut std_type: Option<Value> = None;
+    let mut any_type: Option<Value> = None;
+    for segment in &segments[..segments.len() - 1] {
+        if let Some(found) = group_effective_type(snapshot, current, &current_ptr, visiting) {
+            if found.as_str().and_then(TokenType::from_dtcg_str).is_some() {
+                std_type = Some(found.clone());
+            }
+            any_type = Some(found);
+        }
+        let group = current.as_object()?;
+        if group.contains_key("$value") {
+            return None;
+        }
+        current_ptr.push('/');
+        current_ptr.push_str(segment);
+        current = group.get(&segment.replace("~1", "/").replace("~0", "~"))?;
+    }
+    if let Some(found) = group_effective_type(snapshot, current, &current_ptr, visiting) {
+        if found.as_str().and_then(TokenType::from_dtcg_str).is_some() {
+            std_type = Some(found.clone());
+        }
+        any_type = Some(found);
+    }
+    std_type.or(any_type)
+}
+
+fn group_effective_type(
+    snapshot: &Value,
+    node: &Value,
+    pointer: &str,
+    visiting: &mut HashSet<String>,
+) -> Option<Value> {
+    let obj = node.as_object()?;
+    if obj.contains_key("$value") {
+        return None;
+    }
+    let own = obj.get("$type").cloned();
+    if own
+        .as_ref()
+        .and_then(Value::as_str)
+        .and_then(TokenType::from_dtcg_str)
+        .is_some()
+    {
+        return own;
+    }
+    if visiting.len() >= MAX_EXTENDS_STEPS || !visiting.insert(pointer.to_owned()) {
+        return own;
+    }
+    let inherited = obj
+        .get("$extends")
+        .and_then(Value::as_str)
+        .and_then(group_pointer)
+        .and_then(|target_ptr| {
+            let target = lookup_group_target(snapshot, &target_ptr)?;
+            let target_own = group_effective_type(snapshot, target, &target_ptr, visiting);
+            if target_own
+                .as_ref()
+                .and_then(Value::as_str)
+                .and_then(TokenType::from_dtcg_str)
+                .is_some()
+            {
+                return target_own;
+            }
+            effective_ancestor_type_inner(snapshot, &target_ptr, visiting).or(target_own)
+        });
+    visiting.remove(pointer);
+    if inherited
+        .as_ref()
+        .and_then(Value::as_str)
+        .and_then(TokenType::from_dtcg_str)
+        .is_some()
+    {
+        inherited
+    } else {
+        own.or(inherited)
+    }
 }

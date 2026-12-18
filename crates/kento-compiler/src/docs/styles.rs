@@ -42,6 +42,12 @@ pub(crate) const CATALOG_CSS: &str = r#"
     --header-h: 56px;
     --sidebar-w: 248px;
     --inspector-w: 336px;
+    /* Fixed sample surfaces: shadows and borders are judged on a light and a dark
+       surface whichever UI theme is active. */
+    --sample-light: #f4f4f5;
+    --sample-light-card: #ffffff;
+    --sample-dark: #18181b;
+    --sample-dark-card: #27272a;
   }
 
   [data-ui="dark"] {
@@ -740,27 +746,302 @@ pub(crate) const CATALOG_CSS: &str = r#"
     height: 8px;
     border-radius: 3px;
     background: var(--accent);
-    min-width: 3px;
-    max-width: 72px;
+    min-width: 2px;
     opacity: 0.85;
+  }
+  .dim-bar-lg { height: 14px; border-radius: 4px; opacity: 1; }
+  /* 0: an empty tick rather than a bar. */
+  .dim-bar.is-zero {
+    width: 0;
+    min-width: 0;
+    height: 12px;
+    border-radius: 0;
+    background: none;
+    border-left: 1.5px dashed var(--subtle);
+    opacity: 1;
+  }
+  .dim-bar-lg.is-zero { height: 18px; }
+  /* Negative: hatched instead of solid. */
+  .dim-bar.is-negative {
+    background: repeating-linear-gradient(
+      135deg,
+      var(--accent) 0 2px,
+      transparent 2px 4px
+    );
+    outline: 1px solid var(--accent);
+    outline-offset: -1px;
+  }
+  /* Longer than the preview: the bar fades out and is followed by a "+" marker. */
+  .dim-bar.is-capped {
+    border-top-right-radius: 0;
+    border-bottom-right-radius: 0;
+    -webkit-mask-image: linear-gradient(90deg, #000 62%, transparent);
+    mask-image: linear-gradient(90deg, #000 62%, transparent);
+  }
+  .dim-over {
+    font-family: var(--mono);
+    font-size: 11px;
+    font-weight: 700;
+    line-height: 1;
+    color: var(--accent-fg);
+  }
+  .dim-ruler .dim-over { margin-left: -3px; }
+  .typo-row {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .typo-size {
+    font-family: var(--mono);
+    font-size: 10px;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .ls-specimen {
+    display: inline-block;
+    max-width: 72px;
+    padding: 3px 7px;
+    border-radius: 6px;
+    background: var(--bg-subtle);
+    border: 1px solid var(--border);
+    color: var(--fg);
+    font-size: 13px;
+    font-weight: 500;
+    line-height: 18px;
+    white-space: nowrap;
+    overflow: hidden;
+  }
+  .fs-sample {
+    color: var(--fg);
+    font-weight: 500;
+    line-height: 1.1;
+  }
+  .ls-sample {
+    color: var(--fg);
+    font-size: 20px;
+    font-weight: 500;
+    line-height: 1.3;
+    white-space: nowrap;
+    max-width: 100%;
+    overflow: hidden;
+  }
+  .ls-sample.ls-ref { color: var(--subtle); }
+  /* Stroke width: a line of the token's thickness. */
+  .bw-preview {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    width: 52px;
+    min-height: 22px;
+  }
+  .bw-preview > span:first-child {
+    display: block;
+    flex: 1;
+    background: var(--fg);
+    border-radius: 0.5px;
+  }
+  .bw-preview.is-zero > span:first-child {
+    height: 0;
+    background: none;
+    border-top: 1px dashed var(--subtle);
+  }
+  .bw-preview-lg { width: 200px; min-height: 48px; }
+  /* Breakpoint: share of a 1920px viewport. */
+  .bp-preview {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    width: 60px;
+  }
+  .bp-track {
+    position: relative;
+    flex: 1;
+    height: 12px;
+    border-radius: 3px;
+    border: 1px solid var(--border-strong);
+    background: var(--bg-subtle);
+    overflow: hidden;
+  }
+  .bp-track > span {
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    background: var(--accent);
+    opacity: 0.85;
+  }
+  .bp-preview-lg {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 4px;
+    width: 100%;
+  }
+  .bp-preview-lg .bp-track { flex: none; height: 18px; }
+  .bp-ticks,
+  .dur-scale-ticks {
+    display: flex;
+    justify-content: space-between;
+    font-family: var(--mono);
+    font-size: 10px;
+    color: var(--muted);
+  }
+  /* Blur: a crisp striped backdrop with a pane frosted by the token's blur radius. */
+  .blur-stage {
+    --stripe: 4px;
+    --dot: 12px;
+    position: relative;
+    width: 52px;
+    height: 30px;
+    border-radius: 7px;
+    border: 1px solid var(--border);
+    overflow: hidden;
+    isolation: isolate;
+    background: repeating-linear-gradient(
+      135deg,
+      var(--accent) 0 var(--stripe),
+      var(--bg-elevated) var(--stripe) calc(var(--stripe) * 2)
+    );
+  }
+  .blur-stage::before {
+    content: "";
+    position: absolute;
+    left: calc(42% - var(--dot) / 2);
+    top: calc(50% - var(--dot) / 2);
+    width: var(--dot);
+    height: var(--dot);
+    border-radius: 50%;
+    background: var(--fg);
+  }
+  .blur-pane {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: 58%;
+    border-left: 1px solid var(--border-strong);
+    background: color-mix(in srgb, var(--bg-elevated) 14%, transparent);
+    -webkit-backdrop-filter: blur(var(--blur, 0px));
+    backdrop-filter: blur(var(--blur, 0px));
+  }
+  .blur-stage-lg {
+    --stripe: 14px;
+    --dot: 40px;
+    width: 100%;
+    height: 120px;
+    border: 0;
+    border-radius: 0;
+  }
+  .preview-caption {
+    display: flex;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 10px 14px;
+    border-top: 1px solid var(--border);
+    font-family: var(--mono);
+    font-size: 11.5px;
+    color: var(--muted);
+    word-break: break-word;
+  }
+  /* Radius: a box using the real border-radius; oversized values collapse to a pill. */
+  .radius-preview {
+    box-sizing: border-box;
+    width: 44px;
+    height: 28px;
+    border: 1.5px solid var(--accent);
+    background: color-mix(in srgb, var(--accent) 16%, transparent);
+  }
+  .radius-preview-lg {
+    width: 160px;
+    height: 96px;
+    border-width: 2px;
   }
   .shadow-stage {
     width: 52px;
     height: 30px;
     border-radius: 7px;
-    background: #f4f4f5;
+    background: var(--sample-light);
     border: 1px solid var(--border);
     display: inline-flex;
     align-items: center;
     justify-content: center;
+    overflow: hidden;
   }
   .shadow-preview {
     width: 34px;
     height: 18px;
     border-radius: 4px;
-    background: #ffffff;
+    background: var(--sample-light-card);
     border: 1px solid rgba(15, 23, 42, 0.06);
   }
+  /* Inspector: the same shadow on a light and on a dark surface. */
+  .shadow-surfaces {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+  .shadow-surface {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 14px;
+    padding: 26px 12px 10px;
+    overflow: hidden;
+    font-family: var(--mono);
+    font-size: 10.5px;
+  }
+  .shadow-surface-light { background: var(--sample-light); color: #52525b; }
+  .shadow-surface-dark { background: var(--sample-dark); color: #a1a1aa; }
+  .shadow-card {
+    width: 84px;
+    height: 48px;
+    border-radius: 10px;
+  }
+  .shadow-surface-light .shadow-card { background: var(--sample-light-card); }
+  .shadow-surface-dark .shadow-card { background: var(--sample-dark-card); }
+  /* Border: an unfilled box across a light and a dark half, so light, dark and
+     translucent borders are all visible in either UI theme. */
+  .border-stage {
+    width: 52px;
+    height: 30px;
+    border-radius: 7px;
+    border: 1px solid var(--border);
+    background: linear-gradient(90deg, var(--sample-light) 50%, var(--sample-dark) 50%);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+  }
+  .border-preview {
+    box-sizing: border-box;
+    width: 36px;
+    height: 20px;
+    border-radius: 3px;
+  }
+  .border-stage-lg {
+    display: flex;
+    width: 100%;
+    height: 132px;
+    border: 0;
+    border-radius: 0;
+  }
+  .border-preview-lg {
+    width: 168px;
+    height: 88px;
+    border-radius: 6px;
+  }
+  .stroke-preview {
+    display: inline-flex;
+    align-items: center;
+    width: 52px;
+    height: 22px;
+  }
+  .stroke-preview > span {
+    display: block;
+    flex: 1;
+    border-top: 4px solid var(--fg-secondary);
+  }
+  .stroke-preview-lg { width: 200px; height: 36px; }
+  .stroke-preview-lg > span { border-top-width: 8px; }
   .typo-specimen {
     display: inline-flex;
     align-items: baseline;
@@ -872,11 +1153,14 @@ pub(crate) const CATALOG_CSS: &str = r#"
     font-variant-numeric: tabular-nums;
   }
   .num-pill {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
+    /* A block box, so long values are cut with an ellipsis at the end instead of
+       being clipped at both ends. */
+    display: inline-block;
+    vertical-align: middle;
+    text-align: center;
+    white-space: nowrap;
     min-width: 34px;
-    max-width: 66px;
+    max-width: 62px;
     padding: 3px 7px;
     border-radius: 6px;
     background: var(--bg-subtle);
@@ -1090,9 +1374,88 @@ pub(crate) const CATALOG_CSS: &str = r#"
     font-family: var(--mono);
     font-size: 11px;
     color: var(--muted);
+    overflow-wrap: anywhere;
+  }
+  .motion-meta {
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--muted);
+  }
+  .motion-meta b,
+  .preview-parts b { color: var(--fg); font-weight: 600; }
+  .motion-timeline {
+    display: flex;
+    height: 8px;
+    border-radius: 999px;
     overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    border: 1px solid var(--border);
+  }
+  .motion-timeline-delay {
+    flex-basis: 0;
+    background: repeating-linear-gradient(
+      135deg,
+      var(--subtle) 0 2px,
+      transparent 2px 5px
+    );
+  }
+  .motion-timeline-run { flex-basis: 0; background: var(--accent); }
+  .dur-scale { display: flex; flex-direction: column; gap: 4px; }
+  .dur-scale-track {
+    position: relative;
+    height: 8px;
+    border-radius: 999px;
+    background: var(--bg-muted);
+    border: 1px solid var(--border);
+    overflow: hidden;
+  }
+  .dur-scale-track > span {
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    background: #f59e0b;
+  }
+  .preview-note {
+    font-family: var(--mono);
+    font-size: 11.5px;
+    color: var(--muted);
+    text-align: center;
+    overflow-wrap: anywhere;
+  }
+  .preview-note-pad {
+    padding: 10px 14px;
+    border-top: 1px solid var(--border);
+  }
+  .preview-code {
+    font-family: var(--mono);
+    font-size: 13px;
+    overflow-wrap: anywhere;
+  }
+  .preview-parts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 14px;
+    padding: 10px 14px;
+    border-top: 1px solid var(--border);
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--muted);
+  }
+  .typo-sample {
+    color: var(--fg);
+    max-height: 240px;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+  }
+  .badge-wrap {
+    white-space: normal;
+    line-height: 1.35;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+    border-radius: 8px;
   }
   .replay-btn {
     display: inline-flex;
@@ -1134,35 +1497,41 @@ pub(crate) const CATALOG_CSS: &str = r#"
       transparent 1lh
     );
   }
-  .z-stack {
-    position: relative;
-    width: 120px;
-    height: 58px;
-  }
-  .z-layer {
-    position: absolute;
-    left: 0;
-    right: 0;
-    height: 26px;
-    border-radius: 7px;
-    border: 1px solid var(--border-strong);
-    background: var(--bg-subtle);
+  .z-list {
     display: flex;
-    align-items: center;
-    justify-content: center;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .z-item {
+    display: flex;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 4px 9px;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+    background: var(--bg-subtle);
     font-family: var(--mono);
     font-size: 11px;
-    font-weight: 600;
     color: var(--muted);
+    font-variant-numeric: tabular-nums;
   }
-  .z-layer-1 { top: 28px; transform: scale(0.9); opacity: 0.45; }
-  .z-layer-2 { top: 16px; transform: scale(0.95); opacity: 0.72; }
-  .z-layer-3 {
-    top: 4px;
-    background: var(--bg-elevated);
+  .z-item-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .z-item.below { border-style: dashed; }
+  .z-item.current {
     border-color: var(--accent);
+    background: var(--accent-soft);
     color: var(--fg);
-    box-shadow: var(--shadow-sm);
+    font-weight: 600;
+  }
+  .z-more {
+    font-family: var(--mono);
+    font-size: 10.5px;
+    color: var(--subtle);
+    text-align: center;
   }
   .num-hero {
     font-family: var(--mono);

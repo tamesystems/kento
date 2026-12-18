@@ -379,6 +379,18 @@ pub struct TargetConfig {
     /// (`var(--<prefix>-...)`), and `cssVar(token)` helpers matching the CSS target's prefix/naming.
     #[serde(default = "default_true")]
     pub css_vars: bool,
+    /// When true, the target emits by token role (see `kento_core::role`) where it used to
+    /// guess from path substrings: Panda and `UnoCSS` theme buckets, Tailwind namespaces,
+    /// Android `sp`/`dp`, Compose `TextUnit`, Figma scopes. Off by default, so existing
+    /// output does not change.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub roles: bool,
+    /// On `tokens-studio` targets: the child key every `$root` token is written at
+    /// (`color.blue.$root` as `color.blue.DEFAULT` for `"DEFAULT"`). Tokens Studio has no
+    /// token that is also a group, so without it a `$root` beside child tokens fails the
+    /// build.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub root_key: Option<String>,
 }
 
 impl Default for TargetConfig {
@@ -405,6 +417,8 @@ impl Default for TargetConfig {
             mixins: false,
             forced_colors: true,
             css_vars: true,
+            roles: false,
+            root_key: None,
         }
     }
 }
@@ -489,6 +503,11 @@ impl Default for TestsConfig {
 
 const fn default_true() -> bool {
     true
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)]
+const fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 /// A WCAG contrast assertion between two color tokens.

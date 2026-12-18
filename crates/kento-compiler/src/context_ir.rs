@@ -31,6 +31,10 @@ pub struct ContextSnapshot {
     pub inputs: BTreeMap<String, String>,
     pub graph: TokenGraph,
     pub resolved: BTreeMap<TokenPath, ResolvedToken>,
+    /// For each modifier, where its context in `inputs` gets each token its sources set
+    /// themselves (see [`ResolverRunOutput::context_origins`]). Empty where the caller
+    /// that built the snapshot had no resolver run to take it from.
+    pub context_origins: BTreeMap<String, BTreeMap<TokenPath, String>>,
 }
 
 /// Token overrides that only arise when two or more non-default modifier axes interact
@@ -47,6 +51,98 @@ pub struct CompoundOverride {
     pub tokens: BTreeMap<TokenPath, ResolvedToken>,
 }
 
+/// A modifier context (or combination of contexts) whose resolution reported errors.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ContextFailure {
+    /// The axes that differ from the build's baseline, with the failing context of each.
+    pub varied: BTreeMap<String, String>,
+    /// The resolver's error diagnostics for that run.
+    pub diagnostics: Vec<String>,
+    /// Ids of the targets that need the run (empty when the caller is not a target).
+    pub targets: BTreeSet<String>,
+}
+
+impl ContextFailure {
+    /// Describes a failed `run` at `inputs`; `None` when the run has no error.
+    #[must_use]
+    pub fn from_run(
+        inputs: &BTreeMap<String, String>,
+        baseline: &BTreeMap<String, String>,
+        run: &ResolverRunOutput,
+    ) -> Option<Self> {
+        let diagnostics: Vec<String> = run
+            .diagnostics
+            .iter()
+            .filter(|d| d.severity == Severity::Error)
+            .map(ToString::to_string)
+            .collect();
+        if diagnostics.is_empty() {
+            return None;
+        }
+        let mut varied: BTreeMap<String, String> = inputs
+            .iter()
+            .filter(|(axis, value)| baseline.get(*axis) != Some(*value))
+            .map(|(axis, value)| (axis.clone(), value.clone()))
+            .collect();
+        if varied.is_empty() {
+            varied.clone_from(inputs);
+        }
+        Some(Self {
+            varied,
+            diagnostics,
+            targets: BTreeSet::new(),
+        })
+    }
+}
+
+impl std::fmt::Display for ContextFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let which: Vec<String> = self
+            .varied
+            .iter()
+            .map(|(axis, context)| format!("axis '{axis}', context '{context}'"))
+            .collect();
+        write!(f, "{} failed to resolve", which.join(" combined with "))?;
+        if !self.targets.is_empty() {
+            let targets: Vec<String> = self.targets.iter().map(|t| format!("'{t}'")).collect();
+            write!(f, " (needed by target {})", targets.join(", "))?;
+        }
+        write!(f, ": {}", self.diagnostics.join("; "))
+    }
+}
+
+/// Every failed context run of a build that some target needs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ContextFailureReport(pub Vec<ContextFailure>);
+
+impl std::fmt::Display for ContextFailureReport {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        writeln!(
+            f,
+            "{} modifier context(s) failed to resolve; no files were written:",
+            self.0.len()
+        )?;
+        for (idx, failure) in self.0.iter().enumerate() {
+            if idx > 0 {
+                writeln!(f)?;
+            }
+            write!(f, "  - {failure}")?;
+        }
+        Ok(())
+    }
+}
+
+/// Which runs of a [`MultiAxisIR`] a consumer reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ContextNeed {
+    /// Every single-axis slice and every multi-axis combination.
+    All,
+    /// Single-axis slices of every axis, no combinations.
+    SingleAxis,
+    /// Slices of the primary axis only.
+    PrimaryAxis,
+}
+
 /// Unified multi-axis resolved Intermediate Representation (IR).
 #[derive(Debug, Clone)]
 pub struct MultiAxisIR {
@@ -61,6 +157,8 @@ pub struct MultiAxisIR {
     pub axis_slices: BTreeMap<String, BTreeMap<String, ContextSnapshot>>,
     /// Multi-axis combinations where at least 2 axes differ from baseline.
     pub combinations: Vec<ContextSnapshot>,
+    /// Slices and combinations that failed to resolve (and are therefore absent above).
+    pub failed: Vec<ContextFailure>,
 }
 
 impl MultiAxisIR {
@@ -115,6 +213,7 @@ impl MultiAxisIR {
         baseline.inputs.clone_from(&baseline_inputs);
 
         // Resolve single-axis slices (reusing baseline for each axis's default value).
+        let mut failed = Vec::new();
         let mut axis_slices: BTreeMap<String, BTreeMap<String, ContextSnapshot>> = BTreeMap::new();
         for axis in &axes {
             let mut slices = BTreeMap::new();
@@ -126,17 +225,16 @@ impl MultiAxisIR {
                 let mut inputs = baseline_inputs.clone();
                 inputs.insert(axis.name.clone(), val.clone());
                 let run = resolve(&inputs);
-                if !run
-                    .diagnostics
-                    .iter()
-                    .any(|d| d.severity == Severity::Error)
-                {
+                if let Some(failure) = ContextFailure::from_run(&inputs, &baseline_inputs, &run) {
+                    failed.push(failure);
+                } else {
                     slices.insert(
                         val.clone(),
                         ContextSnapshot {
                             inputs,
                             graph: run.graph,
                             resolved: run.resolution.tokens,
+                            context_origins: run.context_origins,
                         },
                     );
                 }
@@ -178,15 +276,16 @@ impl MultiAxisIR {
                         continue;
                     }
                     let run = resolve(&combo_inputs);
-                    if !run
-                        .diagnostics
-                        .iter()
-                        .any(|d| d.severity == Severity::Error)
+                    if let Some(failure) =
+                        ContextFailure::from_run(&combo_inputs, &baseline_inputs, &run)
                     {
+                        failed.push(failure);
+                    } else {
                         combinations.push(ContextSnapshot {
                             inputs: combo_inputs,
                             graph: run.graph,
                             resolved: run.resolution.tokens,
+                            context_origins: run.context_origins,
                         });
                     }
                 }
@@ -199,7 +298,25 @@ impl MultiAxisIR {
             baseline,
             axis_slices,
             combinations,
+            failed,
         }
+    }
+
+    /// The failed runs a consumer with the given [`ContextNeed`] depends on.
+    #[must_use]
+    pub fn failures(&self, need: ContextNeed) -> Vec<ContextFailure> {
+        let primary = self.primary_axis().map(|a| a.name.as_str());
+        self.failed
+            .iter()
+            .filter(|f| match need {
+                ContextNeed::All => true,
+                ContextNeed::SingleAxis => f.varied.len() == 1,
+                ContextNeed::PrimaryAxis => {
+                    f.varied.len() == 1 && f.varied.keys().next().map(String::as_str) == primary
+                }
+            })
+            .cloned()
+            .collect()
     }
 
     /// Returns a new [`MultiAxisIR`] whose snapshots are filtered by `target.include`/`exclude`.
@@ -211,6 +328,7 @@ impl MultiAxisIR {
         let filter_snap = |snap: &ContextSnapshot| ContextSnapshot {
             inputs: snap.inputs.clone(),
             graph: snap.graph.clone(),
+            context_origins: snap.context_origins.clone(),
             resolved: filter::filter_resolved(&snap.resolved, target),
         };
         Self {
@@ -231,6 +349,7 @@ impl MultiAxisIR {
                 })
                 .collect(),
             combinations: self.combinations.iter().map(filter_snap).collect(),
+            failed: self.failed.clone(),
         }
     }
 
@@ -238,13 +357,20 @@ impl MultiAxisIR {
     /// (used when `split_by_group = true` is combined with `contexts = true`).
     #[must_use]
     pub fn restrict_paths(&self, allowed: &BTreeSet<TokenPath>) -> Self {
+        self.restrict_where(|path| allowed.contains(path))
+    }
+
+    /// Returns a new [`MultiAxisIR`] whose snapshots keep only the token paths `keep` accepts.
+    #[must_use]
+    pub fn restrict_where(&self, keep: impl Fn(&TokenPath) -> bool) -> Self {
         let restrict_snap = |snap: &ContextSnapshot| ContextSnapshot {
             inputs: snap.inputs.clone(),
             graph: snap.graph.clone(),
+            context_origins: snap.context_origins.clone(),
             resolved: snap
                 .resolved
                 .iter()
-                .filter(|(p, _)| allowed.contains(*p))
+                .filter(|(p, _)| keep(p))
                 .map(|(p, t)| (p.clone(), t.clone()))
                 .collect(),
         };
@@ -266,6 +392,7 @@ impl MultiAxisIR {
                 })
                 .collect(),
             combinations: self.combinations.iter().map(restrict_snap).collect(),
+            failed: self.failed.clone(),
         }
     }
 

@@ -1,5 +1,6 @@
 //! Built-in Kotlin / Jetpack Compose target generator (`plugin = "kotlin"`).
 
+use crate::ledger::{self, Emit, Scope};
 use crate::react_native::{dimension_to_dp_with_base, duration_to_ms, to_style_key};
 use kento_color::ColorValue;
 use kento_core::{
@@ -42,7 +43,12 @@ impl Generator for KotlinGenerator {
         );
 
         for (path, resolved) in ctx.resolved {
-            write_kotlin_member(&mut buf, path, resolved, ctx.target.rem_base);
+            write_kotlin_member(
+                &mut buf,
+                path,
+                resolved,
+                (ctx.target.rem_base, ctx.target.roles),
+            );
         }
 
         buf.push_str("}\n");
@@ -58,7 +64,7 @@ fn write_kotlin_member(
     buf: &mut String,
     path: &TokenPath,
     resolved: &ResolvedToken,
-    rem_base: f64,
+    (rem_base, roles): (f64, bool),
 ) {
     if let Some(desc) = &resolved.description {
         let _ = writeln!(
@@ -79,11 +85,31 @@ fn write_kotlin_member(
     }
 
     let ident = kotlin_ident(path);
-    let (ty, expr) = kotlin_type_and_expr(resolved, rem_base);
+    ledger::record(path, || {
+        Emit::new(Scope::file("object KentoTokens"), &ident)
+            .access(format!("KentoTokens.{ident}"))
+            .role(
+                resolved.token_type,
+                resolved.role,
+                !roles && roles_change(resolved),
+            )
+    });
+    let (ty, expr) = kotlin_type_and_expr(resolved, rem_base, roles);
     let _ = writeln!(buf, "  val {ident}: {ty} = {expr}");
 }
 
-fn kotlin_type_and_expr(resolved: &ResolvedToken, rem_base: f64) -> (&'static str, String) {
+/// Whether `roles = true` would change this token's Kotlin type.
+pub(crate) fn roles_change(resolved: &ResolvedToken) -> bool {
+    matches!(resolved.typed, Some(TypedValue::Dimension(_))) && resolved.role.is_text_measure()
+}
+
+/// With `roles`, dimensions that measure text are `TextUnit` (`.sp`), as in
+/// `KentoTypography` and the Android XML target; layout dimensions stay `Dp`.
+fn kotlin_type_and_expr(
+    resolved: &ResolvedToken,
+    rem_base: f64,
+    roles: bool,
+) -> (&'static str, String) {
     let Some(typed) = &resolved.typed else {
         let raw = serde_json::to_string(&resolved.value).unwrap_or_else(|_| "\"\"".to_owned());
         return ("String", raw);
@@ -91,13 +117,14 @@ fn kotlin_type_and_expr(resolved: &ResolvedToken, rem_base: f64) -> (&'static st
 
     match typed {
         TypedValue::Color(c) => ("Color", kotlin_color(c)),
-        TypedValue::Dimension(d) => (
-            "Dp",
-            format!(
-                "{}.dp",
-                format_kt_float(dimension_to_dp_with_base(*d, rem_base))
-            ),
-        ),
+        TypedValue::Dimension(d) => {
+            let amount = format_kt_float(dimension_to_dp_with_base(*d, rem_base));
+            if roles && resolved.role.is_text_measure() {
+                ("TextUnit", format!("{amount}.sp"))
+            } else {
+                ("Dp", format!("{amount}.dp"))
+            }
+        }
         TypedValue::Duration(d) => {
             #[allow(clippy::cast_possible_truncation)]
             let ms = duration_to_ms(*d).round() as i64;
@@ -153,12 +180,44 @@ fn kotlin_type_and_expr(resolved: &ResolvedToken, rem_base: f64) -> (&'static st
 /// Renders multi-context Jetpack Compose output with `object KentoTokens`,
 /// `data class KentoTheme`, per-context theme instances (`LightKentoTheme`, `DarkKentoTheme`, ...),
 /// and `val LocalKentoTheme = staticCompositionLocalOf { ... }`.
+///
+/// # Preconditions
+/// Every token of `themes` is also in `base` (the default context). The output declares
+/// tokens from `base`; a token only a theme has is left out of the output. This function cannot
+/// report that: call [`render_multi_context_kotlin_checked`], which fails instead, unless the inputs are known to
+/// satisfy it.
 #[must_use]
 pub fn render_multi_context_kotlin(
     default_ctx_name: &str,
     base: &BTreeMap<TokenPath, ResolvedToken>,
     themes: &BTreeMap<String, BTreeMap<TokenPath, ResolvedToken>>,
     rem_base: f64,
+) -> String {
+    render_multi_context_kotlin_for(default_ctx_name, base, themes, rem_base, false)
+}
+
+/// [`render_multi_context_kotlin`], checked: a token of `themes` that `base` lacks is an
+/// error instead of being left out.
+///
+/// # Errors
+/// [`CompileError::StrandedTokens`](crate::CompileError::StrandedTokens) listing every such
+/// token; the report's `target` is empty and its contexts are the keys of `themes`.
+pub fn render_multi_context_kotlin_checked(
+    default_ctx_name: &str,
+    base: &BTreeMap<TokenPath, ResolvedToken>,
+    themes: &BTreeMap<String, BTreeMap<TokenPath, ResolvedToken>>,
+    rem_base: f64,
+) -> Result<String, crate::CompileError> {
+    crate::require_placed(|| render_multi_context_kotlin(default_ctx_name, base, themes, rem_base))
+}
+
+/// [`render_multi_context_kotlin`], by token role when `roles` is set.
+pub(crate) fn render_multi_context_kotlin_for(
+    default_ctx_name: &str,
+    base: &BTreeMap<TokenPath, ResolvedToken>,
+    themes: &BTreeMap<String, BTreeMap<TokenPath, ResolvedToken>>,
+    rem_base: f64,
+    roles: bool,
 ) -> String {
     let mut buf = String::from(
         "// Generated by Kento — do not edit manually\n\
@@ -184,7 +243,7 @@ pub fn render_multi_context_kotlin(
     );
 
     for (path, resolved) in base {
-        write_kotlin_member(&mut buf, path, resolved, rem_base);
+        write_kotlin_member(&mut buf, path, resolved, (rem_base, roles));
     }
     buf.push_str("}\n");
 
@@ -198,6 +257,14 @@ pub fn render_multi_context_kotlin(
         })
         .collect();
 
+    // `KentoTheme` holds the members of `KentoTokens` that vary; a token only a context
+    // defines is no member, so it has no property either.
+    for (ctx_name, ctx_tokens) in themes {
+        for path in ctx_tokens.keys().filter(|path| !base.contains_key(*path)) {
+            ledger::unplaced(path, ctx_name, "`KentoTokens` member");
+        }
+    }
+
     if themed_paths.is_empty() {
         return buf;
     }
@@ -205,7 +272,11 @@ pub fn render_multi_context_kotlin(
     buf.push_str("\n@Immutable\ndata class KentoTheme(\n");
     for path in &themed_paths {
         let ident = kotlin_ident(path);
-        let (ty, _) = kotlin_type_and_expr(&base[*path], rem_base);
+        // Reached through a theme value, so the stable access stays `KentoTokens.<ident>`.
+        ledger::record(path, || {
+            Emit::new(Scope::file("data class KentoTheme"), &ident)
+        });
+        let (ty, _) = kotlin_type_and_expr(&base[*path], rem_base, roles);
         let _ = writeln!(buf, "  val {ident}: {ty},");
     }
     buf.push_str(")\n");
@@ -213,6 +284,13 @@ pub fn render_multi_context_kotlin(
     let mut default_val_name: Option<String> = None;
     for (ctx_name, ctx_tokens) in themes {
         let val_name = format!("{}KentoTheme", to_pascal_case(ctx_name));
+        ledger::reserve_for(ctx_name, || {
+            (
+                top_level_properties(),
+                val_name.clone(),
+                "a generated `KentoTheme` value",
+            )
+        });
         if ctx_name == default_ctx_name || default_val_name.is_none() {
             default_val_name = Some(val_name.clone());
         }
@@ -220,13 +298,27 @@ pub fn render_multi_context_kotlin(
         for path in &themed_paths {
             let ident = kotlin_ident(path);
             let tok = ctx_tokens.get(*path).unwrap_or(&base[*path]);
-            let (_, expr) = kotlin_type_and_expr(tok, rem_base);
+            let (_, expr) = kotlin_type_and_expr(tok, rem_base, roles);
+            ledger::role_seen(
+                path,
+                ctx_name,
+                tok.token_type,
+                tok.role,
+                !roles && roles_change(tok),
+            );
             let _ = writeln!(buf, "  {ident} = {expr},");
         }
         buf.push_str(")\n");
     }
 
     if let Some(def_val) = default_val_name {
+        ledger::reserve(|| {
+            (
+                top_level_properties(),
+                "LocalKentoTheme".to_owned(),
+                "the generated `LocalKentoTheme` composition local",
+            )
+        });
         let _ = writeln!(
             buf,
             "\nval LocalKentoTheme = staticCompositionLocalOf {{ {def_val} }}"
@@ -234,6 +326,11 @@ pub fn render_multi_context_kotlin(
     }
 
     buf
+}
+
+/// The file's top-level `val`s: one theme value per context, plus `LocalKentoTheme`.
+fn top_level_properties() -> Scope {
+    Scope::file("top-level Kotlin properties")
 }
 
 fn to_pascal_case(raw: &str) -> String {

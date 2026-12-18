@@ -10,11 +10,10 @@ import { dirname, relative, resolve } from "node:path";
 import {
   auditDirectory,
   buildProject,
+  exportProject,
   checkBuild,
   checkProject,
   diffProjects,
-  exportFigma,
-  exportTokensStudio,
   formatDocument,
   importCss,
   importFigma,
@@ -31,6 +30,7 @@ import {
   renderTestMarkdown,
   resolveProject,
   testProject,
+  writeOutputs,
 } from "../src/node.mjs";
 
 const USAGE = `kento (WASM CLI) — The specification-first design token toolchain (DTCG 2025.10)
@@ -45,8 +45,11 @@ Usage:
   kento diff <base> <head> [-c key=value ...] [--base-context k=v] [--head-context k=v] [--fail-on-breaking] [--format text|json|markdown]
   kento lint [--manifest <kento.toml>] [-c key=value ...] [--deny-warnings] [--format text|json|markdown]
   kento test [--manifest <kento.toml>] [-c key=value ...] [--format text|json|markdown]
-  kento import <figma|tokens-studio|css|style-dictionary> <input> [--out <dir>]
+  kento import <figma|tokens-studio|css|style-dictionary> <input|-> [--out <dir>]
+  kento import <figma|css> <input|-> [--out <dir>] --roles   (classify by words and Figma scopes)
   kento export <figma|tokens-studio> [--manifest <kento.toml>] [-c key=value ...] [-o <file>]
+  kento export tokens-studio ... --root-key <NAME>           (write $root tokens as the child key NAME)
+  kento import tokens-studio <input|-> ... --root-key <NAME> (read that key back as $root)
   kento format [--manifest <kento.toml>] [--check]
 `;
 
@@ -61,6 +64,8 @@ function parseArgs(argv) {
     denyWarnings: false,
     failOnBreaking: false,
     unused: false,
+    roles: false,
+    rootKey: null,
     include: [],
     baseline: null,
     writeBaseline: null,
@@ -99,6 +104,18 @@ function parseArgs(argv) {
       flags.failOnBreaking = true;
     } else if (arg === "--unused") {
       flags.unused = true;
+    } else if (arg === "--roles") {
+      flags.roles = true;
+    } else if (arg === "--root-key") {
+      // As the native CLI: the name has to be there, and a flag is not a name.
+      const name = argv[++i];
+      if (name === undefined || name.startsWith("-")) {
+        console.error(
+          "error: a value is required for '--root-key <NAME>' but none was supplied",
+        );
+        process.exit(2);
+      }
+      flags.rootKey = name;
     } else if (arg === "--include") {
       flags.include.push(argv[++i]);
     } else if (arg === "--baseline") {
@@ -326,10 +343,14 @@ function main() {
       );
     }
     console.log(`Validated ${res.token_count} token(s)`);
-    for (const file of res.files) {
-      const outPath = resolve(baseDir, file.path);
-      mkdirSync(dirname(outPath), { recursive: true });
-      writeFileSync(outPath, file.contents);
+    let outPaths;
+    try {
+      outPaths = writeOutputs(baseDir, res.files);
+    } catch (err) {
+      console.error(`error: ${err.message}`);
+      process.exit(1);
+    }
+    for (const outPath of outPaths) {
       console.log(`Generated ${relative(process.cwd(), outPath)}`);
     }
     console.log("Build successful · 0 errors");
@@ -486,19 +507,34 @@ function main() {
   if (command === "import") {
     const [source, inputPath] = rest;
     if (!source || !inputPath) {
-      throw new Error("Usage: kento import <figma|tokens-studio> <input.json> [--out <dir>]");
+      throw new Error(
+        "Usage: kento import <figma|tokens-studio|css|style-dictionary> <input|-> [--out <dir>] [--roles]\n" +
+          "  <input> is a JSON file (a CSS file for `css`), or `-` for stdin.\n" +
+          "  --roles is for `figma` and `css` only; --root-key <NAME> is for `tokens-studio` only.",
+      );
     }
+    if (flags.roles && (source === "tokens-studio" || source === "style-dictionary")) {
+      console.error(
+        `error: --roles applies to \`css\` and \`figma\` imports only, not \`${source}\``,
+      );
+      process.exit(1);
+    }
+    if (flags.rootKey !== null && source !== "tokens-studio") {
+      console.error("error: --root-key applies to `tokens-studio` only");
+      process.exit(1);
+    }
+    const importOptions = { roles: flags.roles };
     const raw =
       inputPath === "-"
         ? readFileSync(0, "utf8")
         : readFileSync(resolve(inputPath), "utf8");
     const imported =
       source === "figma"
-        ? importFigma(raw)
+        ? importFigma(raw, importOptions)
         : source === "tokens-studio"
-          ? importTokensStudio(raw)
+          ? importTokensStudio(raw, { rootKey: flags.rootKey ?? undefined })
           : source === "css"
-            ? importCss(raw)
+            ? importCss(raw, importOptions)
             : source === "style-dictionary"
               ? importStyleDictionary(raw)
               : (() => {
@@ -516,6 +552,9 @@ function main() {
       mkdirSync(dirname(dest), { recursive: true });
       writeFileSync(dest, contents);
     }
+    for (const warning of imported.warnings ?? []) {
+      console.error(`warning: ${warning}`);
+    }
     console.log(
       `Imported ${imported.token_count} token(s) across ${imported.sets_imported} set(s) / ${imported.modes_imported} mode(s) into ${outDir}`,
     );
@@ -526,7 +565,7 @@ function main() {
     const [target] = rest;
     if (target !== "figma" && target !== "tokens-studio") {
       throw new Error(
-        "Usage: kento export <figma|tokens-studio> [--manifest <kento.toml>] [-o <file>]",
+        "Usage: kento export <figma|tokens-studio> [--manifest <kento.toml>] [-o <file>] [--root-key <NAME>]",
       );
     }
     const { manifestToml, files } = loadVirtualProject(flags.manifest);
@@ -535,27 +574,32 @@ function main() {
       for (const d of resolved.diagnostics) console.error(formatDiagnostic(d));
       process.exit(1);
     }
-    const outFile = target === "figma" ? "figma-variables.json" : "tokens-studio.json";
     const label = target === "figma" ? "Figma Variables" : "Tokens Studio";
-    const exportManifest = `${manifestToml}\n[targets.__kento_export]\nplugin = "${target}"\noutput = "${outFile}"\ncontexts = true\npreserve_references = true\n`;
-    const built = buildProject(exportManifest, files, contexts);
-    const exportedFile = built.files.find((f) => f.path.endsWith(outFile));
+    // The export is one target of its own. The project's configured targets are replaced
+    // after the manifest is parsed, so none of them runs, fails the export, or is mistaken
+    // for it; the document is the one file the export target writes.
+    if (flags.rootKey !== null && target !== "tokens-studio") {
+      console.error("error: --root-key applies to `tokens-studio` only");
+      process.exit(1);
+    }
+    const built = exportProject(manifestToml, files, target, contexts, {
+      rootKey: flags.rootKey ?? undefined,
+    });
+    const exportedFile =
+      built.files.length === 1 && /^(\.\/)?__kento_export\.json$/.test(built.files[0].path)
+        ? built.files[0]
+        : undefined;
     if (!built.ok || !exportedFile) {
-      const fallback =
-        target === "figma"
-          ? exportFigma(JSON.stringify(resolved.tokens), { preserveReferences: false })
-          : exportTokensStudio(JSON.stringify(resolved.tokens), { preserveReferences: false });
-      if (!fallback.ok) {
-        console.error(`error: failed to export ${label}`);
-        process.exit(1);
+      // The export is checked like a build (two tokens that would overwrite each other in
+      // the exported document, a context that does not resolve). A document that leaves
+      // tokens or contexts out is not an export: report why and fail.
+      // The export target is internal: there is no `[targets.*]` table to add an `exclude` to.
+      const internalHint = /, or add (?:one|it) to `exclude` under \[targets\.__kento_export\] in kento\.toml/g;
+      for (const d of built.diagnostics ?? []) {
+        console.error(formatDiagnostic(d).replace(internalHint, ""));
       }
-      if (flags.output) {
-        mkdirSync(dirname(resolve(flags.output)), { recursive: true });
-        writeFileSync(flags.output, fallback.output);
-      } else {
-        process.stdout.write(fallback.output);
-      }
-      return;
+      console.error(`error: failed to export ${label}; nothing was written`);
+      process.exit(1);
     }
     if (flags.output) {
       mkdirSync(dirname(resolve(flags.output)), { recursive: true });

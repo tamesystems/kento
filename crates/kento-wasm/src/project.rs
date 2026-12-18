@@ -188,6 +188,7 @@ fn evaluate_virtual_project_with_config(
             graph: run.graph,
             resolved: run.resolution.tokens,
             diagnostics: run.diagnostics,
+            context_origins: run.context_origins,
         });
     }
 
@@ -240,6 +241,7 @@ fn evaluate_virtual_project_with_config(
         graph,
         resolved,
         diagnostics,
+        context_origins: BTreeMap::new(),
     })
 }
 
@@ -324,7 +326,81 @@ pub fn resolve_project_json(manifest_toml: &str, files_json: &str, contexts_json
 /// [`generate_targets_with_resolver`] pipeline.
 #[must_use]
 pub fn build_project_json(manifest_toml: &str, files_json: &str, contexts_json: &str) -> String {
-    let (out, vfs) = match evaluate_virtual_project(manifest_toml, files_json, contexts_json) {
+    build_project_with(manifest_toml, files_json, contexts_json, None)
+}
+
+/// The name of the target an export runs as; the one file it writes is `<name>.json`.
+pub const EXPORT_TARGET: &str = "__kento_export";
+
+/// Builds one interop document (`figma` or `tokens-studio`) for the project, as a target of
+/// its own: the project's configured `[targets.*]` are replaced, not filtered out of the
+/// manifest text, so none of them can run, fail, or be mistaken for the export. The document
+/// is the response's only file and is checked like a build output: an export that would lose
+/// tokens fails with the diagnostics.
+#[must_use]
+pub fn export_project_json(
+    manifest_toml: &str,
+    files_json: &str,
+    contexts_json: &str,
+    format: &str,
+    root_key: Option<&str>,
+) -> String {
+    let refused = if format != "figma" && format != "tokens-studio" {
+        Some(format!(
+            "unsupported export format '{format}' (expected 'figma' or 'tokens-studio')"
+        ))
+    } else if root_key.is_some() && format != "tokens-studio" {
+        Some("a root key applies to `tokens-studio` only".to_owned())
+    } else {
+        // Checked here so that a bad key is one clear error, before anything is built.
+        root_key
+            .map(kento_compiler::RootKey::new)
+            .and_then(Result::err)
+            .map(|err| err.to_string())
+    };
+    if let Some(message) = refused {
+        return serde_json::to_string(&ProjectBuildResponse {
+            ok: false,
+            loaded_files: 0,
+            token_count: 0,
+            active_contexts: BTreeMap::new(),
+            files: Vec::new(),
+            diagnostics: vec![Diagnostic::error(DiagnosticCode::InvalidResolver, message)],
+        })
+        .unwrap_or_default();
+    }
+    build_project_with(
+        manifest_toml,
+        files_json,
+        contexts_json,
+        Some((format, root_key)),
+    )
+}
+
+fn build_project_with(
+    manifest_toml: &str,
+    files_json: &str,
+    contexts_json: &str,
+    export: Option<(&str, Option<&str>)>,
+) -> String {
+    let evaluated =
+        evaluate_virtual_project(manifest_toml, files_json, contexts_json).map(|(mut out, vfs)| {
+            if let Some((format, root_key)) = export {
+                out.config.targets = BTreeMap::from([(
+                    EXPORT_TARGET.to_owned(),
+                    kento_core::TargetConfig {
+                        plugin: format.to_owned(),
+                        output: std::path::PathBuf::from(format!("{EXPORT_TARGET}.json")),
+                        contexts: true,
+                        preserve_references: true,
+                        root_key: root_key.map(ToOwned::to_owned),
+                        ..kento_core::TargetConfig::default()
+                    },
+                )]);
+            }
+            (out, vfs)
+        });
+    let (out, vfs) = match evaluated {
         Ok(o) => o,
         Err(msg) => {
             return serde_json::to_string(&ProjectBuildResponse {
@@ -375,6 +451,13 @@ pub fn build_project_json(manifest_toml: &str, files_json: &str, contexts_json: 
             })
             .collect(),
         Err(err) => {
+            // An export has no `[targets.*]` table for a message to point at.
+            let err = match err {
+                CompileError::Collisions(report) if export.is_some() => {
+                    CompileError::Collisions(report.for_standalone_export())
+                }
+                other => other,
+            };
             diagnostics.push(Diagnostic::error(
                 DiagnosticCode::InvalidResolver,
                 err.to_string(),
@@ -744,14 +827,25 @@ pub fn export_audit_manifest_json(
     let resolver_pair = load_vfs_resolver(&out.config, &vfs);
     let resolver_doc = resolver_pair.as_ref().map(|(_, doc)| doc);
     let manifest =
-        build_audit_manifest_with_resolver(&out.config, &out.check, resolver_doc, |inputs| {
+        match build_audit_manifest_with_resolver(&out.config, &out.check, resolver_doc, |inputs| {
             match &resolver_pair {
                 Some((raw, _)) => {
                     resolve_document_in_memory(raw, &vfs, inputs, out.config.validation.strict)
                 }
                 None => ResolverRunOutput::default(),
             }
-        });
+        }) {
+            Ok(manifest) => manifest,
+            Err(err) => {
+                return serde_json::to_string(&ProjectAuditManifestResponse {
+                    ok: false,
+                    manifest: None,
+                    diagnostics: out.check.diagnostics,
+                    error: Some(err.to_string()),
+                })
+                .unwrap_or_default();
+            }
+        };
 
     serde_json::to_string(&ProjectAuditManifestResponse {
         ok: true,
@@ -832,14 +926,26 @@ pub fn audit_project_json(
     let resolver_pair = load_vfs_resolver(&out.config, &vfs);
     let resolver_doc = resolver_pair.as_ref().map(|(_, doc)| doc);
     let manifest =
-        build_audit_manifest_with_resolver(&out.config, &out.check, resolver_doc, |inputs| {
+        match build_audit_manifest_with_resolver(&out.config, &out.check, resolver_doc, |inputs| {
             match &resolver_pair {
                 Some((raw, _)) => {
                     resolve_document_in_memory(raw, &vfs, inputs, out.config.validation.strict)
                 }
                 None => ResolverRunOutput::default(),
             }
-        });
+        }) {
+            Ok(manifest) => manifest,
+            Err(err) => {
+                return serde_json::to_string(&ProjectAuditResponse {
+                    ok: false,
+                    report: None,
+                    manifest: None,
+                    diagnostics: out.check.diagnostics,
+                    error: Some(err.to_string()),
+                })
+                .unwrap_or_default();
+            }
+        };
 
     let report = audit_sources(
         &manifest,

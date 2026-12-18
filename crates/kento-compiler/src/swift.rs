@@ -1,5 +1,6 @@
 //! Built-in `SwiftUI` target generator (`plugin = "swift"`).
 
+use crate::ledger::{self, Emit, Scope};
 use crate::react_native::{dimension_to_dp_with_base, duration_to_ms, to_style_key};
 use kento_color::ColorValue;
 use kento_core::{
@@ -71,6 +72,9 @@ fn write_swift_member(buf: &mut String, path: &TokenPath, resolved: &ResolvedTok
     }
 
     let ident = swift_ident(path);
+    ledger::record(path, || {
+        Emit::new(Scope::file("enum KentoTokens"), &ident).access(format!("KentoTokens.{ident}"))
+    });
     let (ty, expr) = swift_type_and_expr(resolved, rem_base);
     let _ = writeln!(buf, "  public static let {ident}: {ty} = {expr}");
 }
@@ -134,7 +138,14 @@ fn swift_type_and_expr(resolved: &ResolvedToken, rem_base: f64) -> (&'static str
 /// Renders multi-context `SwiftUI` output containing `KentoTokens` (base constants),
 /// `KentoTheme` (themed token struct), per-context static theme presets (`light`, `dark`, ...),
 /// and an adaptive `Color` helper when both `light` and `dark` contexts are present.
+///
+/// # Preconditions
+/// Every token of `themes` is also in `base` (the default context). The output declares
+/// tokens from `base`; a token only a theme has is left out of the output. This function cannot
+/// report that: call [`render_multi_context_swift_checked`], which fails instead, unless the inputs are known to
+/// satisfy it.
 #[must_use]
+#[allow(clippy::too_many_lines)]
 pub fn render_multi_context_swift(
     base: &BTreeMap<TokenPath, ResolvedToken>,
     themes: &BTreeMap<String, BTreeMap<TokenPath, ResolvedToken>>,
@@ -179,6 +190,14 @@ pub fn render_multi_context_swift(
         })
         .collect();
 
+    // `KentoTheme` holds the members of `KentoTokens` that vary; a token only a context
+    // defines is no member, so it has no field either.
+    for (ctx_name, ctx_tokens) in themes {
+        for path in ctx_tokens.keys().filter(|path| !base.contains_key(*path)) {
+            ledger::unplaced(path, ctx_name, "`KentoTokens` member");
+        }
+    }
+
     if themed_paths.is_empty() {
         return buf;
     }
@@ -186,6 +205,8 @@ pub fn render_multi_context_swift(
     buf.push_str("\npublic struct KentoTheme: Sendable {\n");
     for path in &themed_paths {
         let ident = swift_ident(path);
+        // Reached through a theme value, so the stable access stays `KentoTokens.<ident>`.
+        ledger::record(path, || Emit::new(Scope::file("struct KentoTheme"), &ident));
         let (ty, _) = swift_type_and_expr(&base[*path], rem_base);
         let _ = writeln!(buf, "  public let {ident}: {ty}");
     }
@@ -193,6 +214,13 @@ pub fn render_multi_context_swift(
 
     for (ctx_name, ctx_tokens) in themes {
         let prop = swift_context_ident(ctx_name);
+        ledger::reserve_for(ctx_name, || {
+            (
+                theme_statics(),
+                prop.clone(),
+                "a generated static `KentoTheme` instance",
+            )
+        });
         let _ = writeln!(buf, "  static let {prop} = KentoTheme(");
         for (idx, path) in themed_paths.iter().enumerate() {
             let ident = swift_ident(path);
@@ -209,6 +237,13 @@ pub fn render_multi_context_swift(
     }
 
     if let (Some(light_map), Some(dark_map)) = (themes.get("light"), themes.get("dark")) {
+        ledger::reserve(|| {
+            (
+                theme_statics(),
+                "adaptive".to_owned(),
+                "the generated light/dark `adaptive` theme",
+            )
+        });
         buf.push_str(
             "\n  static func adaptiveColor(light: Color, dark: Color) -> Color {\n\
              \x20\x20\x20\x20#if canImport(UIKit)\n\
@@ -248,6 +283,12 @@ pub fn render_multi_context_swift(
 
     buf.push_str("}\n");
     buf
+}
+
+/// Static members of `extension KentoTheme`. Instance fields (the varying tokens) are a
+/// separate namespace: Swift lets a static and an instance member share a name.
+fn theme_statics() -> Scope {
+    Scope::file("static members of extension KentoTheme")
 }
 
 fn swift_context_ident(ctx_name: &str) -> String {
@@ -371,4 +412,18 @@ fn swift_ident(path: &TokenPath) -> String {
         | "internal" => format!("`{safe}`"),
         _ => safe,
     }
+}
+
+/// [`render_multi_context_swift`], checked: a token of `themes` that `base` lacks is an error
+/// instead of being left out.
+///
+/// # Errors
+/// [`CompileError::StrandedTokens`](crate::CompileError::StrandedTokens) listing every such
+/// token; the report's `target` is empty and its contexts are the keys of `themes`.
+pub fn render_multi_context_swift_checked(
+    base: &BTreeMap<TokenPath, ResolvedToken>,
+    themes: &BTreeMap<String, BTreeMap<TokenPath, ResolvedToken>>,
+    rem_base: f64,
+) -> Result<String, crate::CompileError> {
+    crate::require_placed(|| render_multi_context_swift(base, themes, rem_base))
 }

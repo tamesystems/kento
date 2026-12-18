@@ -427,19 +427,95 @@ sources = ["tokens.json"]
     assert!(html.contains("--motion-dur:150ms"));
     assert!(html.contains("class=\"bezier-inline\""));
     assert!(html.contains("--motion-ease:cubic-bezier(0.4, 0, 1, 1)"));
-    assert!(html.contains("\"durationMs\":150.0"));
-    assert!(html.contains("\"timingFunction\":\"cubic-bezier(0.4, 0, 1, 1)\""));
+    // The inspector stage is drawn by the generator too, with its timing as custom properties.
+    assert!(html.contains(
+        "id=\"insp-motion-stage\" data-motion-kind=\"duration\" \
+         style=\"--motion-dur:150ms;--motion-delay:0ms;--motion-ease:linear\""
+    ));
+    assert!(html.contains(
+        "id=\"insp-motion-stage\" data-motion-kind=\"cubicBezier\" \
+         style=\"--motion-dur:700ms;--motion-delay:0ms;--motion-ease:cubic-bezier(0.4, 0, 1, 1)\""
+    ));
+    assert!(!html.contains("\"durationMs\""));
+    assert!(!html.contains("\"timingFunction\""));
     assert!(html.contains("insp-motion-replay"));
     assert!(html.contains("Linear reference"));
 
     // Semantic number previews (no mystery dot fallback)
     assert!(html.contains("class=\"lh-preview\""));
-    assert!(html.contains("\"numberKind\":\"lineHeight\""));
-    assert!(html.contains("\"numberKind\":\"opacity\""));
+    assert!(html.contains("<p style=\"line-height:1.5\">"));
+    assert!(html.contains("40% opacity (0.4)"));
     assert!(html.contains("class=\"z-preview\""));
-    assert!(html.contains("\"numberKind\":\"zIndex\""));
+    assert!(html.contains("z-index: 1050 · 1 of 1 from the top"));
+    // The page script is told which preview to show, not how to draw one.
+    assert!(!html.contains("\"numberKind\""));
     assert!(html.contains("class=\"num-pill\""));
     assert!(!html.contains("<span class=\"badge\">·</span>"));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn docs_catalog_never_lets_token_values_add_style_declarations() {
+    let dir = std::env::temp_dir().join(format!("kento-docs-inject-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("kento.toml"),
+        r#"[project]
+name = "style-injection-test"
+sources = ["tokens.json"]
+"#,
+    )
+    .unwrap();
+    // Both tokens are valid DTCG: a font family name is an arbitrary string.
+    std::fs::write(
+        dir.join("tokens.json"),
+        r#"{
+  "font": {
+    "evil": {
+      "$type": "fontFamily",
+      "$value": "x;position:fixed;inset:0;background:red"
+    }
+  },
+  "type": {
+    "evil": {
+      "$type": "typography",
+      "$value": {
+        "fontFamily": ["y;color:red", "sans-serif"],
+        "fontSize": { "value": 16, "unit": "px" },
+        "fontWeight": 400,
+        "letterSpacing": { "value": 0, "unit": "px" },
+        "lineHeight": 1.2
+      }
+    }
+  }
+}"#,
+    )
+    .unwrap();
+
+    let config = Config::load(&dir.join("kento.toml")).unwrap();
+    let check = check_project(&config, &dir, &BTreeMap::new()).unwrap();
+    assert_eq!(check.error_count(), 0);
+
+    let html = render_html_catalog(
+        &config.project.name,
+        &check.graph,
+        &check.resolved,
+        &check.active_contexts,
+    );
+
+    // The names are written as quoted CSS strings, so `;` cannot end the declaration.
+    assert!(!html.contains("font-family:x;position:fixed"));
+    assert!(!html.contains("font-family:y;color:red"));
+    assert!(html.contains(
+        "style=\"font-family:&quot;x;position:fixed;inset:0;background:red&quot;;font-size:15px\""
+    ));
+    assert!(html.contains("font-family:&quot;y;color:red&quot;, sans-serif;font-weight:400"));
+    // The inspector preview carries the same quoted form.
+    assert!(html.contains(
+        "style=\"font-family:&quot;x;position:fixed;inset:0;background:red&quot;;font-size:20px\""
+    ));
 
     let _ = std::fs::remove_dir_all(&dir);
 }

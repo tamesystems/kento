@@ -1,9 +1,16 @@
 import {
+  closeSync,
+  constants,
   existsSync,
+  fstatSync,
+  ftruncateSync,
+  lstatSync,
   mkdirSync,
+  openSync,
   readdirSync,
   readFileSync,
   statSync,
+  unlinkSync,
   writeFileSync,
 } from "node:fs";
 import { dirname, posix, relative, resolve, sep } from "node:path";
@@ -50,7 +57,8 @@ export function collectJsonFiles(baseDir) {
       }
       if (st.isDirectory()) {
         walk(full);
-      } else if (entry.endsWith(".json")) {
+      } else if (entry.endsWith(".json") && st.isFile()) {
+        // Regular files only: reading a FIFO named `*.json` would block forever.
         files[normalizeRel(baseDir, full)] = readFileSync(full, "utf8");
       }
     }
@@ -193,6 +201,112 @@ export function loadProjectFromDisk(manifestPath) {
 }
 
 /**
+ * Writes build outputs (`{ path, contents }`, paths relative to `baseDir`) to disk.
+ *
+ * Two paths can name one file through symlinks, case folding, Unicode normalization or hard
+ * links, and only the filesystem knows. Before any contents are written, every missing output
+ * is created empty and exclusively, every existing one must be a regular file and is opened
+ * without truncating, and the device/inode pairs of the open descriptors are compared: a
+ * repeat throws. Contents are written through those descriptors. When the write is refused, a
+ * placeholder is removed only if this call created it, it is still empty and its path still
+ * names it; any other is left and named in the error. Created directories stay.
+ *
+ * @param {string} baseDir
+ * @param {{ path: string, contents: string }[]} files
+ * @returns {string[]} the absolute paths written
+ */
+export function writeOutputs(baseDir, files) {
+  const identity = (st) => `${st.dev}:${st.ino}`;
+  const outputs = [];
+  let written = 0;
+  try {
+    const seen = new Map();
+    const collisions = [];
+    for (const file of files) {
+      const path = resolve(baseDir, file.path);
+      mkdirSync(dirname(path), { recursive: true });
+      let existing = null;
+      try {
+        existing = statSync(path);
+      } catch (err) {
+        if (err.code !== "ENOENT") throw err;
+      }
+      let fd;
+      if (existing) {
+        // Checked before opening: opening a FIFO blocks.
+        if (!existing.isFile()) {
+          throw new Error(`output '${path}' exists and is not a regular file`);
+        }
+        fd = openSync(path, constants.O_WRONLY); // no O_TRUNC; write access only
+      } else {
+        try {
+          fd = openSync(path, "wx");
+        } catch (err) {
+          if (err.code !== "EEXIST") throw err;
+          throw new Error(
+            `output '${path}' is a dangling symbolic link, or appeared while the outputs were being checked; it was left untouched`,
+          );
+        }
+      }
+      const output = { path, fd, created: !existing, contents: file.contents };
+      outputs.push(output);
+      output.id = identity(fstatSync(fd, { bigint: true }));
+      const first = seen.get(output.id);
+      if (first === undefined) {
+        seen.set(output.id, path);
+      } else {
+        collisions.push(
+          first === path
+            ? `output file '${path}' is written twice`
+            : `output files '${first}' and '${path}' are one file on disk`,
+        );
+      }
+    }
+    if (collisions.length) {
+      throw new Error(
+        `${collisions.length} output collision(s); no files were written:\n` +
+          collisions.map((c) => `  - ${c}; the second write would replace the first.`).join("\n"),
+      );
+    }
+    for (const output of outputs) {
+      ftruncateSync(output.fd, 0);
+      writeFileSync(output.fd, output.contents);
+      written += 1;
+    }
+    return outputs.map((o) => o.path);
+  } catch (err) {
+    for (const output of outputs.slice(written)) {
+      if (!output.created) continue;
+      let why = null;
+      try {
+        const ours =
+          output.id !== undefined &&
+          (() => {
+            // Inspect the entry itself: a symlink that replaced the placeholder is never ours.
+            const entry = lstatSync(output.path, { bigint: true });
+            return entry.isFile() && identity(entry) === output.id;
+          })() &&
+          fstatSync(output.fd).size === 0;
+        if (ours) unlinkSync(output.path);
+        else why = "it changed after it was created";
+      } catch (cleanupErr) {
+        why = cleanupErr.message;
+      }
+      if (why) err.message += `\nnote: the placeholder '${output.path}' was left in place: ${why}`;
+    }
+    throw err;
+  } finally {
+    for (const output of outputs) {
+      try {
+        closeSync(output.fd);
+      } catch {
+        // Nothing more can be done for a descriptor that will not close.
+      }
+    }
+  }
+}
+
+/**
  * Built-in CI drift gate (`checkBuild`): compares what `kento build` would emit against
  * existing files on disk without mutating them.
  *
@@ -228,12 +342,54 @@ export function checkBuild(manifestOrOptions, maybeOptions) {
     };
   }
 
+  // Read-only, like the native `build --check`: an existing output must be a regular file
+  // (reading a FIFO would block), and two outputs that already exist must not be one file on
+  // disk (case folding, links), which a later `build` would refuse to write.
   const existingOutputs = {};
+  const seen = new Map();
+  const problems = [];
   for (const file of built.files) {
     const absOut = resolve(baseDir, file.path);
-    if (existsSync(absOut)) {
-      existingOutputs[file.path] = readFileSync(absOut, "utf8");
+    let st;
+    try {
+      st = statSync(absOut, { bigint: true });
+    } catch {
+      continue;
     }
+    if (!st.isFile()) {
+      problems.push(`output '${file.path}' exists and is not a regular file; it was not read`);
+      continue;
+    }
+    const id = `${st.dev}:${st.ino}`;
+    const first = seen.get(id);
+    if (first !== undefined && first !== file.path) {
+      problems.push(
+        `output files '${first}' and '${file.path}' are one file on disk; the second write would replace the first`,
+      );
+    } else {
+      seen.set(id, file.path);
+    }
+    existingOutputs[file.path] = readFileSync(absOut, "utf8");
+  }
+  if (problems.length) {
+    return {
+      ok: false,
+      checked: 0,
+      up_to_date: 0,
+      stale: 0,
+      missing: 0,
+      files: [],
+      diagnostics: [
+        ...(built.diagnostics ?? []),
+        ...problems.map((message) => ({
+          severity: "error",
+          code: "InvalidResolver",
+          message,
+          token_path: null,
+          source: null,
+        })),
+      ],
+    };
   }
 
   const res = checkBuildProject(manifestToml, files, existingOutputs, contexts);

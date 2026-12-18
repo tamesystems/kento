@@ -1,0 +1,144 @@
+## blur.frosted · row
+<div class="blur-stage" style="--blur:9.6px" title="Blur 32px (scaled preview)"><div class="blur-pane"></div></div>
+## blur.frosted · inspector
+<div class="inspector-preview-card"><div class="blur-stage blur-stage-lg" style="--blur:32px"><div class="blur-pane"></div></div><div class="preview-caption"><span>sharp</span><span>blur(32px)</span></div></div>
+## border.dash · row
+<span class="typo-row"><div class="border-stage" title="Border 48px dashed color(srgb 0.9 0.1 0.1 / 0.6)"><div class="border-preview" style="border:8.0px dashed color(srgb 0.9 0.1 0.1 / 0.6)"></div></div><span class="dim-over" title="Larger than the preview can show" aria-hidden="true">+</span></span>
+## border.dash · inspector
+<div class="inspector-preview-card"><div class="border-stage border-stage-lg"><div class="border-preview border-preview-lg" style="border:32px dashed color(srgb 0.9 0.1 0.1 / 0.6)"></div></div><div class="preview-parts"><span>width <b>48px</b></span><span>style <b>dashed</b></span><span>color <b>color(srgb 0.9 0.1 0.1 / 0.6)</b></span></div><div class="preview-note preview-note-pad">dashArray 8px 2px · round cap (CSS output falls back to dashed) · drawn at 32px</div></div>
+## borderWidth.none · row
+<div class="bw-preview is-zero" title="Stroke width 0px"><span></span></div>
+## borderWidth.none · inspector
+<div class="inspector-preview-card"><div class="inspector-preview-stage"><div class="bw-preview bw-preview-lg is-zero"><span></span></div><div class="preview-note">stroke width: 0px</div></div></div>
+## borderWidth.thick · row
+<div class="bw-preview" title="Stroke width 6px"><span style="height:6.0px"></span></div>
+## borderWidth.thick · inspector
+<div class="inspector-preview-card"><div class="inspector-preview-stage"><div class="bw-preview bw-preview-lg"><span style="height:6px"></span></div><div class="preview-note">stroke width: 6px</div></div></div>
+## breakpoint.xl · row
+<div class="bp-preview" title="1440px of a 1920px viewport"><div class="bp-track"><span style="width:75.0%"></span></div></div>
+## breakpoint.xl · inspector
+<div class="inspector-preview-card"><div class="inspector-preview-stage"><div class="bp-preview bp-preview-lg"><div class="bp-track"><span style="width:75%"></span></div><div class="bp-ticks"><span>0</span><span>640</span><span>1280</span><span>1920px</span></div></div><div class="preview-note">viewport width: 1440px</div></div></div>
+## color.brand · row
+<div class="mini-swatch"><span style="background:#2563eb"></span></div>
+## color.brand · inspector
+<div class="inspector-preview-card"><div class="inspector-swatch"><div style="background:#2563eb"></div></div><div class="contrast-grid"><div class="contrast-cell"><div class="contrast-head"><span class="contrast-surf"><span class="surf-dot" style="background:#ffffff"></span>Light</span><span class="badge badge-pass">AA</span></div><div class="contrast-ratio">5.17:1</div></div><div class="contrast-cell"><div class="contrast-head"><span class="contrast-surf"><span class="surf-dot" style="background:#000000"></span>Dark</span><span class="badge badge-dep" title="Passes WCAG AA for large text only (3:1)">AA Large</span></div><div class="contrast-ratio">4.06:1</div></div></div></div>
+## color.legacy · row
+<div class="mini-swatch"><span style="background:#16a34a"></span></div>
+## color.legacy · inspector
+<div class="inspector-preview-card"><div class="inspector-swatch"><div style="background:#16a34a"></div></div><div class="contrast-grid"><div class="contrast-cell"><div class="contrast-head"><span class="contrast-surf"><span class="surf-dot" style="background:#ffffff"></span>Light</span></div><div class="contrast-ratio">—</div></div><div class="contrast-cell"><div class="contrast-head"><span class="contrast-surf"><span class="surf-dot" style="background:#000000"></span>Dark</span></div><div class="contrast-ratio">—</div></div></div></div>
+## color.overlay · row
+<div class="mini-swatch"><span style="background:color(srgb 0 0 0 / 0.4)"></span></div>
+## color.overlay · inspector
+<div class="inspector-preview-card"><div class="inspector-swatch"><div style="background:color(srgb 0 0 0 / 0.4)"></div></div><div class="contrast-grid"><div class="contrast-cell"><div class="contrast-head"><span class="contrast-surf"><span class="surf-dot" style="background:#ffffff"></span>Light</span><span class="badge badge-fail">Fail</span></div><div class="contrast-ratio">2.85:1</div></div><div class="contrast-cell"><div class="contrast-head"><span class="contrast-surf"><span class="surf-dot" style="background:#000000"></span>Dark</span><span class="badge badge-fail">Fail</span></div><div class="contrast-ratio">1.00:1</div></div></div></div>
+## color.unparsed · row
+<span class="num-pill" title="red;position:fixed">red;position:fixed</span>
+## color.unparsed · inspector
+<div class="inspector-preview-card"><div class="inspector-preview-stage"><code class="preview-code">red;position:fixed</code></div></div>
+## duration.instant · row
+<div class="motion-inline" style="--motion-dur:1ms;--motion-delay:0ms;--motion-ease:linear" title="0ms on a 10ms–10s log scale · hover row to preview"><div class="motion-rail"><span class="motion-fill" style="width:0%"></span><span class="motion-dot"></span></div></div>
+## duration.instant · inspector
+<div class="inspector-preview-card"><div class="motion-stage" id="insp-motion-stage" data-motion-kind="duration" style="--motion-dur:1ms;--motion-delay:0ms;--motion-ease:linear"><div class="motion-lanes" id="insp-motion-lanes" title="Click to replay animation"><div class="motion-lane"><div class="motion-lane-head"><span>Token preview</span><span>0ms</span></div><div class="motion-stage-track" id="insp-motion-track"><span class="motion-live-fill" id="insp-motion-fill"></span><span class="motion-live-dot" id="insp-motion-dot"></span></div></div></div><div class="dur-scale" title="Logarithmic scale"><div class="dur-scale-track"><span style="width:0%"></span></div><div class="dur-scale-ticks"><span>10ms</span><span>100ms</span><span>1s</span><span>10s</span></div></div><div class="motion-controls"><span class="motion-spec">0ms</span><button type="button" class="replay-btn" id="insp-motion-replay">▶ Replay</button></div></div></div>
+## duration.slow · row
+<div class="motion-inline" style="--motion-dur:4000ms;--motion-delay:0ms;--motion-ease:linear" title="4s on a 10ms–10s log scale · hover row to preview"><div class="motion-rail"><span class="motion-fill" style="width:87%"></span><span class="motion-dot"></span></div></div>
+## duration.slow · inspector
+<div class="inspector-preview-card"><div class="motion-stage" id="insp-motion-stage" data-motion-kind="duration" style="--motion-dur:4000ms;--motion-delay:0ms;--motion-ease:linear"><div class="motion-lanes" id="insp-motion-lanes" title="Click to replay animation"><div class="motion-lane"><div class="motion-lane-head"><span>Token preview</span><span>4s</span></div><div class="motion-stage-track" id="insp-motion-track"><span class="motion-live-fill" id="insp-motion-fill"></span><span class="motion-live-dot" id="insp-motion-dot"></span></div></div></div><div class="dur-scale" title="Logarithmic scale"><div class="dur-scale-track"><span style="width:86.73533304426542%"></span></div><div class="dur-scale-ticks"><span>10ms</span><span>100ms</span><span>1s</span><span>10s</span></div></div><div class="motion-controls"><span class="motion-spec">4s</span><button type="button" class="replay-btn" id="insp-motion-replay">▶ Replay</button></div></div></div>
+## ease.overshoot · row
+<div class="bezier-inline" style="--motion-dur:700ms;--motion-delay:0ms;--motion-ease:cubic-bezier(0.34, 1.56, 0.64, 1)" title="Hover row to preview cubic-bezier(0.34, 1.56, 0.64, 1)"><svg class="curve-svg" viewBox="0 0 52 26" fill="none" aria-hidden="true"><line x1="2" y1="22.0" x2="50" y2="22.0" stroke="currentColor" stroke-opacity="0.32" stroke-width="0.6" stroke-dasharray="2 2"></line><line x1="2" y1="5.6" x2="50" y2="5.6" stroke="currentColor" stroke-opacity="0.32" stroke-width="0.6" stroke-dasharray="2 2"></line><line x1="6" y1="22.0" x2="19.6" y2="-3.6" stroke="currentColor" stroke-opacity="0.28" stroke-width="1"></line><line x1="46" y1="5.6" x2="31.6" y2="5.6" stroke="currentColor" stroke-opacity="0.28" stroke-width="1"></line><path d="M 6 22.0 C 19.6 -3.6, 31.6 5.6, 46 5.6" stroke="var(--accent)" stroke-width="2" stroke-linecap="round"></path><circle cx="19.6" cy="-3.6" r="1.8" fill="var(--accent)"></circle><circle cx="31.6" cy="5.6" r="1.8" fill="var(--accent)"></circle></svg><div class="motion-rail motion-rail-sm"><span class="motion-dot"></span></div></div>
+## ease.overshoot · inspector
+<div class="inspector-preview-card"><div class="motion-stage" id="insp-motion-stage" data-motion-kind="cubicBezier" style="--motion-dur:700ms;--motion-delay:0ms;--motion-ease:cubic-bezier(0.34, 1.56, 0.64, 1)"><div class="inspector-curve-wrap"><svg class="curve-svg" viewBox="0 0 52 26" fill="none" aria-hidden="true"><line x1="2" y1="22.0" x2="50" y2="22.0" stroke="currentColor" stroke-opacity="0.32" stroke-width="0.6" stroke-dasharray="2 2"></line><line x1="2" y1="5.6" x2="50" y2="5.6" stroke="currentColor" stroke-opacity="0.32" stroke-width="0.6" stroke-dasharray="2 2"></line><line x1="6" y1="22.0" x2="19.6" y2="-3.6" stroke="currentColor" stroke-opacity="0.28" stroke-width="1"></line><line x1="46" y1="5.6" x2="31.6" y2="5.6" stroke="currentColor" stroke-opacity="0.28" stroke-width="1"></line><path d="M 6 22.0 C 19.6 -3.6, 31.6 5.6, 46 5.6" stroke="var(--accent)" stroke-width="2" stroke-linecap="round"></path><circle cx="19.6" cy="-3.6" r="1.8" fill="var(--accent)"></circle><circle cx="31.6" cy="5.6" r="1.8" fill="var(--accent)"></circle></svg></div><div class="motion-lanes" id="insp-motion-lanes" title="Click to replay animation"><div class="motion-lane"><div class="motion-lane-head"><span>Token preview</span><span>cubic-bezier(0.34, 1.56, 0.64, 1)</span></div><div class="motion-stage-track" id="insp-motion-track"><span class="motion-live-fill" id="insp-motion-fill"></span><span class="motion-live-dot" id="insp-motion-dot"></span></div></div><div class="motion-lane"><div class="motion-lane-head"><span>Linear reference</span><span>demo 700ms</span></div><div class="motion-stage-track motion-stage-track-ghost"><span class="motion-ghost-dot" id="insp-motion-ghost"></span></div></div></div><div class="motion-controls"><span class="motion-spec">cubic-bezier(0.34, 1.56, 0.64, 1)</span><button type="button" class="replay-btn" id="insp-motion-replay">▶ Replay</button></div></div></div>
+## font.family.sans · row
+<span class="typo-row"><span class="typo-specimen" style="font-family:&quot;Inter&quot;, &quot;Helvetica Neue&quot;, sans-serif;font-size:15px">Aa</span></span>
+## font.family.sans · inspector
+<div class="inspector-preview-card"><div class="inspector-preview-stage" style="align-items:flex-start"><div style="font-family:&quot;Inter&quot;, &quot;Helvetica Neue&quot;, sans-serif;font-size:20px">The quick brown fox 0123</div></div></div>
+## font.letterSpacing.tight · row
+<span class="ls-specimen" style="letter-spacing:-0.50px" title="Letter spacing -0.5px">Abc</span>
+## font.letterSpacing.tight · inspector
+<div class="inspector-preview-card"><div class="inspector-preview-stage"><div class="ls-sample" style="letter-spacing:-0.5px">Letter spacing</div><div class="ls-sample ls-ref">Letter spacing</div><div class="preview-note">letter-spacing: -0.5px · muted line = 0</div></div></div>
+## font.lineHeight.body · row
+<div class="lh-preview" style="gap:2.7px" title="Line height 1.5"><span style="width:78%"></span><span style="width:100%"></span><span style="width:62%"></span></div>
+## font.lineHeight.body · inspector
+<div class="inspector-preview-card"><div class="inspector-preview-stage" style="align-items:stretch"><div class="lh-specimen-box"><p style="line-height:1.5">Design tokens align spacing, rhythm, and typographic cadence across every platform.</p></div><div class="preview-note">line-height: 1.5</div></div></div>
+## font.size.poster · row
+<span class="typo-row" title="Font size 120px"><span class="typo-specimen" style="font-size:22.0px">Aa</span><span class="dim-over" title="Larger than the preview can show" aria-hidden="true">+</span></span>
+## font.size.poster · inspector
+<div class="inspector-preview-card"><div class="inspector-preview-stage"><div class="fs-sample" style="font-size:72px">Aa</div><div class="preview-note">font-size: 120px · drawn at 72px</div></div></div>
+## font.weight.bold · row
+<span class="typo-row"><span class="typo-specimen" style="font-weight:700;font-size:15px" title="Font weight 700">Aa</span></span>
+## font.weight.bold · inspector
+<div class="inspector-preview-card"><div class="inspector-preview-stage" style="align-items:flex-start"><div style="font-weight:700;font-size:20px">The quick brown fox 0123</div><div class="preview-note">font-weight: 700</div></div></div>
+## font.weight.named · row
+<span class="typo-row"><span class="typo-specimen" style="font-weight:700;font-size:15px">Aa</span></span>
+## font.weight.named · inspector
+<div class="inspector-preview-card"><div class="inspector-preview-stage" style="align-items:flex-start"><div style="font-weight:700;font-size:20px">The quick brown fox 0123</div></div></div>
+## gradient.brand · row
+<div class="mini-swatch"><span style="background:linear-gradient(color(srgb 0.145 0.388 0.922) 0%, color(srgb 0.9 0.2 0.6) 100%)"></span></div>
+## gradient.brand · inspector
+<div class="inspector-preview-card"><div class="inspector-swatch"><div style="background:linear-gradient(color(srgb 0.145 0.388 0.922) 0%, color(srgb 0.9 0.2 0.6) 100%)"></div></div><div class="preview-note preview-note-pad">linear-gradient(color(srgb 0.145 0.388 0.922) 0%, color(srgb 0.9 0.2 0.6) 100%)</div></div>
+## opacity.50 · row
+<div class="mini-swatch" title="Opacity 50"><span style="background:var(--accent);opacity:0.500"></span></div>
+## opacity.50 · inspector
+<div class="inspector-preview-card"><div class="inspector-swatch"><div style="background:var(--accent);opacity:0.5"></div></div><div class="preview-note preview-note-pad">50% opacity (50)</div></div>
+## opacity.disabled · row
+<div class="mini-swatch" title="Opacity 0.4"><span style="background:var(--accent);opacity:0.400"></span></div>
+## opacity.disabled · inspector
+<div class="inspector-preview-card"><div class="inspector-swatch"><div style="background:var(--accent);opacity:0.4"></div></div><div class="preview-note preview-note-pad">40% opacity (0.4)</div></div>
+## radius.xl · row
+<div class="radius-preview" style="border-radius:24.0px" title="Radius 1.5rem"></div>
+## radius.xl · inspector
+<div class="inspector-preview-card"><div class="inspector-preview-stage"><div class="radius-preview radius-preview-lg" style="border-radius:24px"></div><div class="preview-note">border-radius: 1.5rem</div></div></div>
+## scale.golden · row
+<span class="num-pill" title="1.618">1.618</span>
+## scale.golden · inspector
+<div class="inspector-preview-card"><div class="inspector-preview-stage"><div class="num-hero">1.618</div><div class="preview-note">unitless number</div></div></div>
+## scale.text · row
+<span class="num-pill" title="1;color:red">1;color:red</span>
+## scale.text · inspector
+<div class="inspector-preview-card"><div class="inspector-preview-stage"><div class="num-hero">1;color:red</div><div class="preview-note">unitless number</div></div></div>
+## shadow.lg · row
+<div class="shadow-stage"><div class="shadow-preview" style="box-shadow:0px 12px 32px -4px color(srgb 0 0 0 / 0.25), inset 0px 2px 4px 0px color(srgb 0 0 0 / 0.5)"></div></div>
+## shadow.lg · inspector
+<div class="inspector-preview-card"><div class="shadow-surfaces"><div class="shadow-surface shadow-surface-light"><div class="shadow-card" style="box-shadow:0px 12px 32px -4px color(srgb 0 0 0 / 0.25), inset 0px 2px 4px 0px color(srgb 0 0 0 / 0.5)"></div><span>on light</span></div><div class="shadow-surface shadow-surface-dark"><div class="shadow-card" style="box-shadow:0px 12px 32px -4px color(srgb 0 0 0 / 0.25), inset 0px 2px 4px 0px color(srgb 0 0 0 / 0.5)"></div><span>on dark</span></div></div></div>
+## space.0 · row
+<div class="dim-ruler"><div class="dim-bar is-zero"></div></div>
+## space.0 · inspector
+<div class="inspector-preview-card"><div class="inspector-preview-stage"><div class="dim-ruler"><div class="dim-bar dim-bar-lg is-zero"></div></div><div class="preview-note">0px</div></div></div>
+## space.4 · row
+<div class="dim-ruler"><div class="dim-bar" style="width:16px"></div></div>
+## space.4 · inspector
+<div class="inspector-preview-card"><div class="inspector-preview-stage"><div class="dim-ruler"><div class="dim-bar dim-bar-lg" style="width:16px"></div></div><div class="preview-note">16px</div></div></div>
+## space.em · row
+<span class="num-pill" title="2em">2em</span>
+## space.em · inspector
+<div class="inspector-preview-card"><div class="inspector-preview-stage"><code class="preview-code">2em</code></div></div>
+## space.huge · row
+<div class="dim-ruler"><div class="dim-bar is-capped" style="width:64px"></div><span class="dim-over" title="Larger than the preview can show" aria-hidden="true">+</span></div>
+## space.huge · inspector
+<div class="inspector-preview-card"><div class="inspector-preview-stage"><div class="dim-ruler"><div class="dim-bar dim-bar-lg is-capped" style="width:220px"></div><span class="dim-over" aria-hidden="true">+</span></div><div class="preview-note">400px · bar stops at 220px</div></div></div>
+## space.neg · row
+<div class="dim-ruler"><div class="dim-bar is-negative" style="width:8px"></div></div>
+## space.neg · inspector
+<div class="inspector-preview-card"><div class="inspector-preview-stage"><div class="dim-ruler"><div class="dim-bar dim-bar-lg is-negative" style="width:8px"></div></div><div class="preview-note">-8px · negative</div></div></div>
+## stroke.dotted · row
+<div class="stroke-preview" title="Stroke dotted"><span style="border-top-style:dotted"></span></div>
+## stroke.dotted · inspector
+<div class="inspector-preview-card"><div class="inspector-preview-stage"><div class="stroke-preview stroke-preview-lg"><span style="border-top-style:dotted"></span></div><div class="preview-note">border-style: dotted</div></div></div>
+## transition.delayed · row
+<div class="bezier-inline" style="--motion-dur:600ms;--motion-delay:300ms;--motion-ease:cubic-bezier(0.2, 0, 0, 1)" title="Hover row to preview 600ms cubic-bezier(0.2, 0, 0, 1) 300ms"><svg class="curve-svg" viewBox="0 0 52 26" fill="none" aria-hidden="true"><line x1="6" y1="22.0" x2="14.0" y2="22.0" stroke="currentColor" stroke-opacity="0.28" stroke-width="1"></line><line x1="46" y1="4.0" x2="6.0" y2="4.0" stroke="currentColor" stroke-opacity="0.28" stroke-width="1"></line><path d="M 6 22.0 C 14.0 22.0, 6.0 4.0, 46 4.0" stroke="var(--accent)" stroke-width="2" stroke-linecap="round"></path><circle cx="14.0" cy="22.0" r="1.8" fill="var(--accent)"></circle><circle cx="6.0" cy="4.0" r="1.8" fill="var(--accent)"></circle></svg><div class="motion-rail motion-rail-sm"><span class="motion-dot"></span></div></div>
+## transition.delayed · inspector
+<div class="inspector-preview-card"><div class="motion-stage" id="insp-motion-stage" data-motion-kind="transition" style="--motion-dur:600ms;--motion-delay:300ms;--motion-ease:cubic-bezier(0.2, 0, 0, 1)"><div class="inspector-curve-wrap"><svg class="curve-svg" viewBox="0 0 52 26" fill="none" aria-hidden="true"><line x1="6" y1="22.0" x2="14.0" y2="22.0" stroke="currentColor" stroke-opacity="0.28" stroke-width="1"></line><line x1="46" y1="4.0" x2="6.0" y2="4.0" stroke="currentColor" stroke-opacity="0.28" stroke-width="1"></line><path d="M 6 22.0 C 14.0 22.0, 6.0 4.0, 46 4.0" stroke="var(--accent)" stroke-width="2" stroke-linecap="round"></path><circle cx="14.0" cy="22.0" r="1.8" fill="var(--accent)"></circle><circle cx="6.0" cy="4.0" r="1.8" fill="var(--accent)"></circle></svg></div><div class="motion-lanes" id="insp-motion-lanes" title="Click to replay animation"><div class="motion-lane"><div class="motion-lane-head"><span>Token preview</span><span>cubic-bezier(0.2, 0, 0, 1)</span></div><div class="motion-stage-track" id="insp-motion-track"><span class="motion-live-fill" id="insp-motion-fill"></span><span class="motion-live-dot" id="insp-motion-dot"></span></div></div><div class="motion-lane"><div class="motion-lane-head"><span>Linear reference</span><span>600ms</span></div><div class="motion-stage-track motion-stage-track-ghost"><span class="motion-ghost-dot" id="insp-motion-ghost"></span></div></div></div><div class="motion-meta"><span>duration <b>600ms</b></span><span>delay <b>300ms</b></span></div><div class="motion-timeline" title="Delay, then duration, to scale"><span class="motion-timeline-delay" style="flex-grow:300"></span><span class="motion-timeline-run" style="flex-grow:600"></span></div><div class="motion-controls"><span class="motion-spec">600ms cubic-bezier(0.2, 0, 0, 1) 300ms</span><button type="button" class="replay-btn" id="insp-motion-replay">▶ Replay</button></div></div></div>
+## type.display · row
+<span class="typo-row"><span class="typo-specimen" style="font-family:&quot;Georgia&quot;, serif;font-weight:700;font-size:15px">Aa</span><span class="typo-size" title="Font size in px">56</span></span>
+## type.display · inspector
+<div class="inspector-preview-card"><div class="inspector-preview-stage" style="align-items:stretch"><div class="typo-sample" style="font-family:&quot;Georgia&quot;, serif;font-weight:700;font-size:56px;line-height:1.05;letter-spacing:-0.025em">The quick brown fox jumps over the lazy dog 0123456789</div><div class="preview-note">size 56px · line 1.05 · tracking -1.4px · weight 700</div></div></div>
+## untyped.note · row
+<span class="num-pill" title="&lt;b&gt;bold&lt;/b&gt;">&lt;b&gt;bold&lt;/b&gt;</span>
+## untyped.note · inspector
+<div class="inspector-preview-card"><div class="inspector-preview-stage"><code class="preview-code">&lt;b&gt;bold&lt;/b&gt;</code></div></div>
+## zIndex.below · row
+<div class="z-preview" title="z-index -1"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 2.2 14 5.5 8 8.8 2 5.5 8 2.2Z" fill="currentColor" fill-opacity="0.28" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/><path d="M2.5 8.6 8 11.6 13.5 8.6" stroke="currentColor" stroke-opacity="0.55" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/><path d="M2.5 11.4 8 14.3 13.5 11.4" stroke="var(--accent)" stroke-opacity="1" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg><span>-1</span></div>
+## zIndex.below · inspector
+<div class="inspector-preview-card"><div class="inspector-preview-stage" style="align-items:stretch"><div class="z-list"><div class="z-item"><span class="z-item-name">zIndex.modal</span><span>1400</span></div><div class="z-item current below"><span class="z-item-name">zIndex.below</span><span>-1</span></div></div><div class="preview-note">z-index: -1 · 2 of 2 from the top · behind the page</div></div></div>
+## zIndex.modal · row
+<div class="z-preview" title="z-index 1400"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 2.2 14 5.5 8 8.8 2 5.5 8 2.2Z" fill="var(--accent)" fill-opacity="0.28" stroke="var(--accent)" stroke-width="1.2" stroke-linejoin="round"/><path d="M2.5 8.6 8 11.6 13.5 8.6" stroke="currentColor" stroke-opacity="0.55" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/><path d="M2.5 11.4 8 14.3 13.5 11.4" stroke="currentColor" stroke-opacity="0.35" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg><span>1400</span></div>
+## zIndex.modal · inspector
+<div class="inspector-preview-card"><div class="inspector-preview-stage" style="align-items:stretch"><div class="z-list"><div class="z-item current"><span class="z-item-name">zIndex.modal</span><span>1400</span></div><div class="z-item below"><span class="z-item-name">zIndex.below</span><span>-1</span></div></div><div class="preview-note">z-index: 1400 · 1 of 2 from the top</div></div></div>

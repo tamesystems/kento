@@ -71,24 +71,40 @@ pub fn filter_resolved(
 /// Applies `strip_prefix` and `prefix` to a token path (after trimming `.$root`).
 #[must_use]
 pub fn transform_token_path_str(path: &TokenPath, target: &TargetConfig) -> String {
-    let raw = path.as_str();
-    let mut base = raw.strip_suffix(".$root").unwrap_or(raw).to_owned();
+    let base = strip_token_path_str(path, target);
+    match name_prefix(target) {
+        Some(prefix) => format!("{prefix}.{base}"),
+        None => base,
+    }
+}
 
+/// The token path without a trailing `.$root` and without the target's `strip_prefix`.
+pub(crate) fn strip_token_path_str(path: &TokenPath, target: &TargetConfig) -> String {
+    let raw = path.as_str();
+    let base = raw.strip_suffix(".$root").unwrap_or(raw);
     if let Some(strip) = &target.strip_prefix {
         let norm = strip.trim_end_matches('.');
         if let Some(rest) = base.strip_prefix(norm).and_then(|r| r.strip_prefix('.')) {
-            base = rest.to_owned();
+            return rest.to_owned();
         }
     }
+    base.to_owned()
+}
 
-    if let Some(prefix) = &target.prefix {
-        let norm = prefix.trim_matches(['.', '-']);
-        if !norm.is_empty() {
-            return format!("{norm}.{base}");
-        }
-    }
+/// The target's `prefix` without surrounding separators, when it has one.
+pub(crate) fn name_prefix(target: &TargetConfig) -> Option<&str> {
+    let norm = target.prefix.as_deref()?.trim_matches(['.', '-']);
+    (!norm.is_empty()).then_some(norm)
+}
 
-    base
+/// The split group a token belongs to: its top-level path segment.
+#[must_use]
+pub fn top_level_group(path: &TokenPath) -> &str {
+    path.as_str()
+        .split('.')
+        .next()
+        .filter(|s| !s.is_empty())
+        .unwrap_or("tokens")
 }
 
 /// Splits a resolved token map by top-level path segment (e.g. `color`, `spacing`, `typography`).
@@ -98,13 +114,7 @@ pub fn split_by_top_level_group(
 ) -> BTreeMap<String, BTreeMap<TokenPath, ResolvedToken>> {
     let mut groups: BTreeMap<String, BTreeMap<TokenPath, ResolvedToken>> = BTreeMap::new();
     for (path, tok) in resolved {
-        let group = path
-            .as_str()
-            .split('.')
-            .next()
-            .filter(|s| !s.is_empty())
-            .unwrap_or("tokens")
-            .to_owned();
+        let group = top_level_group(path).to_owned();
         groups
             .entry(group)
             .or_default()

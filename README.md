@@ -88,6 +88,23 @@ curl -fsSL -H "X-Figma-Token: $FIGMA_ACCESS_TOKEN" \
   | npx kento import figma - --out ./design-system
 ```
 
+Tokens Studio cannot hold a token that is also a group, so a project with `color.blue.$root` beside `color.blue.500` needs a root key to export. `--root-key DEFAULT` writes each `$root` token as a child of its group (`color.blue.DEFAULT`) and points references at it; importing with the same key turns it back into `$root`:
+
+```sh
+npx kento export tokens-studio --root-key DEFAULT -o tokens-studio.json
+npx kento import tokens-studio tokens-studio.json --root-key DEFAULT --out ./design-system
+```
+
+Without the option such a project fails to export, and a `$root` with no siblings is written at its group's own key. With it every `$root` is written at the root key, and a real token of that name is an error. A `tokens-studio` build target takes the same setting as `root_key = "DEFAULT"`.
+
+Composite values are written in Tokens Studio's own forms (a `typography` object, a `boxShadow` object or list with `x`, `y`, `blur`, `spread`, `color` and `type`, a `border` object) with the references inside them kept, and import reads them back, so an exported project imports to one that builds and resolves to the same values. Each mode's set holds what that mode's own sources set, including a value equal to the default's, and a mode that sets nothing is still a theme.
+
+That round trip is Kento's export read by Kento's import. Three things come back changed through it: a color is written as 8-bit sRGB hex, so a wide-gamut or finer color comes back as the nearest hex color; a named font weight (`bold`) comes back as its number (`700`); and a font family written as one string with commas comes back as a list of the same names. Four references are written as their values: a line height that refers to a number token (written as a percentage, because Tokens Studio reads a bare number as pixels), a shadow in a list that refers to another shadow (written as that shadow's layers, their own references kept), a font family reference inside a list of families, and a gradient stop's position.
+
+What the Tokens Studio plugin does with the file is narrower. Typography, shadows, borders with a string style, curves and transitions are its own value types. A border whose `style` is a dash object and a standalone `strokeStyle` token are Kento conventions the plugin does not define. On import, a line height is read as the plugin reads it (`"150%"` is a percentage; `24`, `"24"` and `"24px"` are pixels, turned into a multiple of the token's pixel font size, also when the line height or the font size is a reference, written `{lh}` or as a `$ref` pointer to the token, and whether the `lineHeights` type is the token's own or its group's, in the same set or another: each theme is read with the sets it enables, the typography is imported with the multiple, and the reference to a `lineHeights` token is not kept; see the known limitation below for a typography that themes share), and what DTCG has no place for is left as written for `kento check` to report: a transition's `property`, `textCase`, `textDecoration`, `paragraphSpacing`, `paragraphIndent`, a letter spacing in percent, a gradient direction, a pixel line height without a pixel font size. CSS text from earlier exports still imports, without the letter spacing and custom dash patterns that text never held.
+
+**Known limitation: one typography, shared by themes that need different line heights.** A DTCG typography holds one multiple. When one Tokens Studio typography is used by several themes and its pixel line height or font size comes to a different multiple in each (a `{lh}` that is 24px in one theme and 20px in another, beside a 16px font), the import does not convert it and adds no token of its own. It writes the line height as the reference in pixels (`"{lh}px"`), which is not a DTCG line height, so `kento check` reports the typography in every theme, and prints a warning that names the token, the themes and the multiple each needs (the JavaScript API returns the same text in `warnings`). There are two kinds of this. In a known disagreement every theme comes to a multiple and they differ: 24px against 20px, or 24px in one theme against a plain `number` token of `1.25` in another, which is a multiple already; the warning gives each (`1.5 in light; 1.25 in dark`). In a mixed failure one theme comes to a multiple and another to none, because information is missing there: its reference does not resolve, or its font size is missing, does not resolve or is not a positive pixel size. The warning then says `multiple cannot be determined` for that theme and names the field that is why. A typography whose reference comes to plain numbers in every theme (or to nothing in some) has no pixels to convert and is left alone, whatever `lineHeights` tokens sets that no theme enables may have. The check reports K202 where the rest of the typography resolves, and the unresolved reference (K101) where one comes first. When no theme can convert it, and all for the same reason, the reference is left as written and the check reports what it always did. To fix it, give each theme its own typography token in a set of its own, or write the multiple by hand. A typography that each theme declares in its own set converts per theme as usual, and so does a shared one whose themes agree.
+
 ### Customize targets and assertions with `kento.toml` (optional)
 
 Add a `kento.toml` whenever you want additional targets (Tailwind v4, React Native, SwiftUI, Kotlin, Figma), custom output paths, `@layer` / `rem_base` options, WCAG contrast tests, or WASM plugins:
@@ -154,6 +171,44 @@ path = "color.button.primary.background"
 type = "color"
 not_deprecated = true
 ```
+
+#### Token roles (`roles = true`)
+
+DTCG `$type` says what a value is, not what it is for: a `dimension` can be a radius, a font size, a blur or a breakpoint. Kento resolves that purpose once, as the token's *role*, in this order:
+
+1. `$extensions["org.kento.role"]` on the token (`"spacing"`, `"size"`, `"radius"`, `"borderWidth"`, `"fontSize"`, `"letterSpacing"`, `"lineHeight"`, `"blur"`, `"breakpoint"`, `"opacity"`, `"opacityPercent"`, `"zIndex"`, `"fontWeight"`, or `"unknown"` to opt a token out). A role the token's `$type` cannot have is reported.
+2. The role its `$type` implies (`color`, `shadow`, `duration`, ...).
+3. Imported Figma scopes (`$extensions["org.kento.figmaScopes"]`, kept by `kento import figma`) when they agree on one role.
+4. Whole words of the token path: `font.size.md`, `fontSize.md` and `font-size.md` are font sizes; `workspace`, `newsletter` and `blurple` are not spacing, letter spacing or blur.
+5. For a whole-token alias, the role of the token it points at.
+
+Docs previews and `kento audit` always use roles. The importers classify names as before; `kento import figma` additionally keeps each variable's scopes. `kento import css|figma --roles` opts in to reading names as whole words (`--lightweight` is not a font weight, `--zIndex-modal` is a z-index), to letting a Figma variable's scopes decide its type before its name does (effect and paragraph-indent scopes are lengths, `OPACITY` and `FONT_WEIGHT` are numbers), and to giving variables linked by aliases one type. Build targets keep their existing output unless you opt in per target:
+
+```toml
+[targets.tailwind]
+plugin = "tailwind"
+output = "dist/tailwind/theme.css"
+prefix = "ds"
+roles = true
+```
+
+| Target | With `roles = true` |
+| --- | --- |
+| `panda` | Categories by role (`letterSpacings`, `blurs`, `breakpoints`, `lineHeights`, ...); a leading group that only repeats the category is dropped. |
+| `unocss` | Dimensions also reach `letterSpacing`, `lineHeight`, `lineWidth`, `blur` and `breakpoints`. Number tokens are still not emitted. |
+| `tailwind` | Namespaces by role, with `prefix` inside the namespace: `--radius-ds-md`, `--text-ds-md`, `--tracking-ds-tight`, `--leading-*`, `--blur-*`, `--breakpoint-*`, `--shadow-ds-sm`. Dimensions without a Tailwind namespace keep a neutral name (`--ds-size-icon`). |
+| `android-xml` | `sp` for font size, letter spacing and line height; `dp` for everything else. |
+| `kotlin` | Those same text measures are `TextUnit` (`.sp`); layout dimensions stay `Dp`. |
+| `figma` | Scopes from the imported scopes or the role (`CORNER_RADIUS`, `FONT_SIZE`, `GAP`, ...) in place of one fixed list per type. |
+
+While a target leaves `roles` off, `kento build` prints one line with the number of distinct tokens, over every mode the target writes, that would get a different name, bucket, unit or scope. References to a renamed token (`var(...)` with `preserve_references`) follow it and are not counted separately.
+
+With `roles = true`:
+
+- Tailwind names follow the theme namespaces, so a token such as `radius.md` becomes `--radius-md` and overrides Tailwind's built-in value of that name. A dotted `prefix` is spelled with hyphens (`brand.ds` gives `--radius-brand-ds-md`).
+- If two tokens end up with the same name, the build fails and names both. For Panda that includes two tokens behind one `token("category.key")` lookup, one in `tokens` and one in `semanticTokens`.
+- A token must be the same kind of thing in every mode a target writes it for, checked from what the target actually wrote. If its `$type` differs between modes, the build fails: make the types agree. If only its role differs (for example through an alias that points at a radius in one theme and a spacing in another), the build fails too: give it an explicit `org.kento.role`. Tokens and modes a target does not write are not checked.
+- Figma scopes are the array imported for that same variable, kept as it was (an empty array included); an alias does not take the scopes of the variable it points at, and an explicit `org.kento.role` overrides imported scopes. Otherwise the role decides.
 
 ### 3. Validate, test, build, and inspect
 
@@ -269,8 +324,8 @@ kento lint       Enforce built-in and .wasm policy rules (--deny-warnings, --for
 kento format     Canonically format DTCG 2025.10 JSON files (--check)
 kento fix        Autofix real-world DTCG spec deviations (--dry-run, --check, --format json)
 kento inspect    Inspect resolved value, alias chain, and transitive dependents
-kento import     Import Figma Variables or Tokens Studio JSON into DTCG 2025.10
-kento export     Export resolved single- or multi-mode tokens to Figma Variables JSON
+kento import     Import Figma Variables or Tokens Studio JSON into DTCG 2025.10 (--roles, --root-key)
+kento export     Export resolved single- or multi-mode tokens to Figma Variables or Tokens Studio JSON (--root-key)
 kento plugin     Scaffold (new), fingerprint (hash), and verify (verify) external .wasm plugins
 kento docs       Generate a self-contained interactive multi-theme HTML token catalog
 kento watch      Watch token and resolver files and rebuild automatically

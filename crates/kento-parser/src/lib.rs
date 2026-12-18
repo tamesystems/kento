@@ -6,7 +6,8 @@ pub mod validate;
 
 use extends::exceeds_json_depth;
 pub use extends::{
-    expand_extends, merge_token_documents, merge_token_documents_checked, resolve_json_pointer,
+    InheritedToken, expand_extends, expand_extends_traced, merge_token_documents,
+    merge_token_documents_checked, resolve_json_pointer,
 };
 pub use spans::index_json_key_spans;
 pub use validate::{validate_typed_value, validate_typed_value_lenient};
@@ -100,6 +101,29 @@ pub fn parse_value_into(
     graph: &mut TokenGraph,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
+    parse_document(root, source, graph, diagnostics, None);
+}
+
+/// [`parse_value_into`], also returning the tokens that are in the document through a
+/// group's `$extends` (see [`expand_extends_traced`]).
+pub fn parse_value_into_traced(
+    root: &mut Value,
+    source: Option<&Path>,
+    graph: &mut TokenGraph,
+    diagnostics: &mut Vec<Diagnostic>,
+) -> Vec<InheritedToken> {
+    let mut inherited = Vec::new();
+    parse_document(root, source, graph, diagnostics, Some(&mut inherited));
+    inherited
+}
+
+fn parse_document(
+    root: &mut Value,
+    source: Option<&Path>,
+    graph: &mut TokenGraph,
+    diagnostics: &mut Vec<Diagnostic>,
+    inherited: Option<&mut Vec<InheritedToken>>,
+) {
     let invalid = if !root.is_object() {
         Some("DTCG token document root must be a JSON object")
     } else if exceeds_json_depth(root) {
@@ -116,7 +140,10 @@ pub fn parse_value_into(
         return;
     }
 
-    expand_extends(root, source, diagnostics);
+    match inherited {
+        Some(inherited) => *inherited = expand_extends_traced(root, source, diagnostics),
+        None => expand_extends(root, source, diagnostics),
+    }
     if exceeds_json_depth(root) {
         let mut diag = Diagnostic::error(
             DiagnosticCode::InvalidJson,

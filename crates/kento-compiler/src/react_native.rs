@@ -10,11 +10,12 @@
 //! - Optional `contexts = true` -> multi-theme `themes` map + `createStyles(theme)` factory
 
 use crate::context_ir::MultiAxisIR;
+use crate::ledger::{self, Emit, Scope};
 use kento_color::ColorValue;
 use kento_core::{
-    BorderValue, DimensionUnit, DimensionValue, DurationUnit, DurationValue, FontFamilyValue,
-    FontWeightValue, GradientStop, ShadowLayer, StrokeStyleKeyword, StrokeStyleValue,
-    TokenDeprecation, TokenPath, TransitionValue, TypedValue, TypographyValue,
+    BorderValue, DimensionUnit, DimensionValue, FontFamilyValue, FontWeightValue, GradientStop,
+    ShadowLayer, StrokeStyleKeyword, StrokeStyleValue, TokenDeprecation, TokenPath,
+    TransitionValue, TypedValue, TypographyValue,
 };
 use kento_plugin::{GenerateContext, GeneratedFile, Generator, PluginError};
 use kento_resolver::ResolvedToken;
@@ -22,8 +23,8 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
-/// Default root font size in density-independent pixels used when converting `rem` to dp.
-pub const REM_TO_DP: f64 = 16.0;
+// The unit conversions live in `crate::units`; these names stay for existing callers.
+pub use crate::units::{REM_TO_DP, dimension_to_dp, dimension_to_dp_with_base, duration_to_ms};
 
 /// Built-in React Native `StyleSheet` generator (`plugin = "react-native"`).
 pub struct ReactNativeGenerator;
@@ -72,6 +73,7 @@ pub fn render_multi_context_with_base(
         let key = serde_json::to_string(theme_name).unwrap_or_default();
         let _ = writeln!(buf, "  {key}: {{");
         for (path, resolved) in map {
+            record_map_key(path, &format!("themes[{key}]"), Some(theme_name));
             let tok_key = serde_json::to_string(path.as_str()).unwrap_or_default();
             let val = format_rn_value(resolved, rem_base);
             let _ = writeln!(buf, "    {tok_key}: {val},");
@@ -94,9 +96,22 @@ pub fn render_multi_context_with_base(
 /// For multi-axis projects (e.g. `theme` × `density`), also emits per-axis `axes`,
 /// `defaultContexts`, optional `compoundOverrides`, `resolveTokens(selection)`, and
 /// `createStyles(themeOrContexts)` accepting either a theme name or multi-axis selection.
-#[must_use]
+///
+/// # Errors
+/// [`CompileError::ContextResolution`](crate::CompileError::ContextResolution) when `ir`
+/// records a failed context run: the module would silently lack it.
+pub fn render_multi_axis_rn(
+    ir: &MultiAxisIR,
+    rem_base: f64,
+) -> Result<String, crate::CompileError> {
+    crate::require_ir_runs(ir, crate::ContextNeed::All)?;
+    Ok(multi_axis_rn(ir, rem_base))
+}
+
+/// [`render_multi_axis_rn`] that writes what resolved; the caller accounts for the failed
+/// runs in `ir`.
 #[allow(clippy::too_many_lines)]
-pub fn render_multi_axis_rn(ir: &MultiAxisIR, rem_base: f64) -> String {
+pub(crate) fn multi_axis_rn(ir: &MultiAxisIR, rem_base: f64) -> String {
     let primary_axis = ir.primary_axis();
     let default_theme = primary_axis.map_or("default", |a| a.default_value.as_str());
     let themes = ir.primary_axis_tokens();
@@ -122,6 +137,14 @@ pub fn render_multi_axis_rn(ir: &MultiAxisIR, rem_base: f64) -> String {
         let key = json_str(theme_name);
         let _ = writeln!(buf, "  {key}: {{");
         for (path, resolved) in map {
+            record_map_key(
+                path,
+                &format!("themes[{key}]"),
+                Some(&format!(
+                    "{}={theme_name}",
+                    primary_axis.map_or("theme", |a| a.name.as_str())
+                )),
+            );
             let tok_key = json_str(path.as_str());
             let val = format_rn_value(resolved, rem_base);
             let _ = writeln!(buf, "    {tok_key}: {val},");
@@ -146,6 +169,11 @@ pub fn render_multi_axis_rn(ir: &MultiAxisIR, rem_base: f64) -> String {
             let varying = ir.axis_varying_tokens(&axis.name, val);
             let _ = writeln!(buf, "    {}: {{", json_str(val));
             for (path, resolved) in &varying {
+                record_map_key(
+                    path,
+                    &format!("axes[{}][{}]", json_str(&axis.name), json_str(val)),
+                    Some(&format!("{}={val}", axis.name)),
+                );
                 let _ = writeln!(
                     buf,
                     "      {}: {},",
@@ -176,6 +204,11 @@ pub fn render_multi_axis_rn(ir: &MultiAxisIR, rem_base: f64) -> String {
         for ov in &compounds {
             let _ = writeln!(buf, "  {}: {{", json_str(&ov.key));
             for (path, resolved) in &ov.tokens {
+                record_map_key(
+                    path,
+                    &format!("compoundOverrides[{}]", json_str(&ov.key)),
+                    Some(&ov.key),
+                );
                 let _ = writeln!(
                     buf,
                     "    {}: {},",
@@ -253,6 +286,7 @@ pub fn render_multi_axis_rn(ir: &MultiAxisIR, rem_base: f64) -> String {
         let Some(kind) = stylesheet_kind(token) else {
             continue;
         };
+        record_style_key(path);
         let style_key = json_str(&to_style_key(path));
         let tok_key = json_str(path.as_str());
         let _ = writeln!(buf, "    {style_key}: t[{tok_key}] as {kind},");
@@ -285,6 +319,7 @@ fn write_tokens_object(
     let _ = writeln!(buf, "export const {export_name} = {{");
     for (path, token) in resolved {
         write_jsdoc(buf, token.description.as_deref(), token.deprecated.as_ref());
+        record_map_key(path, export_name, None);
         let key = serde_json::to_string(path.as_str()).unwrap_or_default();
         let val = format_rn_value(token, rem_base);
         let _ = writeln!(buf, "  {key}: {val},");
@@ -318,6 +353,7 @@ fn write_stylesheet_factory(
         let Some(kind) = stylesheet_kind(token) else {
             continue;
         };
+        record_style_key(path);
         let style_key = serde_json::to_string(&to_style_key(path)).unwrap_or_default();
         let tok_key = serde_json::to_string(path.as_str()).unwrap_or_default();
         let _ = writeln!(buf, "    {style_key}: t[{tok_key}] satisfies {kind},");
@@ -325,6 +361,27 @@ fn write_stylesheet_factory(
     buf.push_str("  });\n");
     buf.push_str("}\n\n");
     buf.push_str("export const styles = createStyles();\n");
+}
+
+/// Records one path-keyed entry of an exported object (`tokens`, `themes["dark"]`, ...).
+fn record_map_key(path: &TokenPath, object: &str, context: Option<&str>) {
+    ledger::record(path, || {
+        let key = json_str(path.as_str());
+        let emit = Emit::new(Scope::file(format!("`{object}` object keys")), &key)
+            .access(format!("{object}[{key}]"));
+        match context {
+            Some(ctx) => emit.context(ctx),
+            None => emit,
+        }
+    });
+}
+
+/// Records the camelCase key a composite token takes in the exported `styles` sheet.
+fn record_style_key(path: &TokenPath) {
+    ledger::record(path, || {
+        let key = json_str(&to_style_key(path));
+        Emit::new(Scope::file("`styles` StyleSheet keys"), &key).access(format!("styles[{key}]"))
+    });
 }
 
 fn stylesheet_kind(token: &ResolvedToken) -> Option<&'static str> {
@@ -343,6 +400,7 @@ fn collect_stylesheet_entries(
         let Some(kind) = stylesheet_kind(token) else {
             continue;
         };
+        record_style_key(path);
         let style_key = to_style_key(path);
         let tok_key = serde_json::to_string(path.as_str()).unwrap_or_default();
         entries.push((style_key, kind, format!("tokens[{tok_key}]")));
@@ -397,35 +455,6 @@ pub fn color_to_rn(color: &ColorValue) -> String {
     }
 
     color.hex.clone().unwrap_or_else(|| color.to_css())
-}
-
-/// Converts a DTCG 2025.10 [`DimensionValue`] into React Native unitless density-independent pixels.
-#[must_use]
-pub fn dimension_to_dp(dim: DimensionValue) -> f64 {
-    dimension_to_dp_with_base(dim, REM_TO_DP)
-}
-
-/// Converts a dimension using the given root font size, falling back to 16 for invalid sizes.
-#[must_use]
-pub fn dimension_to_dp_with_base(dim: DimensionValue, rem_base: f64) -> f64 {
-    let rem_base = if rem_base.is_finite() && rem_base > 0.0 {
-        rem_base
-    } else {
-        REM_TO_DP
-    };
-    match dim.unit {
-        DimensionUnit::Px => dim.value,
-        DimensionUnit::Rem => dim.value * rem_base,
-    }
-}
-
-/// Converts a DTCG 2025.10 [`DurationValue`] into numeric milliseconds.
-#[must_use]
-pub fn duration_to_ms(dur: DurationValue) -> f64 {
-    match dur.unit {
-        DurationUnit::Ms => dur.value,
-        DurationUnit::S => dur.value * 1000.0,
-    }
 }
 
 /// Converts a DTCG 2025.10 [`FontWeightValue`] into a React Native `TextStyle['fontWeight']`

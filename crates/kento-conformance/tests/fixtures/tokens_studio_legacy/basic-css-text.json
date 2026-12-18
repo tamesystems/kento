@@ -1,0 +1,161 @@
+{
+  "light": {
+    "color": {
+      "blue": {
+        "DEFAULT": {
+          "value": "#2563eb",
+          "type": "color",
+          "description": "Default brand blue"
+        },
+        "500": {
+          "value": "#2b7fff",
+          "type": "color"
+        },
+        "600": {
+          "value": "#2563eb",
+          "type": "color",
+          "description": "Primary brand blue"
+        }
+      },
+      "button": {
+        "primary": {
+          "background": {
+            "value": "{color.blue.DEFAULT}",
+            "type": "color",
+            "description": "Default background color for primary CTA buttons"
+          },
+          "foreground": {
+            "value": "{color.neutral.0}",
+            "type": "color",
+            "description": "Default text color for primary CTA buttons"
+          }
+        }
+      },
+      "neutral": {
+        "0": {
+          "value": "#ffffff",
+          "type": "color"
+        },
+        "900": {
+          "value": "#111827",
+          "type": "color"
+        }
+      },
+      "shadow": {
+        "ambient": {
+          "value": "#0000001f",
+          "type": "color"
+        }
+      },
+      "surface": {
+        "canvas": {
+          "value": "{color.neutral.0}",
+          "type": "color"
+        }
+      }
+    },
+    "elevation": {
+      "card": {
+        "value": "0px 2px 8px 0px color(srgb 0 0 0 / 0.12)",
+        "type": "boxShadow"
+      }
+    },
+    "font": {
+      "family": {
+        "sans": {
+          "value": "Inter, system-ui, sans-serif",
+          "type": "fontFamilies"
+        }
+      },
+      "weight": {
+        "medium": {
+          "value": "500",
+          "type": "fontWeights"
+        }
+      }
+    },
+    "motion": {
+      "duration": {
+        "fast": {
+          "value": "150ms",
+          "type": "duration"
+        }
+      },
+      "easing": {
+        "standard": {
+          "value": "cubic-bezier(0.2, 0, 0, 1)",
+          "type": "cubicBezier"
+        }
+      }
+    },
+    "spacing": {
+      "button": {
+        "paddingX": {
+          "value": "{spacing.md}",
+          "type": "dimension"
+        }
+      },
+      "md": {
+        "value": "16px",
+        "type": "dimension"
+      },
+      "xs": {
+        "value": "4px",
+        "type": "dimension"
+      }
+    },
+    "transition": {
+      "interactive": {
+        "value": "150ms cubic-bezier(0.2, 0, 0, 1) 0ms",
+        "type": "transition"
+      }
+    },
+    "typography": {
+      "label": {
+        "value": "500 14px/1.4 Inter, system-ui, sans-serif",
+        "type": "typography"
+      }
+    }
+  },
+  "dark": {
+    "color": {
+      "button": {
+        "primary": {
+          "background": {
+            "value": "{color.blue.500}",
+            "type": "color"
+          }
+        }
+      },
+      "surface": {
+        "canvas": {
+          "value": "{color.neutral.900}",
+          "type": "color"
+        }
+      }
+    }
+  },
+  "$themes": [
+    {
+      "id": "kento-theme-light",
+      "name": "light",
+      "selectedTokenSets": {
+        "light": "enabled"
+      }
+    },
+    {
+      "id": "kento-theme-dark",
+      "name": "dark",
+      "selectedTokenSets": {
+        "light": "enabled",
+        "dark": "enabled"
+      }
+    }
+  ],
+  "$metadata": {
+    "tokenSetOrder": [
+      "light",
+      "dark"
+    ]
+  }
+}

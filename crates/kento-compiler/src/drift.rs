@@ -57,7 +57,13 @@ pub fn check_outputs_on_disk(generated: &[GeneratedFile]) -> BuildCheckReport {
 
     for file in generated {
         let expected_bytes = file.contents.len();
-        let (status, actual_bytes) = if file.path.exists() {
+        // Only a regular file is read: opening a FIFO blocks until a writer appears, and a
+        // directory or device can never match. Such an output is stale, not missing.
+        let kind = std::fs::metadata(&file.path).map(|meta| meta.is_file());
+        let (status, actual_bytes) = if matches!(kind, Ok(false)) {
+            stale += 1;
+            (DriftStatus::Stale, None)
+        } else if kind.is_ok() {
             match std::fs::read_to_string(&file.path) {
                 Ok(existing) if existing == file.contents => {
                     up_to_date += 1;

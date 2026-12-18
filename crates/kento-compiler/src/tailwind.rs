@@ -2,9 +2,9 @@
 
 use crate::{
     collect_wide_gamut_entries, filter, format_css_value, format_srgb_fallback,
-    is_wide_gamut_color, stylesheet_file, write_supports_wide_gamut_block,
+    is_wide_gamut_color, ledger, stylesheet_file, write_supports_wide_gamut_block,
 };
-use kento_core::{TargetConfig, TokenPath, TokenType, TokenValue, TypedValue};
+use kento_core::{TargetConfig, TokenPath, TokenRole, TokenType, TokenValue, TypedValue};
 use kento_plugin::{GenerateContext, GeneratedFile, Generator, PluginError};
 use kento_resolver::ResolvedToken;
 use std::collections::BTreeMap;
@@ -43,8 +43,7 @@ pub(crate) fn render_tailwind(ctx: &GenerateContext<'_>) -> String {
             .iter()
             .filter_map(|(path, resolved)| {
                 let sys = crate::fluid::forced_color_for_token(resolved)?;
-                let var = to_tailwind_var_for_target(path, resolved.token_type, ctx.target);
-                Some((var, sys.to_owned()))
+                Some((tailwind_var(path, resolved, ctx.target), sys.to_owned()))
             })
             .collect();
         if !forced.is_empty() {
@@ -136,25 +135,102 @@ pub fn to_tailwind_var_for_target(
     }
 }
 
+/// The `@theme` custom property of a token for `target`: by role with `roles = true`,
+/// otherwise the frozen type-based name.
+pub(crate) fn tailwind_var(
+    path: &TokenPath,
+    resolved: &ResolvedToken,
+    target: &TargetConfig,
+) -> String {
+    if target.roles {
+        role_var(path, resolved.role, target)
+    } else {
+        to_tailwind_var_for_target(path, resolved.token_type, target)
+    }
+}
+
+/// Whether `roles = true` would rename this token.
+pub(crate) fn roles_change(
+    path: &TokenPath,
+    resolved: &ResolvedToken,
+    target: &TargetConfig,
+) -> bool {
+    role_var(path, resolved.role, target)
+        != to_tailwind_var_for_target(path, resolved.token_type, target)
+}
+
+/// The Tailwind v4 theme namespace of a role and the leading groups that merely repeat it.
+/// Roles without a namespace keep a neutral name.
+fn role_namespace(role: TokenRole) -> Option<(&'static str, &'static [&'static str])> {
+    Some(match role {
+        TokenRole::Color => ("color", role.path_words()),
+        TokenRole::Spacing => ("spacing", &["spacing", "space"]),
+        TokenRole::Radius => (
+            "radius",
+            &["radius", "radii", "borderradius", "cornerradius"],
+        ),
+        TokenRole::FontSize => ("text", &["fontsize", "fontsizes", "textsize"]),
+        TokenRole::LetterSpacing => ("tracking", role.path_words()),
+        TokenRole::LineHeight => ("leading", role.path_words()),
+        TokenRole::Blur => ("blur", role.path_words()),
+        TokenRole::Breakpoint => ("breakpoint", &["breakpoint", "breakpoints", "screens"]),
+        TokenRole::Shadow => ("shadow", &["shadow", "shadows", "elevation"]),
+        TokenRole::FontFamily => ("font", &["fontfamily", "font"]),
+        TokenRole::FontWeight => ("font-weight", &["fontweight"]),
+        TokenRole::Easing => ("ease", &["motioneasing", "easing"]),
+        TokenRole::Duration => ("duration", &["motionduration", "duration"]),
+        _ => return None,
+    })
+}
+
+/// `--<namespace>-<prefix>-<rest>`: the role picks the namespace, `strip_prefix` is applied
+/// to the path, one leading group that only repeats the role is dropped when something is
+/// left after it, and `prefix` goes inside the namespace so utilities keep working.
+fn role_var(path: &TokenPath, role: TokenRole, target: &TargetConfig) -> String {
+    let stripped = filter::strip_token_path_str(path, target);
+    let mut segments: Vec<&str> = stripped.split('.').collect();
+    let mut name = String::from("-");
+    if let Some((namespace, groups)) = role_namespace(role) {
+        let spells = |run: &[&str]| {
+            let words = kento_core::role::path_segment_words(&run.concat())
+                .concat()
+                .concat();
+            groups.contains(&words.as_str())
+        };
+        // `font.family.sans` before `font.sans`: the longer group first.
+        if let Some(len) = [2, 1]
+            .into_iter()
+            .find(|len| segments.len() > *len && spells(&segments[..*len]))
+        {
+            segments.drain(..len);
+        }
+        name.push('-');
+        name.push_str(namespace);
+    }
+    // A dotted prefix is spelled with hyphens, as the frozen names spell it.
+    let prefix = filter::name_prefix(target)
+        .into_iter()
+        .flat_map(|prefix| prefix.split('.'))
+        .filter(|part| !part.is_empty());
+    for part in prefix.chain(segments) {
+        name.push('-');
+        name.push_str(part);
+    }
+    name
+}
+
 /// Renders deterministic `tailwind_var -> value` map for a resolved token graph.
 #[must_use]
 pub fn render_tailwind_entries(ctx: &GenerateContext<'_>) -> BTreeMap<String, String> {
     let mut entries = BTreeMap::new();
     for (path, resolved) in ctx.resolved {
-        let var_name = to_tailwind_var_for_target(path, resolved.token_type, ctx.target);
+        let var_name = tailwind_var(path, resolved, ctx.target);
         let val = if ctx.target.preserve_references
             && let Some(node) = ctx.graph.get(path)
             && let TokenValue::Alias(alias_target) = &node.value
-            && ctx.resolved.contains_key(alias_target)
+            && let Some(aliased) = ctx.resolved.get(alias_target)
         {
-            let target_type = ctx
-                .resolved
-                .get(alias_target)
-                .and_then(|t: &ResolvedToken| t.token_type);
-            format!(
-                "var({})",
-                to_tailwind_var_for_target(alias_target, target_type, ctx.target)
-            )
+            format!("var({})", tailwind_var(alias_target, aliased, ctx.target))
         } else if ctx.target.gamut_fallbacks
             && let Some(TypedValue::Color(c)) = &resolved.typed
             && is_wide_gamut_color(c)
@@ -166,6 +242,18 @@ pub fn render_tailwind_entries(ctx: &GenerateContext<'_>) -> BTreeMap<String, St
         } else {
             format_css_value(resolved)
         };
+        ledger::record(path, || {
+            ledger::Emit::new(
+                ledger::Scope::target(ledger::CSS_CUSTOM_PROPERTIES),
+                &var_name,
+            )
+            .access(format!("var({var_name})"))
+            .role(
+                resolved.token_type,
+                resolved.role,
+                !ctx.target.roles && roles_change(path, resolved, ctx.target),
+            )
+        });
         entries.insert(var_name, val);
     }
     entries

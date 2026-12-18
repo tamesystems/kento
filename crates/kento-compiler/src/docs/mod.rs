@@ -4,19 +4,27 @@
 //! combining left group/type navigation, visual color & motion previews, `⌘K` command
 //! search, multi-context switching, alpha-composited WCAG contrast badges, and a
 //! sticky Token Inspector with multi-platform copyable code snippets and clickable lineage.
+//!
+//! Every preview is drawn here, once, from the token's typed value and role ([`preview`]):
+//! the table row directly, the inspector card as an inert `<template>` the page script
+//! clones. The script only adds behaviour.
 
+mod markup;
+mod preview;
 mod script;
 mod styles;
 
-use crate::react_native::to_style_key;
-use crate::tailwind::to_tailwind_var;
-use crate::{format_css_value, to_css_var};
-use kento_color::{ColorComponent, ColorSpace, ColorValue};
-use kento_core::{FontFamilyValue, TokenDeprecation, TokenGraph, TokenPath, TokenType, TypedValue};
+pub use markup::html_escape;
+
+use crate::format_css_value;
+use crate::ledger::{EmitLedger, EmitRecord, pick_for_context};
+use kento_core::{TokenDeprecation, TokenGraph, TokenPath, TokenType, TypedValue};
 use kento_plugin::{GenerateContext, GeneratedFile, Generator, PluginError};
 use kento_resolver::ResolvedToken;
+use markup::{CssValue, El, Markup, Prop, Style, el, void};
+use preview::{Preview, Shown, Size, ZStack};
 use serde::Serialize;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write as _;
 
 /// Built-in static HTML documentation catalog generator (`plugin = "docs"`).
@@ -28,7 +36,12 @@ impl Generator for DocsGenerator {
     }
 
     fn generate(&self, ctx: &GenerateContext<'_>) -> Result<Vec<GeneratedFile>, PluginError> {
-        let html = render_html_catalog("Design Tokens", ctx.graph, ctx.resolved, &BTreeMap::new());
+        let catalog = Catalog::Single {
+            graph: ctx.graph,
+            resolved: ctx.resolved,
+            active_contexts: &BTreeMap::new(),
+        };
+        let html = render_catalog("Design Tokens", &catalog, None, ctx.target.rem_base);
         let mut out_path = ctx.target.output.clone();
         if out_path.extension().is_none() {
             out_path.push("index.html");
@@ -40,24 +53,95 @@ impl Generator for DocsGenerator {
     }
 }
 
-/// Escapes special HTML characters (`&`, `<`, `>`, `"`, `'`) to prevent markup injection.
+/// Root font size assumed when the caller has no docs target to take `rem_base` from.
+const DEFAULT_REM_BASE: f64 = 16.0;
+
+/// The root font size a catalog of this project is drawn at: the `rem_base` of its first
+/// docs target (`plugin = "docs"`, or its aliases `documentation` and `html`), or 16 when it
+/// configures none.
 #[must_use]
-pub fn html_escape(raw: &str) -> String {
-    let mut out = String::with_capacity(raw.len());
-    for ch in raw.chars() {
-        match ch {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            '\'' => out.push_str("&#39;"),
-            other => out.push(other),
-        }
-    }
-    out
+pub fn docs_rem_base(config: &kento_core::Config) -> f64 {
+    config
+        .targets
+        .values()
+        .find(|target| crate::is_docs_plugin(&target.plugin))
+        .map_or(DEFAULT_REM_BASE, |target| target.rem_base)
 }
 
-/// Renders a self-contained static HTML token catalog for a resolved Kento token graph.
+type Snapshots = BTreeMap<String, (TokenGraph, BTreeMap<TokenPath, ResolvedToken>)>;
+
+/// What a catalog shows.
+pub(crate) enum Catalog<'a> {
+    /// One resolved graph.
+    Single {
+        graph: &'a TokenGraph,
+        resolved: &'a BTreeMap<TokenPath, ResolvedToken>,
+        active_contexts: &'a BTreeMap<String, String>,
+    },
+    /// One snapshot per value of `primary_axis`, switchable in the page.
+    Multi {
+        primary_axis: &'a str,
+        default_context: &'a str,
+        snapshots: &'a Snapshots,
+    },
+}
+
+/// Renders `catalog`. With a `ledger`, platform snippets are what the targets of the same
+/// build really emitted; labelled default examples are shown only when the build ran no
+/// other target at all. `rem_base` is the docs target's root font size.
+pub(crate) fn render_catalog(
+    project_name: &str,
+    catalog: &Catalog<'_>,
+    ledger: Option<&EmitLedger>,
+    rem_base: f64,
+) -> String {
+    let emitted = ledger
+        .filter(|ledger| !ledger.targets().is_empty())
+        .map(|ledger| SnippetIndex::from_ledger(ledger, false));
+    match *catalog {
+        Catalog::Single {
+            graph,
+            resolved,
+            active_contexts,
+        } => {
+            let ctx_label = context_label(active_contexts);
+            let mut snapshots = BTreeMap::new();
+            snapshots.insert(ctx_label.clone(), (graph.clone(), resolved.clone()));
+            let snippets =
+                emitted.unwrap_or_else(|| SnippetIndex::default_examples(graph, resolved));
+            render_catalog_document(
+                project_name,
+                &ctx_label,
+                &snapshots,
+                false,
+                &snippets,
+                rem_base,
+            )
+        }
+        Catalog::Multi {
+            primary_axis,
+            default_context,
+            snapshots,
+        } => {
+            let mut snippets = emitted
+                .unwrap_or_else(|| SnippetIndex::default_examples_for(default_context, snapshots));
+            if ledger.is_some() {
+                snippets.primary_axis = Some(primary_axis.to_owned());
+            }
+            render_catalog_document(
+                project_name,
+                default_context,
+                snapshots,
+                true,
+                &snippets,
+                rem_base,
+            )
+        }
+    }
+}
+
+/// Renders a self-contained static HTML token catalog for a resolved Kento token graph, drawn
+/// at a 16px root font size. See [`render_html_catalog_with_rem_base`].
 #[must_use]
 pub fn render_html_catalog(
     project_name: &str,
@@ -65,7 +149,75 @@ pub fn render_html_catalog(
     resolved: &BTreeMap<TokenPath, ResolvedToken>,
     active_contexts: &BTreeMap<String, String>,
 ) -> String {
-    let ctx_label = if active_contexts.is_empty() {
+    render_html_catalog_with_rem_base(
+        project_name,
+        graph,
+        resolved,
+        active_contexts,
+        DEFAULT_REM_BASE,
+    )
+}
+
+/// [`render_html_catalog`] with previews drawn at a root font size of `rem_base` pixels; for a
+/// project, [`docs_rem_base`] gives the configured one.
+#[must_use]
+pub fn render_html_catalog_with_rem_base(
+    project_name: &str,
+    graph: &TokenGraph,
+    resolved: &BTreeMap<TokenPath, ResolvedToken>,
+    active_contexts: &BTreeMap<String, String>,
+    rem_base: f64,
+) -> String {
+    let catalog = Catalog::Single {
+        graph,
+        resolved,
+        active_contexts,
+    };
+    render_catalog(project_name, &catalog, None, rem_base)
+}
+
+/// [`render_html_catalog`] for a project build: platform snippets come from `ledger`, i.e. from
+/// what the targets configured in the same build really emitted. A token gets a snippet for a
+/// target only if that target emitted it. Labelled default examples are shown only when the
+/// build ran no other target at all. `rem_base` is the root font size of the previews.
+#[must_use]
+pub fn render_html_catalog_from_ledger(
+    project_name: &str,
+    graph: &TokenGraph,
+    resolved: &BTreeMap<TokenPath, ResolvedToken>,
+    active_contexts: &BTreeMap<String, String>,
+    ledger: &EmitLedger,
+    rem_base: f64,
+) -> String {
+    let catalog = Catalog::Single {
+        graph,
+        resolved,
+        active_contexts,
+    };
+    render_catalog(project_name, &catalog, Some(ledger), rem_base)
+}
+
+/// [`render_multi_context_html_catalog`] for a project build; see
+/// [`render_html_catalog_from_ledger`]. `snapshots` are keyed by the values of `primary_axis`.
+#[must_use]
+pub fn render_multi_context_html_catalog_from_ledger(
+    project_name: &str,
+    primary_axis: &str,
+    default_context: &str,
+    snapshots: &BTreeMap<String, (TokenGraph, BTreeMap<TokenPath, ResolvedToken>)>,
+    ledger: &EmitLedger,
+    rem_base: f64,
+) -> String {
+    let catalog = Catalog::Multi {
+        primary_axis,
+        default_context,
+        snapshots,
+    };
+    render_catalog(project_name, &catalog, Some(ledger), rem_base)
+}
+
+fn context_label(active_contexts: &BTreeMap<String, String>) -> String {
+    if active_contexts.is_empty() {
         "default".to_owned()
     } else {
         active_contexts
@@ -73,32 +225,249 @@ pub fn render_html_catalog(
             .map(|(k, v)| format!("{k}={v}"))
             .collect::<Vec<_>>()
             .join(", ")
-    };
+    }
+}
 
-    let mut snapshots = BTreeMap::new();
-    snapshots.insert(ctx_label.clone(), (graph.clone(), resolved.clone()));
-    render_catalog_document(project_name, &ctx_label, &snapshots, false)
+/// Platform snippets per token, read from an [`EmitLedger`].
+struct SnippetIndex {
+    /// `(tab id, label)` per target, in build order.
+    tabs: Vec<(String, String)>,
+    /// `true` when the snippets are default examples rather than this build's own targets.
+    defaults: bool,
+    /// Addressable declarations per token, in emission order.
+    records: BTreeMap<TokenPath, Vec<EmitRecord>>,
+    /// CSS custom property declarations per token (of the target tooling reads names from).
+    css: BTreeMap<TokenPath, Vec<EmitRecord>>,
+    /// The axis whose values a multi-context catalog switches between.
+    primary_axis: Option<String>,
+}
+
+impl SnippetIndex {
+    fn from_ledger(ledger: &EmitLedger, defaults: bool) -> Self {
+        let mut tabs: Vec<(String, String)> = Vec::new();
+        for target in ledger.targets() {
+            let shared = ledger
+                .targets()
+                .iter()
+                .filter(|t| t.plugin == target.plugin)
+                .count()
+                > 1;
+            let label = plugin_label(&target.plugin);
+            let label = if shared {
+                format!("{label} ({})", target.id)
+            } else {
+                label.to_owned()
+            };
+            tabs.push((target.id.clone(), label));
+        }
+
+        let mut records: BTreeMap<TokenPath, Vec<EmitRecord>> = BTreeMap::new();
+        for record in ledger.records() {
+            if record.access.is_some() {
+                records
+                    .entry(record.path.clone())
+                    .or_default()
+                    .push(record.clone());
+            }
+        }
+        let css_names = ledger.css_names();
+        let css = css_names
+            .paths()
+            .map(|path| {
+                let declared = css_names.records(path).iter().map(|r| (*r).clone());
+                (path.clone(), declared.collect())
+            })
+            .collect();
+
+        Self {
+            tabs,
+            defaults,
+            records,
+            css,
+            primary_axis: None,
+        }
+    }
+
+    /// The record labels that mean the displayed context. A multi-context catalog shows the
+    /// values of one axis, so `dark` is `<axis>=dark` (and bare `dark` for generators that
+    /// record bare mode names), never another axis's `dark`. A single-context catalog's
+    /// label is already `axis=value, ...`.
+    fn wanted(&self, context: &str) -> Vec<String> {
+        match &self.primary_axis {
+            Some(axis) => vec![format!("{axis}={context}"), context.to_owned()],
+            None => context.split(',').map(|p| p.trim().to_owned()).collect(),
+        }
+    }
+
+    /// One snippet per target for `path` as displayed in `context`: the declaration written
+    /// for that context, else the base declaration where the target emits one. A target that
+    /// emits neither gets no snippet.
+    fn snippets_for(
+        &self,
+        path: &TokenPath,
+        context: &str,
+        is_default: bool,
+    ) -> BTreeMap<String, String> {
+        let wanted = self.wanted(context);
+        let wanted: Vec<&str> = wanted.iter().map(String::as_str).collect();
+        let mut out = BTreeMap::new();
+        let Some(records) = self.records.get(path) else {
+            return out;
+        };
+        for (tab, _) in &self.tabs {
+            let of_target = records.iter().filter(|r| &*r.target == tab.as_str());
+            if let Some(access) =
+                pick_for_context(of_target, &wanted, is_default).and_then(|r| r.access.clone())
+            {
+                out.insert(tab.clone(), access);
+            }
+        }
+        out
+    }
+
+    /// The custom property `path` is declared as in `context`; empty when none is.
+    fn css_var_for(&self, path: &TokenPath, context: &str, is_default: bool) -> String {
+        let wanted = self.wanted(context);
+        let wanted: Vec<&str> = wanted.iter().map(String::as_str).collect();
+        self.css
+            .get(path)
+            .and_then(|records| pick_for_context(records.iter(), &wanted, is_default))
+            .map_or_else(String::new, |r| r.name.clone())
+    }
+
+    /// Default examples for catalogs rendered without a project build: the built-in generators
+    /// run in memory with default options, so the examples match what they would really export.
+    fn default_examples(graph: &TokenGraph, resolved: &BTreeMap<TokenPath, ResolvedToken>) -> Self {
+        let targets = [
+            ("1", "css", "tokens.css"),
+            ("2", "tailwind", "theme.css"),
+            ("3", "typescript", "tokens.ts"),
+            ("4", "react-native", "tokens.native.ts"),
+            ("5", "swift", "Tokens.swift"),
+            ("6", "kotlin", "Tokens.kt"),
+            ("7", "flutter", "tokens.dart"),
+            ("8", "scss", "_tokens.scss"),
+        ]
+        .into_iter()
+        .map(|(order, plugin, output)| {
+            let target = kento_core::TargetConfig {
+                plugin: plugin.to_owned(),
+                output: output.into(),
+                ..kento_core::TargetConfig::default()
+            };
+            (format!("{order}-{plugin}"), target)
+        })
+        .collect();
+        let config = kento_core::Config {
+            project: kento_core::ProjectConfig {
+                name: String::new(),
+                spec: "2025.10".to_owned(),
+                resolver: None,
+                sources: Vec::new(),
+            },
+            targets,
+            validation: kento_core::ValidationConfig::default(),
+            tests: kento_core::TestsConfig::default(),
+            audit: kento_core::AuditConfig::default(),
+        };
+        let check = crate::CheckOutput {
+            loaded_files: 0,
+            active_contexts: BTreeMap::new(),
+            graph: graph.clone(),
+            resolved: resolved.clone(),
+            diagnostics: Vec::new(),
+            context_origins: BTreeMap::new(),
+        };
+        let no_resolver =
+            |_: &BTreeMap<String, String>| kento_resolver::ResolverRunOutput::default();
+        let ledger = crate::run_targets(&config, &check, None, None, &no_resolver, true)
+            .map_or_else(|_| EmitLedger::default(), |out| out.ledger);
+        Self::from_ledger(&ledger, true)
+    }
+
+    fn default_examples_for(
+        default_context: &str,
+        snapshots: &BTreeMap<String, (TokenGraph, BTreeMap<TokenPath, ResolvedToken>)>,
+    ) -> Self {
+        match snapshots
+            .get(default_context)
+            .or_else(|| snapshots.values().next())
+        {
+            Some((graph, resolved)) => Self::default_examples(graph, resolved),
+            None => Self::from_ledger(&EmitLedger::default(), true),
+        }
+    }
+}
+
+fn plugin_label(plugin: &str) -> &str {
+    match plugin {
+        "css" => "CSS",
+        "tailwind" | "tailwindcss" => "TW v4",
+        "tailwind-v3" | "tailwindcss-v3" => "TW v3",
+        "typescript" => "TS",
+        "react-native" | "react-native-stylesheet" => "RN",
+        "swift" | "swiftui" => "Swift",
+        "kotlin" | "compose" => "Kotlin",
+        "flutter" | "dart" => "Flutter",
+        "scss" | "sass" => "SCSS",
+        "stylex" => "StyleX",
+        "panda" | "pandacss" => "Panda",
+        "unocss" | "uno" => "UnoCSS",
+        "android-xml" | "xml" => "Android",
+        "xcassets" | "ios-xcassets" => "xcassets",
+        "lit" | "css-sheet" | "constructable-css" => "Lit",
+        other => other,
+    }
 }
 
 /// Renders a multi-context static HTML token catalog where users can switch live between
 /// resolved modifier contexts (e.g. `light` vs `dark`) inside a single self-contained file.
+/// Drawn at a 16px root font size; see [`render_multi_context_html_catalog_with_rem_base`].
 #[must_use]
 pub fn render_multi_context_html_catalog(
     project_name: &str,
     default_context: &str,
     snapshots: &BTreeMap<String, (TokenGraph, BTreeMap<TokenPath, ResolvedToken>)>,
 ) -> String {
-    render_catalog_document(project_name, default_context, snapshots, true)
+    render_multi_context_html_catalog_with_rem_base(
+        project_name,
+        default_context,
+        snapshots,
+        DEFAULT_REM_BASE,
+    )
+}
+
+/// [`render_multi_context_html_catalog`] with previews drawn at a root font size of `rem_base`
+/// pixels.
+#[must_use]
+pub fn render_multi_context_html_catalog_with_rem_base(
+    project_name: &str,
+    default_context: &str,
+    snapshots: &BTreeMap<String, (TokenGraph, BTreeMap<TokenPath, ResolvedToken>)>,
+    rem_base: f64,
+) -> String {
+    let catalog = Catalog::Multi {
+        primary_axis: "",
+        default_context,
+        snapshots,
+    };
+    render_catalog(project_name, &catalog, None, rem_base)
 }
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct CatalogPayload {
-    default_context: String,
-    contexts: BTreeMap<String, BTreeMap<String, InspectorToken>>,
+struct CatalogPayload<'a> {
+    default_context: &'a str,
+    contexts: BTreeMap<&'a str, BTreeMap<&'a str, &'a InspectorToken>>,
+    /// `[tab id, label]` for every target that can supply a platform snippet.
+    snippet_tabs: &'a [(String, String)],
+    /// Snippets are default examples, not the output of this project's own targets.
+    snippet_defaults: bool,
 }
 
-#[derive(Serialize)]
+/// What the page script knows about a token: who it is, what to say about it, and which
+/// `<template>` holds its inspector preview. Nothing here describes how to draw it.
+#[derive(Serialize, Default)]
 #[serde(rename_all = "camelCase")]
 struct InspectorToken {
     path: String,
@@ -115,29 +484,54 @@ struct InspectorToken {
     hex: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     color_space: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    contrast_white: Option<f64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    contrast_black: Option<f64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    dimension_px: Option<f64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    specimen_style: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    bezier_svg: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    duration_ms: Option<f64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    delay_ms: Option<f64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    timing_function: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    number_value: Option<f64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    number_kind: Option<String>,
+    /// Number of the `<template id="pv-N">` with the inspector preview.
+    preview: usize,
     alias_chain: Vec<String>,
     dependents: Vec<String>,
     snippets: BTreeMap<String, String>,
+    /// Per-tab caveat, e.g. a token only emitted for one context.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    snippet_notes: BTreeMap<String, String>,
+}
+
+/// A token of one context as the page shows it.
+struct Entry {
+    token: InspectorToken,
+    preview: Preview,
+    /// The preview cell of its table row.
+    row: Markup,
+}
+
+/// Inspector previews, each stored once however many tokens and contexts share it.
+#[derive(Default)]
+struct Templates {
+    ids: HashMap<Markup, usize>,
+    list: Vec<Markup>,
+}
+
+impl Templates {
+    fn intern(&mut self, preview: Markup) -> usize {
+        if let Some(id) = self.ids.get(&preview) {
+            return *id;
+        }
+        let id = self.list.len();
+        self.list.push(preview.clone());
+        self.ids.insert(preview, id);
+        id
+    }
+
+    fn render(&self) -> Markup {
+        self.list
+            .iter()
+            .enumerate()
+            .map(|(id, preview)| {
+                el("template")
+                    .attr("id", &format!("pv-{id}"))
+                    .child(preview.clone())
+                    .finish()
+            })
+            .collect()
+    }
 }
 
 struct CatalogMetrics {
@@ -151,38 +545,72 @@ struct CatalogMetrics {
 fn render_catalog_document(
     project_name: &str,
     default_context: &str,
-    snapshots: &BTreeMap<String, (TokenGraph, BTreeMap<TokenPath, ResolvedToken>)>,
+    snapshots: &Snapshots,
     multi_context: bool,
+    snippets: &SnippetIndex,
+    rem_base: f64,
 ) -> String {
     let title = html_escape(project_name);
 
-    let mut payload_contexts: BTreeMap<String, BTreeMap<String, InspectorToken>> = BTreeMap::new();
+    let mut contexts: BTreeMap<String, BTreeMap<String, Entry>> = BTreeMap::new();
+    let mut templates = Templates::default();
     let mut all_groups: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     let mut all_types: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
 
     for (ctx_name, (graph, resolved)) in snapshots {
+        let shown = (ctx_name.as_str(), ctx_name == default_context);
+        let tokens: Vec<(InspectorToken, Preview)> = resolved
+            .iter()
+            .map(|(path, tok)| {
+                (
+                    build_inspector_token(graph, path, tok, snippets, shown),
+                    preview::prepare(tok, rem_base),
+                )
+            })
+            .collect();
+        let stack = ZStack::of(
+            tokens
+                .iter()
+                .map(|(token, preview)| (token.path.as_str(), token.css_value.as_str(), preview)),
+        );
         let mut ctx_map = BTreeMap::new();
-        for (path, tok) in resolved {
-            let info = build_inspector_token(graph, path, tok);
+        for (mut token, preview) in tokens {
+            let shown = Shown {
+                path: &token.path,
+                label: &token.css_value,
+                stack: &stack,
+            };
+            let row = preview::layout(&preview, Size::Row, shown);
+            let template = templates.intern(preview::layout(&preview, Size::Inspector, shown));
+            token.preview = template;
             all_groups
-                .entry(info.group.clone())
+                .entry(token.group.clone())
                 .or_default()
-                .insert(info.path.clone());
+                .insert(token.path.clone());
             all_types
-                .entry(info.token_type.clone())
+                .entry(token.token_type.clone())
                 .or_default()
-                .insert(info.path.clone());
-            ctx_map.insert(info.path.clone(), info);
+                .insert(token.path.clone());
+            ctx_map.insert(
+                token.path.clone(),
+                Entry {
+                    token,
+                    preview,
+                    row,
+                },
+            );
         }
-        payload_contexts.insert(ctx_name.clone(), ctx_map);
+        contexts.insert(ctx_name.clone(), ctx_map);
     }
 
-    let baseline_map = payload_contexts
+    let baseline_map = contexts
         .get(default_context)
-        .or_else(|| payload_contexts.values().next());
+        .or_else(|| contexts.values().next());
     let total_tokens = baseline_map.map_or(0, BTreeMap::len);
     let total_aliases = baseline_map.map_or(0, |m| {
-        m.values().filter(|t| !t.alias_chain.is_empty()).count()
+        m.values()
+            .filter(|t| !t.token.alias_chain.is_empty())
+            .count()
     });
     let metrics = CatalogMetrics {
         tokens: total_tokens,
@@ -193,7 +621,7 @@ fn render_catalog_document(
 
     let group_nav_html = render_group_nav(&all_groups, total_tokens);
     let type_nav_html = render_type_nav(&all_types, total_tokens);
-    let sections_html = render_grouped_sections(&all_groups, &payload_contexts, multi_context);
+    let sections_html = render_grouped_sections(&all_groups, &contexts, multi_context);
 
     let ctx_selector = if multi_context && snapshots.len() > 1 {
         let mut sel = String::from(
@@ -213,14 +641,27 @@ fn render_catalog_document(
     } else {
         String::new()
     };
-
     let payload = CatalogPayload {
-        default_context: default_context.to_owned(),
-        contexts: payload_contexts,
+        default_context,
+        contexts: contexts
+            .iter()
+            .map(|(name, map)| {
+                let tokens = map
+                    .iter()
+                    .map(|(path, entry)| (path.as_str(), &entry.token))
+                    .collect();
+                (name.as_str(), tokens)
+            })
+            .collect(),
+        snippet_tabs: &snippets.tabs,
+        snippet_defaults: snippets.defaults,
     };
     let json_data = serde_json::to_string(&payload)
         .unwrap_or_else(|_| "{}".to_owned())
-        .replace("</", "<\\/");
+        // `<` never appears raw: `<!--` followed by `<script` would otherwise put the HTML
+        // parser in a state where the block swallows the page script.
+        .replace('<', "\\u003c");
+    let templates_html = templates.render().into_string();
 
     format!(
         r##"<!doctype html>
@@ -337,6 +778,7 @@ fn render_catalog_document(
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
+{templates_html}
 <script id="kento-catalog-data" type="application/json">{json_data}</script>
 <script>{js}</script>
 </body>
@@ -385,7 +827,7 @@ fn render_type_nav(types: &BTreeMap<String, BTreeSet<String>>, total: usize) -> 
 
 fn render_grouped_sections(
     groups: &BTreeMap<String, BTreeSet<String>>,
-    contexts: &BTreeMap<String, BTreeMap<String, InspectorToken>>,
+    contexts: &BTreeMap<String, BTreeMap<String, Entry>>,
     multi_context: bool,
 ) -> String {
     let mut html = String::new();
@@ -397,21 +839,20 @@ fn render_grouped_sections(
         let mut other_rows = String::new();
 
         for (ctx_name, map) in contexts {
-            let ctx_attr = if multi_context {
-                format!(" data-ctx=\"{}\"", html_escape(ctx_name))
-            } else {
-                String::new()
-            };
+            let context = multi_context.then_some(ctx_name.as_str());
 
             for path in paths {
-                let Some(tok) = map.get(path) else {
+                let Some(entry) = map.get(path) else {
                     continue;
                 };
-                if tok.token_type == "color" {
-                    write_color_card(&mut color_cards, tok, &ctx_attr);
-                    write_table_row(&mut color_rows, tok, &ctx_attr);
+                if entry.token.token_type == "color" {
+                    color_cards.push_str(color_card(entry, context).as_str());
+                    color_cards.push('\n');
+                    color_rows.push_str(table_row(entry, context).as_str());
+                    color_rows.push('\n');
                 } else {
-                    write_table_row(&mut other_rows, tok, &ctx_attr);
+                    other_rows.push_str(table_row(entry, context).as_str());
+                    other_rows.push('\n');
                 }
             }
         }
@@ -455,251 +896,195 @@ fn render_grouped_sections(
     html
 }
 
-fn write_color_card(buf: &mut String, tok: &InspectorToken, ctx_attr: &str) {
-    let search = token_search_blob(tok);
-    let safe_path = html_escape(&tok.path);
-    let safe_group = html_escape(&tok.group);
-    let safe_val = html_escape(&tok.css_value);
-    let display_val = tok.hex.as_deref().unwrap_or(&tok.css_value);
-    let wcag_chip = tok.contrast_white.map_or_else(String::new, |r| {
-        let grade = if r >= 7.0 {
-            "AAA"
-        } else if r >= 4.5 {
-            "AA"
+/// The attributes filtering, search and selection read from a card or a row.
+fn token_item(item: El, tok: &InspectorToken, context: Option<&str>) -> El {
+    let item = item
+        .attr("data-token-item", "1")
+        .attr("data-path", &tok.path)
+        .attr("data-group", &tok.group)
+        .attr("data-type", &tok.token_type)
+        .attr("data-search", &token_search_text(tok));
+    match context {
+        Some(context) => item.attr("data-ctx", context),
+        None => item,
+    }
+}
+
+fn deprecated_badge() -> El {
+    el("span").class("badge badge-dep")
+}
+
+fn color_card(entry: &Entry, context: Option<&str>) -> Markup {
+    let tok = &entry.token;
+    let wcag_chip = preview::contrast_on_white(&entry.preview).map(|ratio| {
+        let grade = if ratio >= 7.0 {
+            "AAA "
+        } else if ratio >= 4.5 {
+            "AA "
         } else {
             ""
         };
-        if grade.is_empty() {
-            format!("<span class=\"wcag-chip\">{r:.1}:1</span>")
-        } else {
-            format!("<span class=\"wcag-chip\">{grade} {r:.1}:1</span>")
-        }
+        el("span")
+            .class("wcag-chip")
+            .text(&format!("{grade}{ratio:.1}:1"))
     });
-    let dep_tag = if tok.deprecated.is_some() {
-        "<span class=\"badge badge-dep\">deprecated</span>"
-    } else {
-        ""
-    };
     let alias_hint = tok.alias_chain.first().map_or_else(
         || {
             let n = tok.dependents.len();
             format!("{n} dep{}", if n == 1 { "" } else { "s" })
         },
-        |a| format!("→ {}", html_escape(a)),
+        |alias| format!("→ {alias}"),
     );
-    let display_name_html = tok
-        .path
-        .strip_prefix(&format!("{}.", tok.group))
-        .map_or_else(
-            || breakable_path(&tok.path),
-            |rest| {
-                format!(
-                    "<span class=\"token-path-prefix\">{safe_group}.<wbr></span>{}",
-                    breakable_path(rest)
-                )
-            },
-        );
+    let name = el("div").class("token-path").attr("title", &tok.path);
+    let name = match tok.path.strip_prefix(&format!("{}.", tok.group)) {
+        Some(rest) => name
+            .child(
+                el("span")
+                    .class("token-path-prefix")
+                    .text(&format!("{}.", tok.group))
+                    .child(void("wbr")),
+            )
+            .child(breakable_path(rest)),
+        None => name.child(breakable_path(&tok.path)),
+    };
+    let fill = preview::card_fill(&entry.preview).unwrap_or_default();
 
-    let _ = writeln!(
-        buf,
-        "<button type=\"button\" class=\"color-card\" data-token-item=\"1\" data-path=\"{safe_path}\" data-group=\"{safe_group}\" data-type=\"color\" data-search=\"{search}\"{ctx_attr}>\
-         <div class=\"swatch-hero\"><div class=\"swatch-fill\" style=\"background:{safe_val}\"></div><div class=\"swatch-badges\">{wcag_chip}</div></div>\
-         <div class=\"color-card-body\">\
-           <div class=\"token-path\" title=\"{safe_path}\">{display_name_html}</div>\
-           <div class=\"token-val-mono\">{}</div>\
-           <div class=\"token-sub-meta\"><span>{alias_hint}</span>{dep_tag}</div>\
-         </div>\
-         </button>",
-        html_escape(display_val)
-    );
+    token_item(
+        el("button").attr("type", "button").class("color-card"),
+        tok,
+        context,
+    )
+    .child(
+        el("div")
+            .class("swatch-hero")
+            .child(el("div").class("swatch-fill").style(&fill))
+            .child(el("div").class("swatch-badges").child(wcag_chip)),
+    )
+    .child(
+        el("div")
+            .class("color-card-body")
+            .child(name)
+            .child(
+                el("div")
+                    .class("token-val-mono")
+                    .text(tok.hex.as_deref().unwrap_or(&tok.css_value)),
+            )
+            .child(
+                el("div")
+                    .class("token-sub-meta")
+                    .child(el("span").text(&alias_hint))
+                    .child(
+                        tok.deprecated
+                            .is_some()
+                            .then(|| deprecated_badge().text("deprecated")),
+                    ),
+            ),
+    )
+    .finish()
 }
 
-fn write_table_row(buf: &mut String, tok: &InspectorToken, ctx_attr: &str) {
-    let search = token_search_blob(tok);
-    let safe_path = html_escape(&tok.path);
-    let safe_group = html_escape(&tok.group);
-    let safe_type = html_escape(&tok.token_type);
-    let safe_css_var = html_escape(&tok.css_var);
-    let safe_value = html_escape(&tok.css_value);
-    let preview = render_inline_preview(tok);
-
-    let desc_html = tok.description.as_deref().map_or_else(String::new, |d| {
-        format!("<div class=\"cell-desc\">{}</div>", html_escape(d))
-    });
-    let dep_html = match &tok.deprecated {
+fn table_row(entry: &Entry, context: Option<&str>) -> Markup {
+    let tok = &entry.token;
+    let copyable = |text: &str| {
+        el("code")
+            .class("copyable")
+            .attr("title", "Click to copy")
+            .text(text)
+    };
+    let badge_gap = Style::new().set(Prop::MarginTop, &CssValue::px_fixed(4.0, 0));
+    let deprecated = match &tok.deprecated {
         Some(serde_json::Value::Bool(true)) => {
-            "<span class=\"badge badge-dep\" style=\"margin-top:4px\">deprecated</span>".to_owned()
+            Some(deprecated_badge().style(&badge_gap).text("deprecated"))
         }
-        Some(serde_json::Value::String(msg)) => format!(
-            "<span class=\"badge badge-dep\" style=\"margin-top:4px\">deprecated: {}</span>",
-            html_escape(msg)
+        Some(serde_json::Value::String(msg)) => Some(
+            deprecated_badge()
+                .style(&badge_gap)
+                .text(&format!("deprecated: {msg}")),
         ),
-        _ => String::new(),
+        _ => None,
     };
     let dep_count = tok.dependents.len();
-    let dep_label = format!(
+    let dependents = el("div").class("cell-token-var").text(&format!(
         "{dep_count} dependent{}",
         if dep_count == 1 { "" } else { "s" }
+    ));
+    let lineage = tok.alias_chain.first().map_or_else(
+        || el("span").class("badge").text(&tok.token_type),
+        |alias| {
+            let alias = format!("→ {alias}");
+            el("span")
+                .class("alias-pill")
+                .attr("title", &alias)
+                .text(&alias)
+        },
     );
-    let lineage_html = if let Some(first_alias) = tok.alias_chain.first() {
-        let esc_alias = html_escape(first_alias);
-        format!(
-            "<span class=\"alias-pill\" title=\"→ {esc_alias}\">→ {esc_alias}</span><div class=\"cell-token-var\">{dep_label}</div>"
+
+    token_item(el("tr").class("token-row"), tok, context)
+        .child(el("td").class("preview-cell").child(entry.row.clone()))
+        .child(
+            el("td")
+                .child(
+                    el("div")
+                        .class("cell-token-name")
+                        .child(copyable(&tok.path)),
+                )
+                .child((!tok.css_var.is_empty()).then(|| {
+                    el("div")
+                        .class("cell-token-var")
+                        .child(copyable(&tok.css_var))
+                }))
+                .child(
+                    tok.description
+                        .as_deref()
+                        .map(|text| el("div").class("cell-desc").text(text)),
+                )
+                .child(deprecated),
         )
-    } else {
-        format!(
-            "<span class=\"badge\">{safe_type}</span><div class=\"cell-token-var\">{dep_label}</div>"
+        .child(el("td").class("cell-val").text(&tok.css_value))
+        .child(
+            el("td")
+                .class("col-lineage-cell")
+                .child(lineage)
+                .child(dependents),
         )
-    };
-
-    let _ = writeln!(
-        buf,
-        "<tr class=\"token-row\" data-token-item=\"1\" data-path=\"{safe_path}\" data-group=\"{safe_group}\" data-type=\"{safe_type}\" data-search=\"{search}\"{ctx_attr}>\
-         <td class=\"preview-cell\">{preview}</td>\
-         <td><div class=\"cell-token-name\"><code class=\"copyable\" title=\"Click to copy\">{safe_path}</code></div>\
-             <div class=\"cell-token-var\"><code class=\"copyable\" title=\"Click to copy\">{safe_css_var}</code></div>{desc_html}{dep_html}</td>\
-         <td class=\"cell-val\">{safe_value}</td>\
-         <td class=\"col-lineage-cell\">{lineage_html}</td>\
-         </tr>"
-    );
+        .finish()
 }
 
-fn render_inline_preview(tok: &InspectorToken) -> String {
-    let safe_val = html_escape(&tok.css_value);
-    match tok.token_type.as_str() {
-        "color" | "gradient" => format!(
-            "<div class=\"mini-swatch\"><span style=\"background:{safe_val}\"></span></div>"
-        ),
-        "dimension" => {
-            let px = tok.dimension_px.unwrap_or(16.0).clamp(3.0, 72.0);
-            format!(
-                "<div class=\"dim-ruler\"><div class=\"dim-bar\" style=\"width:{px:.0}px\"></div></div>"
-            )
+/// `a.b.c` with a line-break opportunity after every dot.
+fn breakable_path(raw: &str) -> Markup {
+    let mut out = Markup::default();
+    for (index, segment) in raw.split('.').enumerate() {
+        if index > 0 {
+            out.push(Markup::text("."));
+            out.push(void("wbr"));
         }
-        "shadow" => format!(
-            "<div class=\"shadow-stage\"><div class=\"shadow-preview\" style=\"box-shadow:{safe_val}\"></div></div>"
-        ),
-        "border" => format!("<div class=\"shadow-preview\" style=\"border:{safe_val}\"></div>"),
-        "typography" | "fontFamily" | "fontWeight" => {
-            let style = tok
-                .specimen_style
-                .as_deref()
-                .unwrap_or("font-size:14px;font-weight:600");
-            format!(
-                "<span class=\"typo-specimen\" style=\"{}\">Aa</span>",
-                html_escape(style)
-            )
-        }
-        "cubicBezier" | "transition" => {
-            let svg = tok
-                .bezier_svg
-                .clone()
-                .unwrap_or_else(|| "<span class=\"num-pill\">~</span>".to_owned());
-            let dur_ms = tok.duration_ms.unwrap_or(700.0).max(1.0);
-            let delay_ms = tok.delay_ms.unwrap_or(0.0).max(0.0);
-            let ease = tok.timing_function.as_deref().unwrap_or("ease-in-out");
-            let safe_ease = html_escape(ease);
-            format!(
-                "<div class=\"bezier-inline\" style=\"--motion-dur:{dur_ms:.0}ms;--motion-delay:{delay_ms:.0}ms;--motion-ease:{safe_ease}\" title=\"Hover row to preview {safe_val}\">\
-                 {svg}\
-                 <div class=\"motion-rail motion-rail-sm\"><span class=\"motion-dot\"></span></div>\
-                 </div>"
-            )
-        }
-        "duration" => {
-            let pct = tok.dimension_px.unwrap_or(40.0).clamp(10.0, 100.0);
-            let dur_ms = tok.duration_ms.unwrap_or(200.0).max(1.0);
-            format!(
-                "<div class=\"motion-inline\" style=\"--motion-dur:{dur_ms:.0}ms;--motion-delay:0ms;--motion-ease:linear\" title=\"Hover row to preview {safe_val}\">\
-                 <div class=\"motion-rail\"><span class=\"motion-fill\" style=\"width:{pct:.0}%\"></span><span class=\"motion-dot\"></span></div>\
-                 </div>"
-            )
-        }
-        "number" => render_number_inline_preview(tok, &safe_val),
-        _ => format!("<span class=\"num-pill\" title=\"{safe_val}\">{safe_val}</span>"),
+        out.push(Markup::text(segment));
     }
+    out
 }
 
-fn render_number_inline_preview(tok: &InspectorToken, safe_val: &str) -> String {
-    let val = tok.number_value.unwrap_or(0.0);
-    match tok.number_kind.as_deref() {
-        Some("lineHeight") => {
-            // Map line-height ratio (typically 1.0..2.2) to a clear visual bar gap (2px..7px)
-            let gap = ((val - 0.9) * 4.5).clamp(1.5, 7.5);
-            format!(
-                "<div class=\"lh-preview\" style=\"gap:{gap:.1}px\" title=\"Line height {safe_val}\">\
-                 <span style=\"width:78%\"></span><span style=\"width:100%\"></span><span style=\"width:62%\"></span>\
-                 </div>"
-            )
-        }
-        Some("opacity") => {
-            let alpha = val.clamp(0.0, 1.0);
-            format!(
-                "<div class=\"mini-swatch\" title=\"Opacity {safe_val}\"><span style=\"background:var(--accent);opacity:{alpha:.3}\"></span></div>"
-            )
-        }
-        Some("zIndex") => format!(
-            "<div class=\"z-preview\" title=\"z-index {safe_val}\">\
-             <svg width=\"14\" height=\"14\" viewBox=\"0 0 16 16\" fill=\"none\" aria-hidden=\"true\">\
-               <path d=\"M8 2.2 14 5.5 8 8.8 2 5.5 8 2.2Z\" fill=\"var(--accent)\" fill-opacity=\"0.28\" stroke=\"var(--accent)\" stroke-width=\"1.2\" stroke-linejoin=\"round\"/>\
-               <path d=\"M2.5 8.6 8 11.6 13.5 8.6\" stroke=\"currentColor\" stroke-opacity=\"0.55\" stroke-width=\"1.2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>\
-               <path d=\"M2.5 11.4 8 14.3 13.5 11.4\" stroke=\"currentColor\" stroke-opacity=\"0.35\" stroke-width=\"1.2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>\
-             </svg>\
-             <span>{safe_val}</span>\
-             </div>"
-        ),
-        _ => format!("<span class=\"num-pill\" title=\"{safe_val}\">{safe_val}</span>"),
-    }
-}
-
-fn classify_number_kind(path: &str, value: f64) -> &'static str {
-    let lower = path.to_ascii_lowercase();
-    if lower.contains("lineheight")
-        || lower.contains("line-height")
-        || lower.contains("line_height")
-        || lower.contains("leading")
-    {
-        "lineHeight"
-    } else if (lower.contains("opacity") || lower.contains("alpha")) && (0.0..=1.0).contains(&value)
-    {
-        "opacity"
-    } else if lower.contains("zindex")
-        || lower.contains("z-index")
-        || lower.contains("z_index")
-        || lower.starts_with("z.")
-    {
-        "zIndex"
-    } else {
-        "number"
-    }
-}
-
-fn breakable_path(raw: &str) -> String {
-    html_escape(raw).replace('.', ".<wbr>")
-}
-
-fn token_search_blob(tok: &InspectorToken) -> String {
-    html_escape(
-        &format!(
-            "{} {} {} {} {}",
-            tok.path,
-            tok.css_var,
-            tok.token_type,
-            tok.css_value,
-            tok.description.as_deref().unwrap_or("")
-        )
-        .to_lowercase(),
+fn token_search_text(tok: &InspectorToken) -> String {
+    format!(
+        "{} {} {} {} {}",
+        tok.path,
+        tok.css_var,
+        tok.token_type,
+        tok.css_value,
+        tok.description.as_deref().unwrap_or("")
     )
+    .to_lowercase()
 }
 
-#[allow(clippy::too_many_lines)]
 fn build_inspector_token(
     graph: &TokenGraph,
     path: &TokenPath,
     tok: &ResolvedToken,
+    index: &SnippetIndex,
+    (context, is_default): (&str, bool),
 ) -> InspectorToken {
     let css_value = format_css_value(tok);
-    let css_var = to_css_var(path);
+    // Empty when no target in this build declares a custom property for the token here.
+    let css_var = index.css_var_for(path, context, is_default);
     let token_type = tok
         .token_type
         .as_ref()
@@ -718,10 +1103,8 @@ fn build_inspector_token(
         _ => None,
     };
 
-    let (hex, color_space, contrast_white, contrast_black) = match &tok.typed {
+    let (hex, color_space) = match &tok.typed {
         Some(TypedValue::Color(c)) => {
-            let white = solid_srgb(1.0, 1.0, 1.0);
-            let black = solid_srgb(0.0, 0.0, 0.0);
             let hex_str = if c.is_opaque() {
                 c.to_hex().ok()
             } else {
@@ -736,82 +1119,10 @@ fn build_inspector_token(
                 );
                 Some(out)
             };
-            (
-                hex_str,
-                Some(c.color_space.as_str().to_owned()),
-                c.contrast_ratio_over(&white).ok(),
-                c.contrast_ratio_over(&black).ok(),
-            )
+            (hex_str, Some(c.color_space.as_str().to_owned()))
         }
-        _ => (None, None, None, None),
-    };
-
-    let dimension_px = match &tok.typed {
-        Some(TypedValue::Dimension(d)) => Some(crate::react_native::dimension_to_dp(*d)),
-        Some(TypedValue::Duration(d)) => {
-            let ms = crate::react_native::duration_to_ms(*d);
-            Some((ms / 500.0 * 100.0).clamp(10.0, 100.0))
-        }
-        _ => None,
-    };
-
-    let specimen_style = match &tok.typed {
-        Some(TypedValue::Typography(t)) => {
-            let fam = font_family_css(&t.font_family);
-            let wt = t.font_weight.to_numeric();
-            Some(format!("font-family:{fam};font-weight:{wt};font-size:15px"))
-        }
-        Some(TypedValue::FontFamily(ff)) => Some(format!(
-            "font-family:{};font-size:15px",
-            font_family_css(ff)
-        )),
-        Some(TypedValue::FontWeight(fw)) => {
-            Some(format!("font-weight:{};font-size:15px", fw.to_numeric()))
-        }
-        _ => None,
-    };
-
-    let bezier_svg = match &tok.typed {
-        Some(TypedValue::CubicBezier(pts)) => Some(render_bezier_svg(*pts)),
-        Some(TypedValue::Transition(t)) => Some(render_bezier_svg(t.timing_function)),
-        _ => None,
-    };
-
-    let (duration_ms, delay_ms, timing_function) = match &tok.typed {
-        Some(TypedValue::Duration(d)) => {
-            (Some(crate::react_native::duration_to_ms(*d)), None, None)
-        }
-        Some(TypedValue::CubicBezier([x1, y1, x2, y2])) => (
-            None,
-            None,
-            Some(format!("cubic-bezier({x1}, {y1}, {x2}, {y2})")),
-        ),
-        Some(TypedValue::Transition(t)) => {
-            let [x1, y1, x2, y2] = t.timing_function;
-            (
-                Some(crate::react_native::duration_to_ms(t.duration)),
-                Some(crate::react_native::duration_to_ms(t.delay)),
-                Some(format!("cubic-bezier({x1}, {y1}, {x2}, {y2})")),
-            )
-        }
-        _ => (None, None, None),
-    };
-
-    let (number_value, number_kind) = match &tok.typed {
-        Some(TypedValue::Number(n)) => (
-            Some(*n),
-            Some(classify_number_kind(path.as_str(), *n).to_owned()),
-        ),
         _ => (None, None),
     };
-
-    let dependents: Vec<String> = graph
-        .transitive_dependents(path)
-        .into_iter()
-        .map(|p| p.as_str().to_owned())
-        .collect();
-
-    let snippets = build_platform_snippets(path, tok, &css_var);
 
     InspectorToken {
         path: path.as_str().to_owned(),
@@ -823,100 +1134,21 @@ fn build_inspector_token(
         deprecated,
         hex,
         color_space,
-        contrast_white,
-        contrast_black,
-        dimension_px,
-        specimen_style,
-        bezier_svg,
-        duration_ms,
-        delay_ms,
-        timing_function,
-        number_value,
-        number_kind,
+        preview: 0,
         alias_chain: tok
             .alias_chain
             .iter()
             .map(|p| p.as_str().to_owned())
             .collect(),
-        dependents,
-        snippets,
+        dependents: graph
+            .transitive_dependents(path)
+            .into_iter()
+            .map(|p| p.as_str().to_owned())
+            .collect(),
+        snippets: index.snippets_for(path, context, is_default),
+        snippet_notes: BTreeMap::new(),
     }
 }
 
-fn build_platform_snippets(
-    path: &TokenPath,
-    tok: &ResolvedToken,
-    css_var: &str,
-) -> BTreeMap<String, String> {
-    let tw_var = to_tailwind_var(path, tok.token_type);
-    let camel = to_style_key(path);
-    let scss_name = path
-        .as_str()
-        .strip_suffix(".$root")
-        .unwrap_or(path.as_str())
-        .replace('.', "-");
-    let ts_access = path
-        .as_str()
-        .strip_suffix(".$root")
-        .unwrap_or(path.as_str())
-        .split('.')
-        .map(|seg| {
-            if seg.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
-                && !seg.starts_with(|c: char| c.is_ascii_digit())
-            {
-                format!(".{seg}")
-            } else {
-                format!("[\"{seg}\"]")
-            }
-        })
-        .collect::<String>();
-
-    BTreeMap::from([
-        ("css".to_owned(), format!("var({css_var})")),
-        ("tailwind".to_owned(), format!("var({tw_var})")),
-        ("ts".to_owned(), format!("tokens{ts_access}")),
-        ("rn".to_owned(), format!("tokens.{camel}")),
-        ("swift".to_owned(), format!("KentoTokens.{camel}")),
-        ("kotlin".to_owned(), format!("KentoTokens.{camel}")),
-        ("flutter".to_owned(), format!("KentoTokens.{camel}")),
-        ("scss".to_owned(), format!("${scss_name}")),
-    ])
-}
-
-fn render_bezier_svg([x1, y1, x2, y2]: [f64; 4]) -> String {
-    let sx = |x: f64| 6.0 + x.clamp(0.0, 1.0) * 40.0;
-    let sy = |y: f64| 22.0 - y.clamp(-0.3, 1.3) * 18.0;
-    let cx1 = sx(x1);
-    let cy1 = sy(y1);
-    let cx2 = sx(x2);
-    let cy2 = sy(y2);
-    format!(
-        "<svg class=\"curve-svg\" viewBox=\"0 0 52 26\" fill=\"none\" aria-hidden=\"true\">\
-         <line x1=\"6\" y1=\"22\" x2=\"{cx1:.1}\" y2=\"{cy1:.1}\" stroke=\"currentColor\" stroke-opacity=\"0.28\" stroke-width=\"1\"/>\
-         <line x1=\"46\" y1=\"4\" x2=\"{cx2:.1}\" y2=\"{cy2:.1}\" stroke=\"currentColor\" stroke-opacity=\"0.28\" stroke-width=\"1\"/>\
-         <path d=\"M 6 22 C {cx1:.1} {cy1:.1}, {cx2:.1} {cy2:.1}, 46 4\" stroke=\"var(--accent)\" stroke-width=\"2\" stroke-linecap=\"round\"/>\
-         <circle cx=\"{cx1:.1}\" cy=\"{cy1:.1}\" r=\"1.8\" fill=\"var(--accent)\"/>\
-         <circle cx=\"{cx2:.1}\" cy=\"{cy2:.1}\" r=\"1.8\" fill=\"var(--accent)\"/>\
-         </svg>"
-    )
-}
-
-fn font_family_css(ff: &FontFamilyValue) -> String {
-    match ff {
-        FontFamilyValue::Single(s) => s.clone(),
-        FontFamilyValue::Stack(v) => v.join(", "),
-    }
-}
-
-const fn solid_srgb(r: f64, g: f64, b: f64) -> ColorValue {
-    ColorValue {
-        color_space: ColorSpace::Srgb,
-        components: [
-            ColorComponent::Number(r),
-            ColorComponent::Number(g),
-            ColorComponent::Number(b),
-        ],
-        alpha: 1.0,
-        hex: None,
-    }
-}
+#[cfg(test)]
+mod tests;

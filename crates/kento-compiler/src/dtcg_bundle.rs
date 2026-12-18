@@ -7,6 +7,7 @@
 
 use crate::format::canonicalize_json;
 use crate::import_css::insert_dtcg_token;
+use crate::ledger::{self, Emit, NameRule, Scope};
 use kento_core::{TokenDeprecation, TokenValue};
 use kento_plugin::{GenerateContext, GeneratedFile, Generator, PluginError};
 use serde_json::{Map, Value};
@@ -79,6 +80,15 @@ pub fn render_dtcg_bundle(ctx: &GenerateContext<'_>) -> Value {
             tok.insert("$extensions".to_owned(), Value::Object(ext_map));
         }
 
+        // The document keeps the token's own path; every key written under it is recorded.
+        for key in tok.keys() {
+            ledger::record(path, || {
+                Emit::new(
+                    Scope::file("DTCG bundle document").rule(NameRule::Nested),
+                    format!("{path}.{key}"),
+                )
+            });
+        }
         let segs: Vec<String> = path.segments().map(ToOwned::to_owned).collect();
         insert_dtcg_token(&mut root, &segs, Value::Object(tok));
     }

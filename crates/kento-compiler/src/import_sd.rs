@@ -10,6 +10,7 @@ use crate::import_css::{
     parse_css_font_family, parse_css_shadow, parse_typed_css_value, rewrite_promoted_aliases,
     sanitize_segment,
 };
+use crate::import_names::ImportOptions;
 use crate::interop::{ImportedProject, InteropError};
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -244,6 +245,7 @@ pub fn import_style_dictionary(raw_json: &str) -> Result<ImportedProject, Intero
         token_count,
         sets_imported,
         modes_imported,
+        warnings: Vec::new(),
     })
 }
 
@@ -511,7 +513,7 @@ fn convert_sd_value(
                 parse_css_dimension(s).map(|v| ("dimension", v))
             }
         }
-        _ => parse_typed_css_value(&name_hint, s, None),
+        _ => parse_typed_css_value(&name_hint, s, None, ImportOptions::default()),
     }
 }
 

@@ -1,13 +1,16 @@
 use clap::{Parser, Subcommand, ValueEnum};
 use kento_compiler::{
-    AuditBaseline, AuditOptions, CheckOutput, DriftStatus, FixChange, TokenChangeKind, WatchEngine,
-    audit_sources, build_audit_manifest, check_outputs_on_disk, check_project, collect_watch_paths,
-    diff_snapshots, discover_audit_sources, discover_project_json_files, export_figma_variables,
-    export_tokens_studio, fix_dtcg_str, format_dtcg_str, generate_targets, import_css_variables,
-    import_figma_variables, import_style_dictionary, import_tokens_studio, load_snapshot,
+    AuditBaseline, AuditOptions, CheckOutput, ContextFailure, ContextFailureReport, DriftStatus,
+    FixChange, ImportOptions, RootKey, TokenChangeKind, TokensStudioOptions, WatchEngine,
+    audit_sources, build_audit_manifest, build_targets, check_existing_outputs,
+    check_outputs_on_disk, check_project, collect_watch_paths, diff_snapshots,
+    discover_audit_sources, discover_project_json_files, export_figma_variables,
+    export_tokens_studio_with, fix_dtcg_str, format_dtcg_str, import_css_variables_with,
+    import_figma_variables_with, import_style_dictionary, import_tokens_studio_with, load_snapshot,
     render_audit_markdown, render_audit_sarif, render_audit_text, render_diff_markdown,
-    render_html_catalog, render_lint_markdown, render_multi_context_html_catalog,
-    render_test_markdown, run_project_lints, run_project_tests, snapshot_files, write_outputs,
+    render_html_catalog_from_ledger, render_lint_markdown,
+    render_multi_context_html_catalog_from_ledger, render_test_markdown, run_project_lints,
+    run_project_tests, snapshot_files, write_build,
 };
 use kento_core::{Config, Severity, TokenPath};
 use kento_lsp::LspServer;
@@ -15,7 +18,7 @@ use kento_mcp::McpServer;
 use kento_plugin_wasm::{WasmPlugin, sha256_hex, split_plugin_checksum};
 use kento_resolver::ResolverDocument;
 use serde::Serialize;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
@@ -281,6 +284,19 @@ enum Command {
         /// Destination directory where `kento.toml`, `system.resolver.json`, and `tokens/` will be written.
         #[arg(short, long, default_value = ".")]
         out: PathBuf,
+        /// Classify by words and Figma scopes (`css` and `figma` only). Names are read as
+        /// whole words, so `lightweight`, `bandwidth` or `resize/handle` are not a font
+        /// weight or a length, while `zIndex` and `fontFamily` are read like `z-index` and
+        /// `font-family`. A Figma variable's scopes decide before its name, effect and
+        /// paragraph-indent scopes are lengths, and variables linked by aliases get one
+        /// type. Off by default: without it an import types every token as it always has.
+        #[arg(long)]
+        roles: bool,
+        /// `tokens-studio` only: the child key that stands for a group's `$root` token in
+        /// the document, as written by `kento export tokens-studio --root-key <NAME>`. A
+        /// token at that key becomes `$root` again, and references to it follow.
+        #[arg(long, value_name = "NAME")]
+        root_key: Option<String>,
     },
     /// Export resolved Kento tokens to an external design tool format (`figma` or `tokens-studio`).
     Export {
@@ -302,6 +318,13 @@ enum Command {
         /// Optional output file path (writes to stdout if omitted).
         #[arg(short, long)]
         output: Option<PathBuf>,
+        /// `tokens-studio` only: write every `$root` token as this child key of its group
+        /// (`color.blue.$root` as `color.blue.DEFAULT` for `--root-key DEFAULT`), with
+        /// references to match. Tokens Studio has no token that is also a group, so without
+        /// it a `$root` beside child tokens fails the export. Import the document with the
+        /// same `--root-key` to get `$root` back.
+        #[arg(long, value_name = "NAME")]
+        root_key: Option<String>,
     },
     /// Audit application source code against the resolved Kento token graph.
     Audit {
@@ -412,7 +435,19 @@ fn main() -> ExitCode {
             contexts,
             format,
         } => run_test(manifest.as_deref(), &contexts, format),
-        Command::Import { source, input, out } => run_import(source, &input, &out),
+        Command::Import {
+            source,
+            input,
+            out,
+            roles,
+            root_key,
+        } => run_import(
+            source,
+            &input,
+            &out,
+            ImportOptions::with_roles(roles),
+            root_key.as_deref(),
+        ),
         Command::Export {
             target,
             manifest,
@@ -420,6 +455,7 @@ fn main() -> ExitCode {
             all_contexts,
             preserve_references,
             output,
+            root_key,
         } => run_export(
             target,
             manifest.as_deref(),
@@ -427,6 +463,7 @@ fn main() -> ExitCode {
             all_contexts,
             preserve_references,
             output.as_deref(),
+            root_key.as_deref(),
         ),
         Command::Audit {
             manifest,
@@ -747,6 +784,70 @@ fn run_resolve(
     ExitCode::SUCCESS
 }
 
+/// `true` when the selected input carries no `[targets]` of its own, so the build runs the
+/// zero-config defaults. Mirrors `Config::load_or_discover`: an explicit token or resolver
+/// file ignores a `kento.toml` that happens to sit next to it.
+fn uses_default_targets(manifest: Option<&Path>) -> bool {
+    match manifest {
+        None => !Path::new("kento.toml").is_file(),
+        Some(path) if path.is_dir() => !path.join("kento.toml").is_file(),
+        Some(path) => !path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("toml")),
+    }
+}
+
+/// Prints a generation error. With default targets, collision messages explain that instead
+/// of pointing at a `[targets.<id>]` table the user never wrote.
+fn report_generate_error(err: kento_compiler::CompileError, manifest: Option<&Path>) {
+    match err {
+        kento_compiler::CompileError::Collisions(report) if uses_default_targets(manifest) => {
+            eprintln!("error: {}", report.for_implicit_targets());
+        }
+        err => eprintln!("error: {err}"),
+    }
+}
+
+fn selected_contexts(raw_contexts: &[String]) -> BTreeMap<String, String> {
+    raw_contexts
+        .iter()
+        .filter_map(|raw| raw.split_once('='))
+        .map(|(axis, context)| (axis.trim().to_owned(), context.trim().to_owned()))
+        .collect()
+}
+
+/// Prints the check diagnostics. Errors of a snapshot selected with `--context` are left to
+/// [`report_selected_context_failure`], which prints them once with their axis and context.
+fn print_diagnostics(raw_contexts: &[String], output: &CheckOutput) {
+    let via_report = !selected_contexts(raw_contexts).is_empty();
+    for diag in &output.diagnostics {
+        if !(via_report && diag.severity == Severity::Error) {
+            eprintln!("{diag}");
+        }
+    }
+}
+
+/// When the snapshot selected with `--context` has errors, says which axis and context that
+/// was (the resolver diagnostics alone do not name it).
+fn report_selected_context_failure(raw_contexts: &[String], output: &CheckOutput) {
+    let varied = selected_contexts(raw_contexts);
+    if varied.is_empty() || output.error_count() == 0 {
+        return;
+    }
+    let diagnostics = output
+        .diagnostics
+        .iter()
+        .filter(|d| d.severity == Severity::Error)
+        .map(ToString::to_string)
+        .collect();
+    let failure = ContextFailure {
+        varied,
+        diagnostics,
+        targets: BTreeSet::new(),
+    };
+    eprintln!("error: {}", ContextFailureReport(vec![failure]));
+}
+
 fn run_build(
     manifest: Option<&Path>,
     contexts: &[String],
@@ -759,27 +860,31 @@ fn run_build(
         return ExitCode::FAILURE;
     };
 
-    for diag in &output.diagnostics {
-        eprintln!("{diag}");
-    }
+    print_diagnostics(contexts, &output);
 
     let errors = output.error_count();
     let warnings = output.warning_count();
     if errors > 0 {
+        report_selected_context_failure(contexts, &output);
         eprintln!("Build aborted · {errors} error(s) · {warnings} warning(s)");
         return ExitCode::FAILURE;
     }
 
-    let generated = match generate_targets(&config, &output, &base_dir) {
-        Ok(files) => files,
+    let build = match build_targets(&config, &output, &base_dir) {
+        Ok(build) => build,
         Err(err) => {
-            eprintln!("error: {err}");
+            report_generate_error(err, manifest);
             return ExitCode::FAILURE;
         }
     };
+    let generated = &build.files;
 
     if check_mode {
-        let report = check_outputs_on_disk(&generated);
+        if let Err(err) = check_existing_outputs(&build) {
+            report_generate_error(err, manifest);
+            return ExitCode::FAILURE;
+        }
+        let report = check_outputs_on_disk(generated);
         match format {
             OutputFormat::Json => {
                 if let Ok(json) = serde_json::to_string_pretty(&report) {
@@ -814,8 +919,8 @@ fn run_build(
         };
     }
 
-    if let Err(err) = write_outputs(&generated) {
-        eprintln!("error: {err}");
+    if let Err(err) = write_build(&build) {
+        report_generate_error(err, manifest);
         return ExitCode::FAILURE;
     }
 
@@ -829,13 +934,17 @@ fn run_build(
         println!("Contexts: {}", ctx_list.join(", "));
     }
     println!("Validated {} token(s)", output.graph.len());
-    for file in &generated {
+    for file in generated {
         println!("Generated {}", file.path.display());
+    }
+    for note in &build.notes {
+        println!("{note}");
     }
     println!("Build successful · 0 errors · {warnings} warning(s)");
     ExitCode::SUCCESS
 }
 
+#[allow(clippy::too_many_lines)]
 fn run_audit(
     manifest_arg: Option<&Path>,
     contexts: &[String],
@@ -857,7 +966,11 @@ fn run_audit(
         return ExitCode::FAILURE;
     }
 
-    let audit_manifest = build_audit_manifest(&config, &check, &base_dir);
+    let Ok(audit_manifest) =
+        build_audit_manifest(&config, &check, &base_dir).map_err(|err| eprintln!("error: {err}"))
+    else {
+        return ExitCode::FAILURE;
+    };
     let sources = discover_audit_sources(&base_dir, &audit_manifest, include_globs);
 
     let baseline_path = baseline_arg
@@ -1475,22 +1588,24 @@ fn run_docs(manifest: Option<&Path>, contexts: &[String], output_path: &Path) ->
         return ExitCode::FAILURE;
     };
 
-    for diag in &output.diagnostics {
-        eprintln!("{diag}");
-    }
+    print_diagnostics(contexts, &output);
     if output.error_count() > 0 {
+        report_selected_context_failure(contexts, &output);
         eprintln!("Docs aborted · {} error(s)", output.error_count());
         return ExitCode::FAILURE;
     }
 
     let mut multi_snapshots = BTreeMap::new();
     let mut default_ctx_name = String::new();
+    let mut failed_contexts = Vec::new();
+    let mut primary_axis = String::new();
     if contexts.is_empty()
         && let Some(resolver_rel) = &config.project.resolver
         && let Ok(doc) = ResolverDocument::load(&base_dir.join(resolver_rel))
         && let Some((mod_name, modifier)) = doc.modifiers_in_order().first()
         && modifier.contexts.len() > 1
     {
+        primary_axis.clone_from(mod_name);
         default_ctx_name = modifier
             .default
             .clone()
@@ -1499,22 +1614,61 @@ fn run_docs(manifest: Option<&Path>, contexts: &[String], output_path: &Path) ->
         for ctx_name in modifier.contexts.keys() {
             let mut inputs = BTreeMap::new();
             inputs.insert(mod_name.clone(), ctx_name.clone());
-            if let Ok(snap) = check_project(&config, &base_dir, &inputs)
-                && snap.error_count() == 0
-            {
-                multi_snapshots.insert(ctx_name.clone(), (snap.graph, snap.resolved));
-            }
+            // A context that does not resolve would silently vanish from the catalog.
+            let diagnostics: Vec<String> = match check_project(&config, &base_dir, &inputs) {
+                Ok(snap) if snap.error_count() == 0 => {
+                    multi_snapshots.insert(ctx_name.clone(), (snap.graph, snap.resolved));
+                    continue;
+                }
+                Ok(snap) => snap
+                    .diagnostics
+                    .iter()
+                    .filter(|d| d.severity == Severity::Error)
+                    .map(ToString::to_string)
+                    .collect(),
+                Err(err) => vec![err.to_string()],
+            };
+            failed_contexts.push(ContextFailure {
+                varied: inputs,
+                diagnostics,
+                targets: BTreeSet::new(),
+            });
+        }
+        if !failed_contexts.is_empty() {
+            eprintln!("error: {}", ContextFailureReport(failed_contexts));
+            return ExitCode::FAILURE;
         }
     }
 
+    // Snippets come from what the configured targets really emit, so generate them in memory.
+    // Nothing but the catalog itself is written.
+    let ledger = match build_targets(&config, &output, &base_dir) {
+        Ok(built) => built.ledger,
+        Err(err) => {
+            report_generate_error(err, manifest);
+            return ExitCode::FAILURE;
+        }
+    };
+
+    // The catalog is the docs target's page, so it is drawn at that target's root font size.
+    let rem_base = kento_compiler::docs_rem_base(&config);
     let html = if multi_snapshots.len() > 1 {
-        render_multi_context_html_catalog(&config.project.name, &default_ctx_name, &multi_snapshots)
+        render_multi_context_html_catalog_from_ledger(
+            &config.project.name,
+            &primary_axis,
+            &default_ctx_name,
+            &multi_snapshots,
+            &ledger,
+            rem_base,
+        )
     } else {
-        render_html_catalog(
+        render_html_catalog_from_ledger(
             &config.project.name,
             &output.graph,
             &output.resolved,
             &output.active_contexts,
+            &ledger,
+            rem_base,
         )
     };
 
@@ -1590,7 +1744,48 @@ fn run_test(manifest: Option<&Path>, contexts: &[String], format: OutputFormat) 
     }
 }
 
-fn run_import(source: ImportSource, input: &Path, out_dir: &Path) -> ExitCode {
+/// The `--root-key` of an export or import, or the exit code when it is refused, with the
+/// reason printed. It only means something for Tokens Studio, so elsewhere it is not ignored.
+fn parse_root_key(name: Option<&str>, tokens_studio: bool) -> Result<Option<RootKey>, ExitCode> {
+    let Some(name) = name else {
+        return Ok(None);
+    };
+    if !tokens_studio {
+        eprintln!("error: --root-key applies to `tokens-studio` only");
+        return Err(ExitCode::FAILURE);
+    }
+    RootKey::new(name).map(Some).map_err(|err| {
+        eprintln!("error: {err}");
+        ExitCode::FAILURE
+    })
+}
+
+fn run_import(
+    source: ImportSource,
+    input: &Path,
+    out_dir: &Path,
+    options: ImportOptions,
+    root_key: Option<&str>,
+) -> ExitCode {
+    let root_key = match parse_root_key(root_key, matches!(source, ImportSource::TokensStudio)) {
+        Ok(root_key) => root_key,
+        Err(code) => return code,
+    };
+    if options.roles
+        && matches!(
+            source,
+            ImportSource::TokensStudio | ImportSource::StyleDictionary
+        )
+    {
+        // Saying nothing would look as if the flag had been applied.
+        let name = if matches!(source, ImportSource::TokensStudio) {
+            "tokens-studio"
+        } else {
+            "style-dictionary"
+        };
+        eprintln!("error: --roles applies to `css` and `figma` imports only, not `{name}`");
+        return ExitCode::FAILURE;
+    }
     let raw = if input == Path::new("-") {
         use std::io::Read as _;
         let mut buf = String::new();
@@ -1612,9 +1807,9 @@ fn run_import(source: ImportSource, input: &Path, out_dir: &Path) -> ExitCode {
     };
 
     let imported = match source {
-        ImportSource::Figma => import_figma_variables(&raw),
-        ImportSource::TokensStudio => import_tokens_studio(&raw),
-        ImportSource::Css => import_css_variables(&raw),
+        ImportSource::Figma => import_figma_variables_with(&raw, options),
+        ImportSource::TokensStudio => import_tokens_studio_with(&raw, root_key.as_ref()),
+        ImportSource::Css => import_css_variables_with(&raw, options),
         ImportSource::StyleDictionary => import_style_dictionary(&raw),
     };
 
@@ -1640,6 +1835,9 @@ fn run_import(source: ImportSource, input: &Path, out_dir: &Path) -> ExitCode {
         }
     }
 
+    for warning in &imported.warnings {
+        eprintln!("warning: {warning}");
+    }
     println!(
         "Imported {} token(s) across {} set(s) / {} mode(s) into {} ({} files written)",
         imported.token_count,
@@ -1651,6 +1849,7 @@ fn run_import(source: ImportSource, input: &Path, out_dir: &Path) -> ExitCode {
     ExitCode::SUCCESS
 }
 
+#[allow(clippy::too_many_lines)]
 fn run_export(
     target: ExportTarget,
     manifest: Option<&Path>,
@@ -1658,7 +1857,15 @@ fn run_export(
     all_contexts: bool,
     preserve_references: bool,
     output_path: Option<&Path>,
+    root_key: Option<&str>,
 ) -> ExitCode {
+    let root_key = match parse_root_key(root_key, matches!(target, ExportTarget::TokensStudio)) {
+        Ok(root_key) => root_key,
+        Err(code) => return code,
+    };
+    // A root key is there to bring a project back: its references are kept unless the
+    // export is unkeyed, where they are kept only on request, as before.
+    let preserve_references = preserve_references || root_key.is_some();
     let Ok((config, base_dir, output)) = load_and_check(manifest, contexts) else {
         return ExitCode::FAILURE;
     };
@@ -1676,6 +1883,8 @@ fn run_export(
         ExportTarget::TokensStudio => "global".to_owned(),
     };
     let mut modes = BTreeMap::new();
+    let mut mode_graphs = BTreeMap::new();
+    let mut mode_declared = BTreeMap::new();
 
     if all_contexts
         && let Some(resolver_rel) = &config.project.resolver
@@ -1697,6 +1906,10 @@ fn run_export(
                 && ctx_check.error_count() == 0
             {
                 modes.insert(ctx_name.clone(), ctx_check.resolved);
+                mode_graphs.insert(ctx_name.clone(), ctx_check.graph);
+                if let Some(declared) = ctx_check.context_origins.get(mod_name) {
+                    mode_declared.insert(ctx_name.clone(), declared.clone());
+                }
             }
         }
     }
@@ -1705,15 +1918,40 @@ fn run_export(
         modes.insert(default_mode.clone(), output.resolved.clone());
     }
 
-    let (label, payload) = match target {
-        ExportTarget::Figma => (
-            "Figma Variables",
-            export_figma_variables(&output.graph, &default_mode, &modes, preserve_references),
-        ),
-        ExportTarget::TokensStudio => (
-            "Tokens Studio",
-            export_tokens_studio(&output.graph, &default_mode, &modes, preserve_references),
-        ),
+    let studio_options = TokensStudioOptions {
+        preserve_references,
+        root_key,
+        set_graphs: mode_graphs
+            .iter()
+            .map(|(mode, graph)| (mode.clone(), graph))
+            .collect(),
+        set_origins: mode_declared
+            .iter()
+            .map(|(mode, declared)| (mode.clone(), declared))
+            .collect(),
+    };
+    let (label, plugin) = match target {
+        ExportTarget::Figma => ("Figma Variables", "figma"),
+        ExportTarget::TokensStudio => ("Tokens Studio", "tokens-studio"),
+    };
+    // The export runs under an emission ledger like a build target does, so two tokens that
+    // would overwrite each other in the exported document fail here instead.
+    let destination = output_path.unwrap_or_else(|| Path::new("<stdout>"));
+    let exported =
+        kento_compiler::ledger::checked_export("export", plugin, destination, || match target {
+            ExportTarget::Figma => {
+                export_figma_variables(&output.graph, &default_mode, &modes, preserve_references)
+            }
+            ExportTarget::TokensStudio => {
+                export_tokens_studio_with(&output.graph, &default_mode, &modes, &studio_options)
+            }
+        });
+    let payload = match exported {
+        Ok(payload) => payload,
+        Err(report) => {
+            eprintln!("error: {report}");
+            return ExitCode::FAILURE;
+        }
     };
     let rendered = match serde_json::to_string_pretty(&payload) {
         Ok(s) => format!("{s}\n"),

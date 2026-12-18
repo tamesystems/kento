@@ -727,6 +727,11 @@ fn parse_css_color(input: &str) -> Option<ColorValue> {
 
 fn parse_hex_color(hex: &str) -> Option<ColorValue> {
     let bytes = hex.as_bytes();
+    // Only ASCII hex digits: the pairs below are sliced by byte, and `from_str_radix`
+    // would also accept a sign.
+    if !bytes.iter().all(u8::is_ascii_hexdigit) {
+        return None;
+    }
     let (r, g, b, a) = match bytes.len() {
         3 => {
             let r = parse_hex_nibble(bytes[0])? * 17;
@@ -1030,4 +1035,32 @@ fn parse_color_fn(args: &str) -> Option<ColorValue> {
         alpha,
         hex: None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hex_colors_are_ascii_hex_digits_only() {
+        // Six and eight bytes after `#`, with a multibyte character inside: these used to be
+        // sliced in the middle of the character.
+        for text in ["#a色bc", "#a色bcde", "#色色", "#ab色c", "#é1234", "#12é456"] {
+            assert!(ColorValue::parse_css(text).is_none(), "{text}");
+        }
+        // A sign is not a hex digit either.
+        for text in ["#+f+f+f", "#+f+f+f+f", "#-1-1-1", "#12 456"] {
+            assert!(ColorValue::parse_css(text).is_none(), "{text}");
+        }
+        for (text, hex) in [
+            ("#16a34a", "#16a34a"),
+            ("#16A34AFF", "#16a34a"),
+            ("#fff", "#ffffff"),
+        ] {
+            let color = ColorValue::parse_css(text).expect(text);
+            assert_eq!(color.hex.as_deref(), Some(hex), "{text}");
+        }
+        let translucent = ColorValue::parse_css("#00000080").expect("8 digits");
+        assert!((translucent.alpha - 128.0 / 255.0).abs() < 1e-9);
+    }
 }

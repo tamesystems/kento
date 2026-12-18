@@ -4,6 +4,7 @@
 //! `BoxShadow`, `Duration`, `Cubic`) and, when `contexts = true` on a resolver project,
 //! a multi-theme `ThemeExtension<KentoTheme>` with `copyWith` and `lerp`.
 
+use crate::ledger::{self, Emit, Scope};
 use crate::react_native::{dimension_to_dp_with_base, duration_to_ms, to_style_key};
 use kento_color::ColorValue;
 use kento_core::{
@@ -54,6 +55,12 @@ pub fn render_single_context(
 
 /// Renders a multi-context Dart file with invariant `KentoTokens` constants plus a
 /// `ThemeExtension<KentoTheme>` covering all context-varying tokens with `copyWith` & `lerp`.
+///
+/// # Preconditions
+/// Every token of `themes` is also in `base` (the default context). The output declares
+/// tokens from `base`; a token only a theme has is a required `KentoTheme` field that the other themes' instances do not pass, which does not compile. This function cannot
+/// report that: call [`render_multi_context_flutter_checked`], which fails instead, unless the inputs are known to
+/// satisfy it.
 #[must_use]
 pub fn render_multi_context_flutter(
     base: &BTreeMap<TokenPath, ResolvedToken>,
@@ -87,12 +94,45 @@ pub fn render_multi_context_flutter(
                 .get(path)
                 .or_else(|| themes.values().find_map(|m| m.get(path)))?;
             let (ty, _) = dart_type_and_expr(sample, rem_base);
-            Some((path.clone(), dart_ident(path), ty))
+            let ident = dart_ident(path);
+            let field = |context: &str| {
+                ledger::record(path, || {
+                    Emit::new(theme_class(), &ident)
+                        .access(format!(
+                            "Theme.of(context).extension<KentoTheme>()!.{ident}"
+                        ))
+                        .context(context)
+                });
+            };
+            if base.contains_key(path) {
+                field("");
+            } else {
+                for (theme_name, map) in themes {
+                    if map.contains_key(path) {
+                        field(theme_name);
+                    }
+                }
+                // Every field is a required constructor argument, and a theme takes a value
+                // the context lacks from the default context: with none there, that theme's
+                // instance would not compile.
+                if themes.values().any(|map| !map.contains_key(path))
+                    && let Some((theme_name, _)) =
+                        themes.iter().find(|(_, map)| map.contains_key(path))
+                {
+                    ledger::unplaced(path, theme_name, "default `KentoTheme` value");
+                }
+            }
+            Some((path.clone(), ident, ty))
         })
         .collect();
 
     write_theme_extension(&mut buf, &fields, base, themes, rem_base);
     buf
+}
+
+/// The `ThemeExtension` class holding context-varying tokens as instance fields.
+fn theme_class() -> Scope {
+    Scope::file("class KentoTheme")
 }
 
 fn collect_varying_paths(
@@ -133,8 +173,25 @@ fn write_theme_extension(
         let _ = writeln!(buf, "  final {ty} {ident};");
     }
 
+    // Members this class declares itself; a varying token must not take their names.
+    for helper in ["copyWith", "lerp"] {
+        ledger::reserve(|| {
+            (
+                theme_class(),
+                helper.to_owned(),
+                "a generated `KentoTheme` method",
+            )
+        });
+    }
     for (theme_name, map) in themes {
         let instance = dart_theme_ident(theme_name);
+        ledger::reserve_for(theme_name, || {
+            (
+                theme_class(),
+                instance.clone(),
+                "a generated static `KentoTheme` instance",
+            )
+        });
         let _ = writeln!(buf, "\n  static const KentoTheme {instance} = KentoTheme(");
         for (path, ident, _) in fields {
             let token = map.get(path).or_else(|| base.get(path));
@@ -191,6 +248,9 @@ fn write_dart_member(
     }
 
     let ident = dart_ident(path);
+    ledger::record(path, || {
+        Emit::new(Scope::file("class KentoTokens"), &ident).access(format!("KentoTokens.{ident}"))
+    });
     let (ty, expr) = dart_type_and_expr(resolved, rem_base);
     let _ = writeln!(buf, "{modifier}{ty} {ident} = {expr};");
 }
@@ -432,4 +492,19 @@ fn format_dart_double(v: f64) -> String {
     } else {
         format!("{rounded}")
     }
+}
+
+/// [`render_multi_context_flutter`], checked: a token of `themes` that some theme has no
+/// value for (it is missing there and in `base`) is an error instead of Dart that does not
+/// compile.
+///
+/// # Errors
+/// [`CompileError::StrandedTokens`](crate::CompileError::StrandedTokens) listing every such
+/// token; the report's `target` is empty and its contexts are the keys of `themes`.
+pub fn render_multi_context_flutter_checked(
+    base: &BTreeMap<TokenPath, ResolvedToken>,
+    themes: &BTreeMap<String, BTreeMap<TokenPath, ResolvedToken>>,
+    rem_base: f64,
+) -> Result<String, crate::CompileError> {
+    crate::require_placed(|| render_multi_context_flutter(base, themes, rem_base))
 }

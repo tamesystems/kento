@@ -1,0 +1,17 @@
+[project]
+name = "figma-design-system"
+spec = "2025.10"
+resolver = "system.resolver.json"
+
+[targets.css]
+plugin = "css"
+output = "dist/css/tokens.css"
+preserve_references = true
+contexts = true
+
+[targets.typescript]
+plugin = "typescript"
+output = "dist/typescript/tokens.ts"
+
+[validation]
+strict = true

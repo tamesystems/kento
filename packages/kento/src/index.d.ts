@@ -130,6 +130,8 @@ export interface ImportResponse {
   sets_imported: number;
   modes_imported: number;
   files: Record<string, string>;
+  /** What the import left for `kento check` to report, one message each. */
+  warnings: string[];
   error?: string;
 }
 
@@ -227,7 +229,7 @@ export function compileVanillaExtract(
 
 export function exportTokensStudio(
   tokens: string | Record<string, unknown>,
-  options?: { preserveReferences?: boolean },
+  options?: { preserveReferences?: boolean } & TokensStudioRootOptions,
 ): CompileTextResponse;
 
 export function compileLit(
@@ -249,15 +251,37 @@ export function compileUnoCss(
   options?: { preserveReferences?: boolean },
 ): CompileTextResponse;
 
+/**
+ * How an import classifies. `roles` reads names as whole words when they decide a type
+ * (`lightweight` is not a font weight, `zIndex` is a z-index). For Figma it also lets a
+ * variable's scopes decide before its name (effect and paragraph-indent scopes are lengths)
+ * and gives variables linked by aliases one type; scopes that cannot be reconciled make the
+ * import fail (`ok: false`). Off by default.
+ */
+export interface ImportOptions {
+  roles?: boolean;
+}
+
 export function importFigma(
   figmaPayload: string | Record<string, unknown>,
+  options?: ImportOptions,
 ): ImportResponse;
+
+/**
+ * `rootKey` is the child key a Tokens Studio document uses for a group's `$root` token
+ * (`color.blue.$root` as `color.blue.DEFAULT`). An export writes every `$root` token there
+ * and references to match; an import with the same key turns them back.
+ */
+export interface TokensStudioRootOptions {
+  rootKey?: string;
+}
 
 export function importTokensStudio(
   tokensStudioPayload: string | Record<string, unknown>,
+  options?: TokensStudioRootOptions,
 ): ImportResponse;
 
-export function importCss(rawCss: string): ImportResponse;
+export function importCss(rawCss: string, options?: ImportOptions): ImportResponse;
 
 export function importStyleDictionary(
   sdPayload: string | Record<string, unknown>,
@@ -324,6 +348,18 @@ export function buildProject(
   manifestToml: string,
   files: Record<string, string>,
   contexts?: Record<string, string>,
+): ProjectBuildResponse;
+
+/**
+ * Builds one checked interop document. The project's configured targets do not run; the
+ * response's only file is the document.
+ */
+export function exportProject(
+  manifestToml: string,
+  files: Record<string, string>,
+  format: "figma" | "tokens-studio",
+  contexts?: Record<string, string>,
+  options?: TokensStudioRootOptions,
 ): ProjectBuildResponse;
 
 export function inspectProjectToken(
@@ -549,6 +585,15 @@ export function loadProjectFromDisk(manifestPath?: string | null): {
   files: Record<string, string>;
   baseDir: string;
 };
+
+/**
+ * Writes build outputs to disk. Throws, before writing any contents, when two outputs are one
+ * file on disk or an output path is not a regular file.
+ */
+export function writeOutputs(
+  baseDir: string,
+  files: { path: string; contents: string }[],
+): string[];
 
 export function checkBuild(
   manifestOrOptions?:

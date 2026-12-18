@@ -7,15 +7,16 @@ pub use document::{
     resolve_document_file, resolve_document_in_memory, resolve_document_str,
 };
 
+use kento_core::role::{self, RoleFacts};
 use kento_core::token::{TokenPathError, parse_inline_ref};
 use kento_core::{
-    Diagnostic, DiagnosticCode, TokenDeprecation, TokenGraph, TokenNode, TokenPath, TokenType,
-    TokenValue, TypedValue,
+    Diagnostic, DiagnosticCode, RoleSource, TokenDeprecation, TokenGraph, TokenNode, TokenPath,
+    TokenRole, TokenType, TokenValue, TypedValue,
 };
 use kento_parser::{is_valid_json_pointer, validate_typed_value, validate_typed_value_lenient};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::PathBuf;
 
 /// A fully resolved token with its concrete JSON value, validated [`TypedValue`],
@@ -38,6 +39,16 @@ pub struct ResolvedToken {
     pub source: Option<PathBuf>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub extensions: BTreeMap<String, Value>,
+    /// What the token is for (see [`kento_core::role`]). Set by the resolver and not part of
+    /// the serialized form: a deserialized token is [`TokenRole::Unknown`].
+    #[serde(skip)]
+    pub role: TokenRole,
+    /// Which precedence step produced [`Self::role`].
+    #[serde(skip)]
+    pub role_source: RoleSource,
+    /// Keys of [`Self::extensions`] that came from an alias target, not from the token itself.
+    #[serde(skip)]
+    pub inherited_extensions: BTreeSet<String>,
 }
 
 /// Result of resolving an entire [`TokenGraph`].
@@ -121,11 +132,21 @@ pub fn resolve_graph(graph: &TokenGraph, strict_types: bool) -> ResolutionResult
             None
         };
 
+        // From each token's own metadata, before alias targets' extensions are merged in.
+        let (role, role_source) = token_role(graph, node, effective_type, &resolved_val);
+        result
+            .diagnostics
+            .extend(explicit_role_diagnostic(node, effective_type, strict_types));
+
         let mut extensions = node.extensions.clone();
+        let mut inherited_extensions = BTreeSet::new();
         for alias_target in &alias_chain {
             if let Some(target_node) = graph.get(alias_target) {
                 for (k, v) in &target_node.extensions {
-                    extensions.entry(k.clone()).or_insert_with(|| v.clone());
+                    if !extensions.contains_key(k) {
+                        extensions.insert(k.clone(), v.clone());
+                        inherited_extensions.insert(k.clone());
+                    }
                 }
             }
         }
@@ -142,11 +163,72 @@ pub fn resolve_graph(graph: &TokenGraph, strict_types: bool) -> ResolutionResult
                 deprecated: node.deprecated.clone(),
                 source: node.source.clone(),
                 extensions,
+                role,
+                role_source,
+                inherited_extensions,
             },
         );
     }
 
     result
+}
+
+/// The diagnostic for an `$extensions["org.kento.role"]` that is not a role, or not one a
+/// token of this type can have.
+fn explicit_role_diagnostic(
+    node: &TokenNode,
+    token_type: Option<TokenType>,
+    strict_types: bool,
+) -> Option<Diagnostic> {
+    let message = role::explicit_role(&node.extensions, token_type)?.err()?;
+    let message = format!("token '{}': {message}", node.path);
+    let mut diag = if strict_types {
+        Diagnostic::error(DiagnosticCode::InvalidValue, message)
+    } else {
+        Diagnostic::warning(DiagnosticCode::InvalidValue, message)
+    }
+    .with_token_path(node.path.as_str());
+    if let Some(src) = &node.source {
+        diag = diag.with_source(src);
+    }
+    if let Some(span) = node.span {
+        diag = diag.with_span(span);
+    }
+    Some(diag)
+}
+
+/// Classifies `node` (see [`kento_core::role::classify`]). A whole-token alias that names no
+/// role itself takes the role of the token it points at, classified the same way.
+fn token_role(
+    graph: &TokenGraph,
+    node: &TokenNode,
+    token_type: Option<TokenType>,
+    value: &Value,
+) -> (TokenRole, RoleSource) {
+    let number = matches!(token_type, Some(TokenType::Number) | None)
+        .then(|| value.as_f64())
+        .flatten();
+    let mut chain = vec![node];
+    while let TokenValue::Alias(target) = &chain[chain.len() - 1].value
+        && chain.len() <= MAX_RESOLUTION_DEPTH
+        && let Some(next) = graph.get(target)
+    {
+        chain.push(next);
+    }
+    let mut inherited = None;
+    let mut found = (TokenRole::Unknown, RoleSource::Fallback);
+    for link in chain.iter().rev() {
+        let facts = RoleFacts {
+            path: link.path.as_str(),
+            token_type,
+            extensions: &link.extensions,
+            number,
+        };
+        found = role::classify(&facts, inherited);
+        // An explicit `unknown` on the target is not inherited as a purpose either way.
+        inherited = Some(found.0);
+    }
+    found
 }
 
 const MAX_RESOLUTION_DEPTH: usize = 256;

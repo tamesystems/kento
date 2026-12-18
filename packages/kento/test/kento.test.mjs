@@ -1,6 +1,16 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import {
+  existsSync,
+  linkSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import test from "node:test";
@@ -33,6 +43,7 @@ import {
   compositeColor,
   diffDocuments,
   exportAuditManifest,
+  exportProject,
   exportFigma,
   exportTokensStudio,
   fixDocument,
@@ -208,6 +219,31 @@ test("browser/Figma single-file WASM API compiles CSS, TypeScript, React Native,
   });
   assert.equal(importedTs.ok, true);
   assert.equal(importedTs.token_count, 2);
+  assert.deepEqual(importedTs.warnings, []);
+
+  // One typography shared by two themes that need different multiples of its font size:
+  // not converted, nothing generated, and said so.
+  const sharedBody = {
+    type: "typography",
+    value: { fontFamily: "Inter", fontSize: "16px", fontWeight: "400", lineHeight: "{lh}" },
+  };
+  const disagreeing = importTokensStudio({
+    $themes: [
+      { name: "light", selectedTokenSets: { light: "enabled", common: "enabled" } },
+      { name: "dark", selectedTokenSets: { dark: "enabled", common: "enabled" } },
+    ],
+    common: { body: sharedBody },
+    light: { lh: { type: "lineHeights", value: 24 } },
+    dark: { lh: { type: "lineHeights", value: 20 } },
+  });
+  assert.equal(disagreeing.ok, true, disagreeing.error);
+  assert.equal(disagreeing.warnings.length, 1);
+  assert.match(disagreeing.warnings[0], /typography 'body'.*1\.5 in light; 1\.25 in dark/);
+  assert.deepEqual(Object.keys(JSON.parse(disagreeing.files["tokens/common.tokens.json"])), ["body"]);
+  assert.equal(
+    JSON.parse(disagreeing.files["tokens/common.tokens.json"]).body.$value.lineHeight,
+    "{lh}px",
+  );
 
   const diffMd = renderDiffMarkdown("v1", "v2", diff);
   assert.match(diffMd, /### Kento Design Token Diff/);
@@ -316,12 +352,108 @@ test("npx kento CLI runs check, inspect, diff, lint, format --check, and init + 
   );
   assert.match(figmaExportOut, /variableCollections/);
 
-  const tsExportOut = execFileSync(
-    process.execPath,
-    [cliBin, "export", "tokens-studio", "--manifest", exampleManifest],
-    { encoding: "utf8" },
+  // The example has `color.blue.$root` beside `color.blue.500`, and a Tokens Studio token
+  // cannot also be a group: the plain export fails, and says what to do about it.
+  const tsExportArgs = [cliBin, "export", "tokens-studio", "--manifest", exampleManifest];
+  const tsExportFailed = spawnSync(process.execPath, tsExportArgs, { encoding: "utf8" });
+  assert.notEqual(tsExportFailed.status, 0, tsExportFailed.stdout);
+  assert.equal(tsExportFailed.stdout, "");
+  assert.match(
+    tsExportFailed.stderr,
+    /'color\.blue\.\$root' and 'color\.blue\.\d+' collide at nested key 'color\.blue'/,
   );
-  assert.match(tsExportOut, /tokenSetOrder/);
+  assert.match(tsExportFailed.stderr, /--root-key DEFAULT/);
+  assert.doesNotMatch(tsExportFailed.stderr, /__kento_export\]/);
+
+  // With a root key the `$root` token is written as a child of its group, and importing
+  // with the same key gives the project's tokens back.
+  const rootKeyDir = mkdtempSync(join(tmpdir(), "kento-npm-root-key-"));
+  try {
+    const tsExportOut = execFileSync(process.execPath, [...tsExportArgs, "--root-key", "DEFAULT"], {
+      encoding: "utf8",
+    });
+    assert.match(tsExportOut, /tokenSetOrder/);
+    const studio = JSON.parse(tsExportOut);
+    const [defaultSet] = studio.$metadata.tokenSetOrder;
+    assert.deepEqual(Object.keys(studio[defaultSet].color.blue).sort(), ["500", "600", "DEFAULT"]);
+    assert.doesNotMatch(tsExportOut, /\$root/);
+
+    const studioFile = join(rootKeyDir, "studio.json");
+    writeFileSync(studioFile, tsExportOut);
+    const backDir = join(rootKeyDir, "back");
+    execFileSync(
+      process.execPath,
+      [cliBin, "import", "tokens-studio", studioFile, "--root-key", "DEFAULT", "--out", backDir],
+      { encoding: "utf8" },
+    );
+    const back = JSON.parse(
+      readFileSync(join(backDir, "tokens", `${defaultSet}.tokens.json`), "utf8"),
+    );
+    assert.deepEqual(Object.keys(back.color.blue).filter((k) => !k.startsWith("$") || k === "$root").sort(), [
+      "$root",
+      "500",
+      "600",
+    ]);
+    for (const key of ["$root", "500", "600"]) {
+      assert.ok("$value" in back.color.blue[key], `color.blue.${key}`);
+    }
+    assert.doesNotMatch(JSON.stringify(back), /DEFAULT/);
+
+    // The same through the API; without the key the import keeps the name it finds.
+    // (The text, not the parsed object: JSON.stringify writes `0.0` as `0`.)
+    const viaApi = importTokensStudio(tsExportOut, { rootKey: "DEFAULT" });
+    assert.equal(viaApi.ok, true, viaApi.error);
+    assert.equal(
+      viaApi.files[`tokens/${defaultSet}.tokens.json`],
+      readFileSync(join(backDir, "tokens", `${defaultSet}.tokens.json`), "utf8"),
+    );
+    const unkeyed = importTokensStudio(studio);
+    assert.equal(unkeyed.ok, true, unkeyed.error);
+    assert.ok("DEFAULT" in JSON.parse(unkeyed.files[`tokens/${defaultSet}.tokens.json`]).color.blue);
+
+    // The key needs a name, and a flag is not one: refused before anything is read or
+    // written, as the native CLI refuses it.
+    const missingDir = join(rootKeyDir, "missing");
+    for (const args of [
+        [...tsExportArgs, "--root-key"],
+        [...tsExportArgs, "--root-key", "-o", join(rootKeyDir, "missing.json")],
+        [cliBin, "import", "tokens-studio", studioFile, "--out", missingDir, "--root-key"],
+        [cliBin, "import", "tokens-studio", studioFile, "--root-key", "--out", missingDir],
+        [cliBin, "import", "tokens-studio", join(rootKeyDir, "no-such-file.json"), "--root-key"],
+    ]) {
+      const refused = spawnSync(process.execPath, args, { encoding: "utf8" });
+      assert.equal(refused.status, 2, args.join(" ") + refused.stderr);
+      assert.equal(refused.stdout, "");
+      assert.match(refused.stderr, /a value is required for '--root-key <NAME>'/);
+    }
+    assert.equal(existsSync(missingDir), false);
+    assert.equal(existsSync(join(rootKeyDir, "missing.json")), false);
+
+    // The single-file export takes the key too.
+    const oneFile = { a: { $type: "number", $root: { $value: 1 }, b: { $value: "{a.$root}" } } };
+    const oneFilePlain = exportTokensStudio(oneFile);
+    assert.equal(oneFilePlain.ok, false);
+    assert.match(JSON.stringify(oneFilePlain.diagnostics), /--root-key DEFAULT/);
+    const oneFileKeyed = exportTokensStudio(oneFile, { rootKey: "DEFAULT" });
+    assert.equal(oneFileKeyed.ok, true, JSON.stringify(oneFileKeyed.diagnostics));
+    const oneFileDoc = JSON.parse(oneFileKeyed.output);
+    assert.equal(oneFileDoc.global.a.DEFAULT.value, 1);
+    assert.equal(oneFileDoc.global.a.b.value, "{a.DEFAULT}");
+    assert.equal(exportTokensStudio(oneFile, { rootKey: "type" }).ok, false);
+
+    // A name the format keeps for itself, and a format with no use for the key.
+    for (const args of [
+      [...tsExportArgs, "--root-key", "value"],
+      [cliBin, "export", "figma", "--manifest", exampleManifest, "--root-key", "DEFAULT"],
+      [cliBin, "import", "figma", studioFile, "--root-key", "DEFAULT", "--out", backDir],
+    ]) {
+      const refused = spawnSync(process.execPath, args, { encoding: "utf8" });
+      assert.notEqual(refused.status, 0, args.join(" "));
+      assert.match(refused.stderr, /root[ -]key/, args.join(" "));
+    }
+  } finally {
+    rmSync(rootKeyDir, { recursive: true, force: true });
+  }
 
   // Test `kento init` + `kento build` inside an isolated temp directory.
   const tmpDir = mkdtempSync(join(tmpdir(), "kento-npm-cli-"));
@@ -902,5 +1034,411 @@ allow_z_index = [-1, 0, 1]
     assert.equal(parsedPass.suppressed_by_baseline, 1);
   } finally {
     rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("kento build refuses outputs that are one file on disk, before writing contents", () => {
+  const root = mkdtempSync(join(tmpdir(), "kento-npm-identity-"));
+  const project = (name, first, second) => {
+    const dir = join(root, name);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(
+      join(dir, "base.tokens.json"),
+      JSON.stringify({ a: { $type: "number", $value: 1 } }),
+    );
+    writeFileSync(
+      join(dir, "system.resolver.json"),
+      JSON.stringify({
+        version: "2025.10",
+        name: "identity",
+        sets: { base: { sources: [{ $ref: "base.tokens.json" }] } },
+        resolutionOrder: [{ $ref: "#/sets/base" }],
+      }),
+    );
+    writeFileSync(
+      join(dir, "kento.toml"),
+      `[project]\nname = "identity"\nresolver = "system.resolver.json"\n` +
+        `\n[targets.css]\nplugin = "css"\noutput = "${first}"\n` +
+        `\n[targets.tailwind]\nplugin = "tailwind"\noutput = "${second}"\n`,
+    );
+    return dir;
+  };
+  const build = (dir) =>
+    spawnSync(process.execPath, [cliBin, "build"], { cwd: dir, encoding: "utf8" });
+  const refused = (res) => {
+    assert.equal(res.status, 1, res.stdout + res.stderr);
+    assert.match(res.stderr, /no files were written/);
+    assert.doesNotMatch(res.stdout, /Generated/);
+  };
+
+  try {
+    // Codex's `nodeparent`: `<project>/out -> ../out`, so `out/a` and `../out/a` are one file.
+    // The virtual build keeps them apart; the filesystem does not.
+    const parent = project("nodeparent", "out/a", "../out/a");
+    mkdirSync(join(root, "out"));
+    symlinkSync("../out", join(parent, "out"));
+    refused(build(parent));
+    assert.deepEqual(readdirSync(join(root, "out")), [], "placeholder left behind");
+
+    // `out/a` and `out/A`: whatever this volume does with a real pair of files.
+    const probe = join(root, "probe");
+    mkdirSync(probe);
+    writeFileSync(join(probe, "a"), "lower");
+    writeFileSync(join(probe, "A"), "upper");
+    const foldsCase = readdirSync(probe).length === 1;
+    const cased = project("nodecase", "out/a", "out/A");
+    const res = build(cased);
+    if (foldsCase) {
+      refused(res);
+      assert.deepEqual(readdirSync(join(cased, "out")), []);
+    } else {
+      assert.equal(res.status, 0, res.stderr);
+      assert.equal(readdirSync(join(cased, "out")).length, 2);
+    }
+
+    // Existing hard links: refused, and the hand-written contents survive.
+    const hard = project("nodehard", "out/a", "out/b");
+    mkdirSync(join(hard, "out"));
+    writeFileSync(join(hard, "out/a"), "by hand");
+    linkSync(join(hard, "out/a"), join(hard, "out/b"));
+    refused(build(hard));
+    assert.equal(readFileSync(join(hard, "out/a"), "utf8"), "by hand");
+
+    // A directory in the way is refused without leaving the first output's placeholder.
+    const special = project("nodespecial", "out/a", "out/taken");
+    mkdirSync(join(special, "out/taken"), { recursive: true });
+    const blocked = build(special);
+    assert.equal(blocked.status, 1);
+    assert.match(blocked.stderr, /not a regular file/);
+    assert.ok(!existsSync(join(special, "out/a")));
+
+    // Distinct outputs are written, replacing existing contents in full.
+    const fine = project("nodefine", "out/a", "out/b");
+    mkdirSync(join(fine, "out"));
+    writeFileSync(join(fine, "out/a"), "x".repeat(10_000));
+    const ok = build(fine);
+    assert.equal(ok.status, 0, ok.stderr);
+    assert.match(readFileSync(join(fine, "out/a"), "utf8"), /^(?!x)[^]*--a/);
+    assert.match(readFileSync(join(fine, "out/b"), "utf8"), /--/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("build and build --check never read special files, and --check sees outputs that are one file", () => {
+  const root = mkdtempSync(join(tmpdir(), "kento-npm-special-"));
+  const project = (name) => {
+    const dir = join(root, name);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(
+      join(dir, "base.tokens.json"),
+      JSON.stringify({ a: { $type: "number", $value: 1 } }),
+    );
+    writeFileSync(
+      join(dir, "system.resolver.json"),
+      JSON.stringify({
+        version: "2025.10",
+        name: "special",
+        sets: { base: { sources: [{ $ref: "base.tokens.json" }] } },
+        resolutionOrder: [{ $ref: "#/sets/base" }],
+      }),
+    );
+    writeFileSync(
+      join(dir, "kento.toml"),
+      `[project]\nname = "special"\nresolver = "system.resolver.json"\n` +
+        `\n[targets.one]\nplugin = "css"\noutput = "out/a"\n` +
+        `\n[targets.two]\nplugin = "css"\noutput = "out/b"\n`,
+    );
+    return dir;
+  };
+  // A hang is the bug: every command gets a deadline.
+  const run = (dir, ...args) =>
+    spawnSync(process.execPath, [cliBin, ...args], { cwd: dir, encoding: "utf8", timeout: 20_000 });
+  const finished = (res) => {
+    assert.equal(res.error, undefined, `timed out: ${res.error}`);
+    return res;
+  };
+  const fifo = (path) => {
+    if (process.platform === "win32") return false;
+    return spawnSync("mkfifo", [path]).status === 0;
+  };
+
+  try {
+    // A FIFO named like a token source is skipped by discovery instead of being read.
+    const discovery = project("discovery");
+    mkdirSync(join(discovery, "stray"));
+    if (fifo(join(discovery, "stray/pipe.json"))) {
+      const built = finished(run(discovery, "build"));
+      assert.equal(built.status, 0, built.stderr);
+      assert.match(readFileSync(join(discovery, "out/a"), "utf8"), /--a: 1/);
+    }
+
+    // A FIFO where an output belongs: `--check` reports it without opening it.
+    const output = project("output");
+    assert.equal(finished(run(output, "build")).status, 0);
+    assert.equal(finished(run(output, "build", "--check")).status, 0);
+    rmSync(join(output, "out/b"));
+    if (fifo(join(output, "out/b"))) {
+      const checked = finished(run(output, "build", "--check"));
+      assert.equal(checked.status, 1, checked.stdout + checked.stderr);
+      assert.match(checked.stderr, /out\/b' exists and is not a regular file/);
+      const api = checkBuild({ cwd: output });
+      assert.equal(api.ok, false);
+    }
+
+    // Two existing outputs that are one file (here a hard link; `out/a` + `out/A` on a
+    // case-folding volume is the same thing): the bytes match, so only identity can tell.
+    const alias = project("alias");
+    assert.equal(finished(run(alias, "build")).status, 0);
+    assert.equal(checkBuild({ cwd: alias }).ok, true);
+    rmSync(join(alias, "out/b"));
+    linkSync(join(alias, "out/a"), join(alias, "out/b"));
+    const before = readFileSync(join(alias, "out/a"), "utf8");
+    const report = checkBuild({ cwd: alias });
+    assert.equal(report.ok, false);
+    assert.match(
+      report.diagnostics.map((d) => d.message).join("\n"),
+      /'out\/a' and 'out\/b' are one file on disk/,
+    );
+    const cli = finished(run(alias, "build", "--check"));
+    assert.equal(cli.status, 1);
+    assert.match(cli.stderr, /are one file on disk/);
+    // Read-only: nothing changed, and the build agrees that it would refuse.
+    assert.equal(readFileSync(join(alias, "out/a"), "utf8"), before);
+    assert.deepEqual(readdirSync(join(alias, "out")).sort(), ["a", "b"]);
+    assert.equal(finished(run(alias, "build")).status, 1);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("kento export fails, and writes nothing, when the export would lose tokens", () => {
+  const root = mkdtempSync(join(tmpdir(), "kento-npm-export-"));
+  const number = (value) => ({ $type: "number", $value: value });
+  const project = (name, base, dark, extraToml = "") => {
+    const dir = join(root, name);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "base.tokens.json"), JSON.stringify(base));
+    writeFileSync(join(dir, "dark.tokens.json"), JSON.stringify(dark));
+    writeFileSync(
+      join(dir, "system.resolver.json"),
+      JSON.stringify({
+        version: "2025.10",
+        name,
+        sets: { base: { sources: [{ $ref: "base.tokens.json" }] } },
+        modifiers: {
+          theme: { default: "light", contexts: { light: [], dark: [{ $ref: "dark.tokens.json" }] } },
+        },
+        resolutionOrder: [{ $ref: "#/sets/base" }, { $ref: "#/modifiers/theme" }],
+      }),
+    );
+    writeFileSync(
+      join(dir, "kento.toml"),
+      `[project]\nname = "${name}"\nresolver = "system.resolver.json"\n\n[validation]\nstrict = false\n${extraToml}`,
+    );
+    return dir;
+  };
+  const cliBin = resolve(dirname(fileURLToPath(import.meta.url)), "../bin/kento.mjs");
+  const run = (cwd, ...args) =>
+    spawnSync(process.execPath, [cliBin, ...args], { cwd, encoding: "utf8", timeout: 20_000 });
+  try {
+    // The default context is empty; only `dark` has the token that is also a group. The old
+    // command printed the collision, exported the (empty) default context alone and exited 0.
+    const lossy = project("lossy", {}, { a: { $root: number(1), child: number(2) } });
+    for (const args of [["-o", "out/studio.json"], []]) {
+      const failed = run(lossy, "export", "tokens-studio", ...args);
+      assert.equal(failed.status, 1, failed.stdout + failed.stderr);
+      assert.match(failed.stderr, /'a\.\$root' and 'a\.child' collide at nested key 'a'/);
+      assert.match(failed.stderr, /failed to export Tokens Studio; nothing was written/);
+      assert.equal(failed.stdout, "");
+      assert.equal(existsSync(join(lossy, "out")), false);
+    }
+
+    // Figma: `a/b` and `a.b` are one variable name.
+    const figma = project("figma", { "a/b": number(1), a: { b: number(2) } }, {});
+    const failed = run(figma, "export", "figma", "-o", "out/figma.json");
+    assert.equal(failed.status, 1, failed.stdout + failed.stderr);
+    assert.match(failed.stderr, /failed to export Figma Variables; nothing was written/);
+    assert.equal(existsSync(join(figma, "out")), false);
+
+    // A valid project exports every context, and a broken configured target is not in the way:
+    // the export is its own target (these two CSS targets are one output file).
+    const twoCss =
+      '\n[targets.one]\nplugin = "css"\noutput = "out/t.css"\n\n[targets.two]\nplugin = "css"\noutput = "out/t.css"\n';
+    const fine = project("fine", { a: number(1) }, { a: number(2) }, twoCss);
+    assert.equal(run(fine, "build").status, 1);
+    const exported = run(fine, "export", "tokens-studio");
+    assert.equal(exported.status, 0, exported.stderr);
+    const doc = JSON.parse(exported.stdout);
+    assert.deepEqual(doc.$metadata.tokenSetOrder, ["light", "dark"]);
+    assert.equal(doc.light.a.value, 1);
+    assert.equal(doc.dark.a.value, 2);
+
+    // The configured targets are replaced after the manifest is parsed, however their
+    // tables are spelled. A quoted table used to survive, and its CSS file, whose name ends
+    // like the export's, was printed as the Figma document.
+    const quoted =
+      '\n["targets"."0"]\nplugin = "css"\noutput = "custom-figma-variables.json"\n' +
+      '\n[targets.gone]\nplugin = "no-such-plugin"\noutput = "out/gone.txt"\n';
+    const shadowed = project("quoted", { a: number(1) }, { a: number(2) }, quoted);
+    const figmaOut = run(shadowed, "export", "figma");
+    assert.equal(figmaOut.status, 0, figmaOut.stderr);
+    assert.ok(JSON.parse(figmaOut.stdout).meta.variableCollections, figmaOut.stdout.slice(0, 200));
+    assert.doesNotMatch(figmaOut.stdout, /:root|--a/);
+    const studioOut = run(shadowed, "export", "tokens-studio", "-o", "out/studio.json");
+    assert.equal(studioOut.status, 0, studioOut.stderr);
+    assert.deepEqual(readdirSync(join(shadowed, "out")), ["studio.json"]);
+    assert.equal(JSON.parse(readFileSync(join(shadowed, "out/studio.json"), "utf8")).dark.a.value, 2);
+
+    // The library entry point returns the document as its only file.
+    const viaApi = exportProject(
+      readFileSync(join(shadowed, "kento.toml"), "utf8"),
+      {
+        "system.resolver.json": readFileSync(join(shadowed, "system.resolver.json"), "utf8"),
+        "base.tokens.json": readFileSync(join(shadowed, "base.tokens.json"), "utf8"),
+        "dark.tokens.json": readFileSync(join(shadowed, "dark.tokens.json"), "utf8"),
+      },
+      "figma",
+    );
+    assert.equal(viaApi.ok, true, JSON.stringify(viaApi.diagnostics));
+    assert.deepEqual(
+      viaApi.files.map((f) => f.path),
+      ["__kento_export.json"],
+    );
+    assert.equal(exportProject("", {}, "css").ok, false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("import reads names as words only with roles, in the API and the CLI", () => {
+  const typesOf = (imported) => {
+    assert.equal(imported.ok, true, imported.error);
+    const types = {};
+    const walk = (node, path) => {
+      if (node && typeof node === "object" && "$value" in node) {
+        types[path.join(".")] = node.$type;
+      } else if (node && typeof node === "object") {
+        for (const [key, child] of Object.entries(node)) walk(child, [...path, key]);
+      }
+    };
+    for (const [file, body] of Object.entries(imported.files)) {
+      if (file.endsWith(".tokens.json")) walk(JSON.parse(body), []);
+    }
+    return types;
+  };
+
+  const css =
+    ':root {\n  --lightweight-panel: 400;\n  --font-weight-bold: 700;\n  --zIndex-modal: 0;\n' +
+    '  --fontFamily-base: "Inter", sans-serif;\n}\n';
+  const atHead = {
+    "lightweight.panel": "fontWeight",
+    "font.weight.bold": "fontWeight",
+    "zIndex.modal": "dimension",
+  };
+  assert.deepEqual(typesOf(importCss(css)), atHead);
+  assert.deepEqual(typesOf(importCss(css, {})), atHead);
+  assert.deepEqual(typesOf(importCss(css, { roles: false })), atHead);
+  assert.deepEqual(typesOf(importCss(css, { roles: true })), {
+    "lightweight.panel": "number",
+    "font.weight.bold": "fontWeight",
+    "zIndex.modal": "number",
+    "fontFamily.base": "fontFamily",
+  });
+  // Without the option the files are the same bytes, not just the same types.
+  assert.deepEqual(importCss(css, { roles: false }), importCss(css));
+
+  const variable = (name, scopes) => ({
+    id: name,
+    name,
+    variableCollectionId: "c",
+    resolvedType: "FLOAT",
+    valuesByMode: { m: 8 },
+    scopes,
+  });
+  const figma = {
+    meta: {
+      variableCollections: {
+        c: {
+          id: "c",
+          name: "Tokens",
+          defaultModeId: "m",
+          modes: [{ modeId: "m", name: "Default" }],
+          variableIds: ["bandwidth", "soft", "gap"],
+        },
+      },
+      variables: {
+        bandwidth: variable("bandwidth", []),
+        soft: variable("soft", ["EFFECT_FLOAT"]),
+        gap: variable("gap", []),
+      },
+    },
+  };
+  assert.deepEqual(typesOf(importFigma(figma)), {
+    bandwidth: "dimension",
+    soft: "number",
+    gap: "dimension",
+  });
+  assert.deepEqual(typesOf(importFigma(figma, { roles: true })), {
+    bandwidth: "number",
+    soft: "dimension",
+    gap: "dimension",
+  });
+  assert.deepEqual(importFigma(figma, { roles: false }), importFigma(figma));
+
+  // Variables linked by an alias get one type, and scopes that cannot share one fail.
+  const linked = (baseScopes, aliasScopes) => ({
+    meta: {
+      variableCollections: figma.meta.variableCollections,
+      variables: {
+        base: variable("base", baseScopes),
+        blur: {
+          ...variable("blur", aliasScopes),
+          valuesByMode: { m: { type: "VARIABLE_ALIAS", id: "base" } },
+        },
+      },
+    },
+  });
+  assert.deepEqual(typesOf(importFigma(linked([], ["EFFECT_FLOAT"]))), {
+    base: "number",
+    blur: "number",
+  });
+  assert.deepEqual(typesOf(importFigma(linked([], ["EFFECT_FLOAT"]), { roles: true })), {
+    base: "dimension",
+    blur: "dimension",
+  });
+  const conflict = importFigma(linked(["OPACITY"], ["GAP"]), { roles: true });
+  assert.equal(conflict.ok, false);
+  assert.match(conflict.error, /'blur' and 'base' are linked by an alias/);
+  assert.equal(importFigma(linked(["OPACITY"], ["GAP"])).ok, true);
+
+  const root = mkdtempSync(join(tmpdir(), "kento-npm-import-roles-"));
+  try {
+    writeFileSync(join(root, "in.css"), css);
+    const read = (dir) =>
+      JSON.parse(readFileSync(join(root, dir, "tokens", "primitives.tokens.json"), "utf8"));
+    execFileSync(process.execPath, [cliBin, "import", "css", "in.css", "--out", "plain"], {
+      cwd: root,
+    });
+    execFileSync(process.execPath, [cliBin, "import", "css", "in.css", "--out", "roles", "--roles"], {
+      cwd: root,
+    });
+    assert.equal(read("plain").lightweight.panel.$type, "fontWeight");
+    assert.equal(read("roles").lightweight.panel.$type, "number");
+    assert.equal(read("roles").fontFamily.base.$type, "fontFamily");
+
+    writeFileSync(join(root, "in.json"), "{}");
+    for (const source of ["tokens-studio", "style-dictionary"]) {
+      const refused = spawnSync(
+        process.execPath,
+        [cliBin, "import", source, "in.json", "--out", "refused", "--roles"],
+        { cwd: root, encoding: "utf8" },
+      );
+      assert.equal(refused.status, 1, source);
+      assert.match(refused.stderr, /--roles applies to `css` and `figma` imports only/);
+      assert.equal(existsSync(join(root, "refused")), false);
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
   }
 });

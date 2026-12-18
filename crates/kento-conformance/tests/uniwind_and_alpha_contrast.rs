@@ -545,34 +545,165 @@ fn tear_porter_duff_composite_over_algebraic_laws() {
     .check();
 }
 
+/// What holds for the contrast of a translucent foreground over an opaque background.
+///
+/// Compositing mixes the *encoded* sRGB channels, as CSS does, and luminance is a convex
+/// function of an encoded channel. So the luminance of the mix is convex in alpha: it never
+/// exceeds the larger of the two end luminances, but it can dip below both of them. Blue at
+/// half alpha over a dark green is darker than either colour, and so contrasts *more* with the
+/// green than opaque blue does. Contrast is therefore not monotonic in alpha in general.
+///
+/// It is monotonic when every channel moves the same way, that is when the foreground is
+/// channel-wise at or above the background, or channel-wise at or below it.
+///
+/// Convexity is a property of the ideal transfer function. The one in the sRGB standard, which
+/// the code implements, is two branches that do not quite meet: at an encoded 0.04045 the
+/// power branch sits [`transfer_jump`] (about 2.3e-9) above the linear one. Lowering the power
+/// branch by that step gives a continuous convex function, and the real one lies between it
+/// and it plus the step. Luminance weights sum to one, so real luminance lies within one step
+/// above the convex reference: a mix can exceed the lighter end by at most that step, and
+/// (the ratio divides by at least 0.05) out-contrast the opaque foreground by at most twenty
+/// times it without being darker than both ends. Both branches rise and the step is upward,
+/// so the transfer function stays monotonic and the ordered-pair law needs no such allowance.
+fn alpha_contrast_laws(
+    (r1, g1, b1, a_raw_1): (f64, f64, f64, f64),
+    (r2, g2, b2, a_raw_2): (f64, f64, f64, f64),
+) -> Result<(), String> {
+    let check = |ok: bool, what: &str| if ok { Ok(()) } else { Err(what.to_owned()) };
+    let (a_lo, a_hi) = if a_raw_1 <= a_raw_2 {
+        (a_raw_1, a_raw_2)
+    } else {
+        (a_raw_2, a_raw_1)
+    };
+    let bg = srgb(r2, g2, b2, 1.0);
+    let at = |alpha: f64| srgb(r1, g1, b1, alpha);
+    let ratio = |alpha: f64| at(alpha).contrast_ratio_over(&bg).unwrap();
+    let luminance = |alpha: f64| {
+        at(alpha)
+            .composite_over(&bg)
+            .unwrap()
+            .relative_luminance()
+            .unwrap()
+    };
+
+    let (r_zero, r_lo, r_hi, r_full) = (ratio(0.0), ratio(a_lo), ratio(a_hi), ratio(1.0));
+    check((r_zero - 1.0).abs() < 1e-9, "alpha 0 is not ratio 1")?;
+    check((1.0..=21.0).contains(&r_lo), "ratio out of bounds")?;
+    check((1.0..=21.0).contains(&r_hi), "ratio out of bounds")?;
+
+    // Convexity: a mix is never lighter than the lighter end, up to the transfer step.
+    let step = transfer_jump();
+    let brightest = luminance(0.0).max(luminance(1.0));
+    check(
+        luminance(a_lo) <= brightest + step + 1e-12,
+        "mix lighter than both",
+    )?;
+    check(
+        luminance(a_hi) <= brightest + step + 1e-12,
+        "mix lighter than both",
+    )?;
+    // Hence the mix can only out-contrast the opaque foreground by being darker than it.
+    for (alpha, mixed) in [(a_lo, r_lo), (a_hi, r_hi)] {
+        check(
+            mixed <= r_full + step / 0.05 + 1e-12
+                || luminance(alpha) < luminance(1.0).min(luminance(0.0)),
+            "more contrast than opaque without being darker than both ends",
+        )?;
+    }
+
+    let fg = [r1, g1, b1];
+    let back = [r2, g2, b2];
+    let above = (0..3).all(|i| fg[i] >= back[i]);
+    let below = (0..3).all(|i| fg[i] <= back[i]);
+    if above || below {
+        check(r_lo <= r_hi + 1e-9, "not monotonic for an ordered pair")?;
+        check(r_hi <= r_full + 1e-9, "exceeds opaque for an ordered pair")?;
+    }
+    Ok(())
+}
+
+/// How far the power branch of the sRGB transfer function sits above the linear branch where
+/// they meet (encoded 0.04045).
+fn transfer_jump() -> f64 {
+    let at_the_join: f64 = 0.04045;
+    ((at_the_join + 0.055) / 1.055).powf(2.4) - at_the_join / 12.92
+}
+
+/// A pair that straddles the join of the two transfer branches: at alpha 0.01 the green
+/// channel of the mix crosses 0.04045 and the mix is lighter than both ends, by more than the
+/// 1e-9 the laws used to allow and by less than the transfer step they allow now.
+#[test]
+fn a_mix_across_the_transfer_join_is_lighter_than_both_ends_by_less_than_the_step() {
+    let step = transfer_jump();
+    assert!(
+        step > 2.0e-9 && step < 2.6e-9,
+        "the step is upward and about 2.3e-9: {step:e}"
+    );
+
+    let bg = srgb(0.01, 0.04045, 0.0, 1.0);
+    let fg = |alpha: f64| srgb(0.009_999_55, 0.040_450_1, 0.0, alpha);
+    let luminance = |alpha: f64| {
+        fg(alpha)
+            .composite_over(&bg)
+            .unwrap()
+            .relative_luminance()
+            .unwrap()
+    };
+    let excess = luminance(0.01) - luminance(0.0).max(luminance(1.0));
+    assert!(
+        excess > 1e-9 && excess <= step,
+        "excess {excess:e}, step {step:e}"
+    );
+
+    let laws = alpha_contrast_laws(
+        (0.009_999_55, 0.040_450_1, 0.0, 0.01),
+        (0.01, 0.04045, 0.0, 0.5),
+    );
+    assert!(laws.is_ok(), "{laws:?}");
+}
+
 #[tear_pbt::test(runs = 200)]
 fn tear_alpha_composited_wcag_contrast_monotonicity_and_bounds() {
-    property(
-        (rgba_gen(), rgba_gen()),
-        |_, ((r1, g1, b1, a_raw_1), (r2, g2, b2, a_raw_2))| {
-            let (a_lo, a_hi) = if a_raw_1 <= a_raw_2 {
-                (a_raw_1, a_raw_2)
-            } else {
-                (a_raw_2, a_raw_1)
-            };
-            let bg = srgb(r2, g2, b2, 1.0);
-            let fg_zero = srgb(r1, g1, b1, 0.0);
-            let fg_lo = srgb(r1, g1, b1, a_lo);
-            let fg_hi = srgb(r1, g1, b1, a_hi);
-            let fg_full = srgb(r1, g1, b1, 1.0);
-
-            let r_zero = fg_zero.contrast_ratio_over(&bg).unwrap();
-            let r_lo = fg_lo.contrast_ratio_over(&bg).unwrap();
-            let r_hi = fg_hi.contrast_ratio_over(&bg).unwrap();
-            let r_full = fg_full.contrast_ratio_over(&bg).unwrap();
-
-            prop_assert!((r_zero - 1.0).abs() < 1e-9);
-            prop_assert!((1.0..=21.0).contains(&r_lo));
-            prop_assert!((1.0..=21.0).contains(&r_hi));
-            // Lower alpha never exceeds full-opacity contrast ratio
-            prop_assert!(r_lo <= r_hi + 1e-9);
-            prop_assert!(r_hi <= r_full + 1e-9);
-        },
-    )
+    property((rgba_gen(), rgba_gen()), |_, (fg, bg)| {
+        let laws = alpha_contrast_laws(fg, bg);
+        prop_assert!(laws.is_ok(), "{laws:?} for {fg:?} over {bg:?}");
+    })
     .check();
+}
+
+/// The seed that broke the old property, which claimed contrast never falls as alpha rises.
+#[tear_pbt::test(runs = 200, seed = 11_924_578_376_179_493_710)]
+fn tear_alpha_contrast_laws_hold_for_the_seed_that_broke_monotonicity() {
+    property((rgba_gen(), rgba_gen()), |_, (fg, bg)| {
+        let laws = alpha_contrast_laws(fg, bg);
+        prop_assert!(laws.is_ok(), "{laws:?} for {fg:?} over {bg:?}");
+    })
+    .check();
+}
+
+/// The shrunk counterexample from that seed, worked by hand: the half-alpha mix is
+/// `(0, 0.25, 0.5)`, darker than both blue and the green behind it.
+#[test]
+fn half_alpha_blue_over_dark_green_contrasts_more_than_opaque_blue() {
+    let bg = srgb(0.0, 0.5, 0.0, 1.0);
+    let half = srgb(0.0, 0.0, 1.0, 0.5);
+    let full = srgb(0.0, 0.0, 1.0, 1.0);
+    let mixed = half.composite_over(&bg).unwrap();
+    assert_eq!(mixed.to_srgb().unwrap(), [0.0, 0.25, 0.5]);
+
+    let (l_mixed, l_full, l_bg) = (
+        mixed.relative_luminance().unwrap(),
+        full.relative_luminance().unwrap(),
+        bg.relative_luminance().unwrap(),
+    );
+    assert!((l_full - 0.0722).abs() < 1e-9);
+    assert!((l_bg - 0.153_087).abs() < 1e-5, "{l_bg}");
+    assert!((l_mixed - 0.051_840).abs() < 1e-5, "{l_mixed}");
+
+    let r_half = half.contrast_ratio_over(&bg).unwrap();
+    let r_full = full.contrast_ratio_over(&bg).unwrap();
+    assert!((r_half - (l_bg + 0.05) / (l_mixed + 0.05)).abs() < 1e-12);
+    assert!((r_full - (l_bg + 0.05) / (l_full + 0.05)).abs() < 1e-12);
+    assert!(r_half > r_full, "{r_half} vs {r_full}");
+    assert!(alpha_contrast_laws((0.0, 0.0, 1.0, 0.5), (0.0, 0.5, 0.0, 1.0)).is_ok());
 }

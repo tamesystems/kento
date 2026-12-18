@@ -1,11 +1,13 @@
 //! DTCG 2025.10 Resolver module (`.resolver.json`) loader and execution engine.
 
 use crate::{ResolutionResult, resolve_graph};
-use kento_core::{Diagnostic, DiagnosticCode, TokenGraph};
-use kento_parser::{is_valid_json_pointer, merge_token_documents_checked, parse_value_into};
+use kento_core::{Diagnostic, DiagnosticCode, TokenGraph, TokenPath};
+use kento_parser::{
+    is_valid_json_pointer, merge_token_documents_checked, parse_value_into, parse_value_into_traced,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 /// Supported DTCG Resolver specification version.
@@ -56,6 +58,33 @@ pub struct ResolverRunOutput {
     pub graph: TokenGraph,
     pub resolution: ResolutionResult,
     pub diagnostics: Vec<Diagnostic>,
+    /// For each modifier, the tokens that the sources of its active context supply
+    /// themselves, in one of two ways:
+    ///
+    /// - The sources declare the token directly. It is listed whatever its value, including
+    ///   one equal to the value it already had, and even when a later layer overrides it.
+    /// - The sources declare a group's `$extends`, that directive is the one in force once
+    ///   every layer is merged, and it is what places the token in the group. Inheritance is
+    ///   followed after expansion: a token the group keeps from any layer's own declaration
+    ///   is not listed on this account. Where a nested group has an `$extends` of its own,
+    ///   independent of the outer one, a token only the nested directive brings is the
+    ///   nested directive's, since it would still be there with the outer directive removed;
+    ///   a token both would bring is the outer directive's, whose value is the one kept.
+    ///
+    /// Nothing else is listed. In particular a token that only depends on what the context
+    /// declares is not: an alias to a token the context sets, or a group that extends, by a
+    /// directive declared in another layer, a group the context changes.
+    pub context_tokens: BTreeMap<String, BTreeSet<TokenPath>>,
+    /// For each modifier, where its active context gets each of the tokens listed in
+    /// `context_tokens`: the entry of the context's sources that declares the token (the
+    /// last one that does, which is the one in force among them), as that entry is written
+    /// named by its `$ref` where it is only a reference, and by its modifier, context and
+    /// place in the list where it is written inline. Two contexts of a modifier that name
+    /// the same `$ref` for a token take it from one declaration; a context that lists a
+    /// token of its own, inline or in a file the other does not name, has another. A token
+    /// an `$extends` brings is given an entry that names the context, which no other
+    /// context shares.
+    pub context_origins: BTreeMap<String, BTreeMap<TokenPath, String>>,
 }
 
 impl ResolverDocument {
@@ -311,7 +340,7 @@ fn execute_resolver(
     }
 
     let mut merged = Value::Object(Map::new());
-    let mut known_modifiers = HashSet::new();
+    let mut seen = Seen::default();
 
     for (idx, item) in doc.resolution_order.iter().enumerate() {
         let Some(obj) = item.as_object() else {
@@ -326,7 +355,7 @@ fn execute_resolver(
 
         match obj.get("$ref") {
             Some(Value::String(reference)) => {
-                resolve_order_ref(reference, doc, ctx, &mut known_modifiers, &mut merged, out);
+                resolve_order_ref(reference, doc, ctx, &mut seen, &mut merged, out);
             }
             Some(_) => push_resolver_err(
                 out,
@@ -335,21 +364,13 @@ fn execute_resolver(
                 ctx.resolver_path,
             ),
             None => {
-                apply_inline_order_item(
-                    idx,
-                    item,
-                    obj,
-                    ctx,
-                    &mut known_modifiers,
-                    &mut merged,
-                    out,
-                );
+                apply_inline_order_item(idx, item, obj, ctx, &mut seen, &mut merged, out);
             }
         }
     }
 
     for input_key in ctx.inputs.keys() {
-        if !known_modifiers.contains(input_key) {
+        if !seen.modifiers.contains(input_key) {
             push_resolver_err(
                 out,
                 DiagnosticCode::UnknownModifierContext,
@@ -359,12 +380,44 @@ fn execute_resolver(
         }
     }
 
-    parse_value_into(
-        &mut merged,
-        ctx.resolver_path,
-        &mut out.graph,
-        &mut out.diagnostics,
-    );
+    let directives = directives_in_force(&seen.extending, &merged);
+    if directives.is_empty() {
+        parse_value_into(
+            &mut merged,
+            ctx.resolver_path,
+            &mut out.graph,
+            &mut out.diagnostics,
+        );
+    } else {
+        // One expansion, which says for each inherited token which group's `$extends` put
+        // it there.
+        let inherited = parse_value_into_traced(
+            &mut merged,
+            ctx.resolver_path,
+            &mut out.graph,
+            &mut out.diagnostics,
+        );
+        for token in inherited {
+            let Some(modifiers) = directives.get(&token.group) else {
+                continue;
+            };
+            let Ok(path) = TokenPath::parse(&token.path) else {
+                continue;
+            };
+            for modifier in modifiers {
+                if let Some(tokens) = out.context_tokens.get_mut(*modifier) {
+                    tokens.insert(path.clone());
+                }
+                let context = out.active_contexts.get(*modifier).cloned();
+                if let Some(origins) = out.context_origins.get_mut(*modifier) {
+                    origins.insert(
+                        path.clone(),
+                        format!("$extends in context '{}'", context.unwrap_or_default()),
+                    );
+                }
+            }
+        }
+    }
     if !strict_types {
         for diag in &mut out.diagnostics {
             if diag.code == DiagnosticCode::UnknownType {
@@ -381,7 +434,7 @@ fn apply_inline_order_item(
     item: &Value,
     obj: &Map<String, Value>,
     ctx: &ResolverCtx<'_>,
-    known_modifiers: &mut HashSet<String>,
+    seen: &mut Seen,
     merged: &mut Value,
     out: &mut ResolverRunOutput,
 ) {
@@ -402,7 +455,7 @@ fn apply_inline_order_item(
                 );
                 return;
             };
-            apply_sources(sources, ctx, set_name, merged, out);
+            apply_sources(sources, ctx, set_name, merged, out, None);
         }
         Some("modifier") => {
             let Some(mod_name) = obj.get("name").and_then(Value::as_str) else {
@@ -416,8 +469,8 @@ fn apply_inline_order_item(
             };
             match serde_json::from_value::<ResolverModifier>(item.clone()) {
                 Ok(modifier) => {
-                    known_modifiers.insert(mod_name.to_owned());
-                    apply_modifier(mod_name, &modifier, ctx, merged, out);
+                    seen.modifiers.insert(mod_name.to_owned());
+                    apply_modifier(mod_name, &modifier, ctx, seen, merged, out);
                 }
                 Err(err) => {
                     push_resolver_err(
@@ -446,13 +499,13 @@ fn resolve_order_ref(
     ref_str: &str,
     doc: &ResolverDocument,
     ctx: &ResolverCtx<'_>,
-    known_modifiers: &mut HashSet<String>,
+    seen: &mut Seen,
     merged: &mut Value,
     out: &mut ResolverRunOutput,
 ) {
     if let Some(decoded) = named_reference(ref_str, "#/sets/") {
         if let Some(set) = doc.sets.get(&decoded) {
-            apply_sources(&set.sources, ctx, &decoded, merged, out);
+            apply_sources(&set.sources, ctx, &decoded, merged, out, None);
         } else {
             push_resolver_err(
                 out,
@@ -466,8 +519,8 @@ fn resolve_order_ref(
 
     if let Some(decoded) = named_reference(ref_str, "#/modifiers/") {
         if let Some(modifier) = doc.modifiers.get(&decoded) {
-            known_modifiers.insert(decoded.clone());
-            apply_modifier(&decoded, modifier, ctx, merged, out);
+            seen.modifiers.insert(decoded.clone());
+            apply_modifier(&decoded, modifier, ctx, seen, merged, out);
         } else {
             push_resolver_err(
                 out,
@@ -493,6 +546,7 @@ fn apply_modifier(
     name: &str,
     modifier: &ResolverModifier,
     ctx: &ResolverCtx<'_>,
+    seen: &mut Seen,
     merged: &mut Value,
     out: &mut ResolverRunOutput,
 ) {
@@ -522,8 +576,125 @@ fn apply_modifier(
         return;
     };
 
+    let mut declared = Declared {
+        context: ctx_name.clone(),
+        ..Declared::default()
+    };
     out.active_contexts.insert(name.to_owned(), ctx_name);
-    apply_sources(sources, ctx, name, merged, out);
+    apply_sources(sources, ctx, name, merged, out, Some(&mut declared));
+    out.context_tokens.insert(name.to_owned(), declared.tokens);
+    out.context_origins
+        .insert(name.to_owned(), declared.origins);
+    seen.extending.extend(
+        declared
+            .extends
+            .into_iter()
+            .map(|(group, target)| (name.to_owned(), group, target)),
+    );
+}
+
+/// What the resolution order has gone through so far.
+#[derive(Default)]
+struct Seen {
+    modifiers: HashSet<String>,
+    /// Every `$extends` an active context's sources declare: modifier, group keys, target.
+    extending: Vec<(String, Vec<String>, Value)>,
+}
+
+/// What the sources of one context declare themselves.
+#[derive(Default)]
+struct Declared {
+    tokens: BTreeSet<TokenPath>,
+    /// For each of `tokens`, the source entry that declares it (the last one that does).
+    origins: BTreeMap<TokenPath, String>,
+    /// The context these are the sources of.
+    context: String,
+    extends: Vec<(Vec<String>, Value)>,
+}
+
+/// Adds every group of a source document that declares `$extends`, with the target it names.
+fn collect_extends(value: &Value, keys: &mut Vec<String>, into: &mut Vec<(Vec<String>, Value)>) {
+    let Some(object) = value.as_object() else {
+        return;
+    };
+    if object.contains_key("$value") {
+        return;
+    }
+    if let Some(target) = object.get("$extends") {
+        into.push((keys.clone(), target.clone()));
+    }
+    for (key, child) in object {
+        if !key.starts_with('$') {
+            keys.push(key.clone());
+            collect_extends(child, keys, into);
+            keys.pop();
+        }
+    }
+}
+
+fn group_at<'a>(root: &'a Value, keys: &[String]) -> Option<&'a Value> {
+    keys.iter()
+        .try_fold(root, |node, key| node.as_object()?.get(key))
+}
+
+/// Calls `visit` with the path and the object of every token below `value`.
+fn each_token<'a>(value: &'a Value, prefix: &str, visit: &mut impl FnMut(&str, &'a Value)) {
+    let Some(object) = value.as_object() else {
+        return;
+    };
+    if object.contains_key("$value") {
+        visit(prefix, value);
+        return;
+    }
+    for (key, child) in object {
+        if key.starts_with('$') && key != "$root" {
+            continue;
+        }
+        let path = if prefix.is_empty() {
+            key.clone()
+        } else {
+            format!("{prefix}.{key}")
+        };
+        each_token(child, &path, visit);
+    }
+}
+
+/// The `$extends` directives of active contexts that are still their group's once every
+/// layer is merged: the group's JSON Pointer, with the modifiers that declare it. A directive
+/// that a later layer replaced supplies nothing.
+fn directives_in_force<'a>(
+    extending: &'a [(String, Vec<String>, Value)],
+    merged: &Value,
+) -> HashMap<String, Vec<&'a str>> {
+    let mut directives: HashMap<String, Vec<&'a str>> = HashMap::new();
+    for (modifier, keys, target) in extending {
+        let in_force = group_at(merged, keys)
+            .and_then(Value::as_object)
+            .is_some_and(|group| {
+                !group.contains_key("$value") && group.get("$extends") == Some(target)
+            });
+        if in_force {
+            let mut pointer = String::new();
+            for key in keys {
+                pointer.push('/');
+                pointer.push_str(&key.replace('~', "~0").replace('/', "~1"));
+            }
+            let modifiers = directives.entry(pointer).or_default();
+            if !modifiers.contains(&modifier.as_str()) {
+                modifiers.push(modifier);
+            }
+        }
+    }
+    directives
+}
+
+/// Adds the path of every token object (`{ "$value": ... }`) in a source document.
+fn collect_token_paths(value: &Value, prefix: &str, into: &mut BTreeSet<TokenPath>) {
+    each_token(value, prefix, &mut |path, _| {
+        if let Ok(path) = TokenPath::parse(path) {
+            into.insert(path);
+        }
+    });
 }
 
 fn apply_sources(
@@ -532,18 +703,45 @@ fn apply_sources(
     owner_name: &str,
     merged: &mut Value,
     out: &mut ResolverRunOutput,
+    mut declared: Option<&mut Declared>,
 ) {
     let mut refs = SourceRefs {
         active: HashSet::new(),
         remaining: MAX_SOURCE_EXPANSIONS,
     };
-    for src in sources {
+    for (index, src) in sources.iter().enumerate() {
         if let Some(doc_val) = load_source_value(src, ctx, owner_name, &mut refs, out) {
+            if let Some(declared) = declared.as_deref_mut() {
+                let mut tokens = BTreeSet::new();
+                collect_token_paths(&doc_val, "", &mut tokens);
+                let entry = source_identity(src, owner_name, &declared.context, index);
+                for path in &tokens {
+                    declared.origins.insert(path.clone(), entry.clone());
+                }
+                declared.tokens.append(&mut tokens);
+                collect_extends(&doc_val, &mut Vec::new(), &mut declared.extends);
+            }
             merge_source(merged, &doc_val, ctx, out);
         }
         if refs.remaining == 0 {
             break;
         }
+    }
+}
+
+/// What tells one source entry of a context from another, for
+/// [`ResolverRunOutput::context_origins`]. An entry that is only a `$ref` is the thing it
+/// names, which another context may name too: the two then share one declaration. Anything
+/// else is written in this context's own list, and is that context's alone, whatever it
+/// says: two contexts that each spell out the same tokens have two declarations, edited
+/// apart.
+fn source_identity(src: &Value, modifier: &str, context: &str, index: usize) -> String {
+    match src.as_object() {
+        Some(object) if object.len() == 1 => match object.get("$ref").and_then(Value::as_str) {
+            Some(reference) => format!("$ref {reference}"),
+            None => format!("{modifier}/{context}#{index}"),
+        },
+        _ => format!("{modifier}/{context}#{index}"),
     }
 }
 

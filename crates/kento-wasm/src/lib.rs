@@ -5,20 +5,20 @@ pub mod project;
 
 pub use project::{
     audit_project_json, build_project_json, check_build_project_json, check_project_json,
-    diff_projects_json, export_audit_manifest_json, inspect_project_token_json, lint_project_json,
-    resolve_project_json, test_project_json,
+    diff_projects_json, export_audit_manifest_json, export_project_json,
+    inspect_project_token_json, lint_project_json, resolve_project_json, test_project_json,
 };
 
 use kento_color::ColorValue;
 use kento_compiler::{
     AndroidXmlGenerator, AuditReport, CssGenerator, DocsGenerator, DtcgBundleGenerator,
-    FigmaGenerator, FixChange, FlutterGenerator, KotlinGenerator, LitGenerator, PandaGenerator,
-    ReactNativeGenerator, ScssGenerator, StylexGenerator, SwiftGenerator, TailwindGenerator,
-    TailwindV3Generator, TokensStudioGenerator, TypeScriptGenerator, UnoCssGenerator,
-    VanillaExtractGenerator, diff_snapshots, fix_dtcg_str, format_dtcg_str, import_css_variables,
-    import_figma_variables, import_style_dictionary, import_tokens_studio, render_audit_markdown,
-    render_audit_sarif, render_audit_text, render_diff_markdown, render_lint_markdown,
-    render_test_markdown,
+    FigmaGenerator, FixChange, FlutterGenerator, ImportOptions, KotlinGenerator, LitGenerator,
+    PandaGenerator, ReactNativeGenerator, RootKey, ScssGenerator, StylexGenerator, SwiftGenerator,
+    TailwindGenerator, TailwindV3Generator, TokensStudioGenerator, TypeScriptGenerator,
+    UnoCssGenerator, VanillaExtractGenerator, diff_snapshots, fix_dtcg_str, format_dtcg_str,
+    import_css_variables_with, import_figma_variables_with, import_style_dictionary,
+    import_tokens_studio_with, render_audit_markdown, render_audit_sarif, render_audit_text,
+    render_diff_markdown, render_lint_markdown, render_test_markdown,
 };
 use kento_core::{Diagnostic, Severity, TargetConfig, TokenPath};
 use kento_parser::parse_str;
@@ -409,15 +409,30 @@ pub fn compile_vanilla_extract_json(tokens_json: &str) -> String {
 
 /// Exports a DTCG JSON string to Tokens Studio JSON (`global` + `$metadata.tokenSetOrder`).
 #[must_use]
-#[wasm_bindgen(js_name = exportTokensStudio)]
 pub fn export_tokens_studio_json(tokens_json: &str, preserve_references: bool) -> String {
-    compile_single_target(
-        tokens_json,
-        "tokens-studio",
-        "tokens-studio.json",
+    export_tokens_studio_json_with(tokens_json, preserve_references, None)
+}
+
+/// [`export_tokens_studio_json`] with a root key, and the `exportTokensStudio` of the
+/// JavaScript API: `root_key` (`None`, or omitted from JavaScript, for no key) writes every
+/// `$root` token as that child key of its group.
+#[must_use]
+#[wasm_bindgen(js_name = exportTokensStudio)]
+// An optional string argument reaches a wasm-bindgen export owned.
+#[allow(clippy::needless_pass_by_value)]
+pub fn export_tokens_studio_json_with(
+    tokens_json: &str,
+    preserve_references: bool,
+    root_key: Option<String>,
+) -> String {
+    let target = TargetConfig {
+        plugin: "tokens-studio".to_owned(),
+        output: PathBuf::from("tokens-studio.json"),
         preserve_references,
-        &TokensStudioGenerator,
-    )
+        root_key,
+        ..TargetConfig::default()
+    };
+    compile_single(tokens_json, &target, &TokensStudioGenerator)
 }
 
 /// Compiles a DTCG JSON string to a Web Components / Lit Constructable `CSSStyleSheet` ES module.
@@ -479,52 +494,56 @@ struct ImportResponse {
     sets_imported: usize,
     modes_imported: usize,
     files: BTreeMap<String, String>,
+    /// What the import left for `kento check` to report (see `ImportedProject::warnings`).
+    warnings: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     error: Option<String>,
 }
 
 /// Imports a Figma Variables REST API JSON export into canonical DTCG 2025.10 virtual project files.
+///
+/// `roles` (off when `None`, or omitted from JavaScript) reads variable names as whole
+/// words, lets scopes decide a type before the name, and gives aliased variables one type.
+/// Rust callers of earlier versions pass `None`.
 #[must_use]
 #[wasm_bindgen(js_name = importFigma)]
-pub fn import_figma_json(figma_json: &str) -> String {
-    match import_figma_variables(figma_json) {
-        Ok(imported) => serde_json::to_string(&ImportResponse {
-            ok: true,
-            token_count: imported.token_count,
-            sets_imported: imported.sets_imported,
-            modes_imported: imported.modes_imported,
-            files: imported
-                .files
-                .into_iter()
-                .map(|(p, c)| (p.to_string_lossy().into_owned(), c))
-                .collect(),
-            error: None,
-        })
-        .unwrap_or_default(),
-        Err(err) => serde_json::to_string(&ImportResponse {
-            ok: false,
-            token_count: 0,
-            sets_imported: 0,
-            modes_imported: 0,
-            files: BTreeMap::new(),
-            error: Some(err.to_string()),
-        })
-        .unwrap_or_default(),
-    }
+pub fn import_figma_json(figma_json: &str, roles: Option<bool>) -> String {
+    encode_import_result(import_figma_variables_with(
+        figma_json,
+        ImportOptions::with_roles(roles.unwrap_or(false)),
+    ))
 }
 
 /// Imports a legacy or mixed Tokens Studio JSON export into canonical DTCG 2025.10 virtual project files.
+///
+/// `root_key` (`None`, or omitted from JavaScript, for the previous behaviour) is the child
+/// key that stands for a group's `$root` token, as an export with the same key wrote it.
 #[must_use]
 #[wasm_bindgen(js_name = importTokensStudio)]
-pub fn import_tokens_studio_json(tokens_studio_json: &str) -> String {
-    encode_import_result(import_tokens_studio(tokens_studio_json))
+// An optional string argument reaches a wasm-bindgen export owned.
+#[allow(clippy::needless_pass_by_value)]
+pub fn import_tokens_studio_json(tokens_studio_json: &str, root_key: Option<String>) -> String {
+    let root_key = match root_key.as_deref().map(RootKey::new).transpose() {
+        Ok(root_key) => root_key,
+        Err(err) => return encode_import_result(Err(err)),
+    };
+    encode_import_result(import_tokens_studio_with(
+        tokens_studio_json,
+        root_key.as_ref(),
+    ))
 }
 
 /// Imports CSS custom properties (`--*`) into canonical DTCG 2025.10 virtual project files.
+///
+/// `roles` (off when `None`, or omitted from JavaScript) reads property names as whole
+/// words. Rust callers of earlier versions pass `None`.
 #[must_use]
 #[wasm_bindgen(js_name = importCss)]
-pub fn import_css_json(raw_css: &str) -> String {
-    encode_import_result(import_css_variables(raw_css))
+pub fn import_css_json(raw_css: &str, roles: Option<bool>) -> String {
+    encode_import_result(import_css_variables_with(
+        raw_css,
+        ImportOptions::with_roles(roles.unwrap_or(false)),
+    ))
 }
 
 /// Imports a Style Dictionary v3/v4 JSON document into canonical DTCG 2025.10 virtual project files.
@@ -548,6 +567,7 @@ fn encode_import_result(
                 .into_iter()
                 .map(|(p, c)| (p.to_string_lossy().into_owned(), c))
                 .collect(),
+            warnings: imported.warnings,
             error: None,
         })
         .unwrap_or_default(),
@@ -557,6 +577,7 @@ fn encode_import_result(
             sets_imported: 0,
             modes_imported: 0,
             files: BTreeMap::new(),
+            warnings: Vec::new(),
             error: Some(err.to_string()),
         })
         .unwrap_or_default(),
@@ -570,6 +591,17 @@ fn compile_single_target<G: Generator>(
     preserve_references: bool,
     generator: &G,
 ) -> String {
+    let target = TargetConfig {
+        plugin: plugin.to_owned(),
+        output: PathBuf::from(output_name),
+        preserve_references,
+        ..TargetConfig::default()
+    };
+    compile_single(tokens_json, &target, generator)
+}
+
+fn compile_single<G: Generator>(tokens_json: &str, target: &TargetConfig, generator: &G) -> String {
+    let plugin = target.plugin.as_str();
     let parsed = parse_str(tokens_json, None);
     let resolved = resolve_graph(&parsed.graph, false);
     let mut diagnostics = parsed.diagnostics;
@@ -586,22 +618,44 @@ fn compile_single_target<G: Generator>(
         .unwrap_or_else(|_| "{\"ok\":false}".to_owned());
     }
 
-    let target = TargetConfig {
-        plugin: plugin.to_owned(),
-        output: PathBuf::from(output_name),
-        preserve_references,
-        ..TargetConfig::default()
-    };
     let ctx = GenerateContext {
         graph: &parsed.graph,
         resolved: &resolved.tokens,
-        target: &target,
+        target,
     };
-    let output = generator
-        .generate(&ctx)
-        .ok()
-        .and_then(|mut v| v.pop())
-        .map(|f| f.contents);
+    // Interop exports are the whole deliverable, so they are checked like a build target:
+    // two tokens that would overwrite each other in the document fail instead.
+    let generated = if matches!(plugin, "figma" | "tokens-studio") {
+        match kento_compiler::ledger::checked_export("export", plugin, &target.output, || {
+            generator.generate(&ctx)
+        }) {
+            Ok(generated) => generated,
+            Err(report) => {
+                diagnostics.push(Diagnostic::error(
+                    kento_core::DiagnosticCode::DuplicateToken,
+                    report.for_standalone_export().to_string(),
+                ));
+                return serde_json::to_string(&CompileTextResponse {
+                    ok: false,
+                    output: None,
+                    diagnostics,
+                })
+                .unwrap_or_else(|_| "{\"ok\":false}".to_owned());
+            }
+        }
+    } else {
+        generator.generate(&ctx)
+    };
+    let output = match generated {
+        Ok(mut files) => files.pop().map(|f| f.contents),
+        Err(err) => {
+            diagnostics.push(Diagnostic::error(
+                kento_core::DiagnosticCode::InvalidResolver,
+                err.to_string(),
+            ));
+            None
+        }
+    };
 
     serde_json::to_string(&CompileTextResponse {
         ok: output.is_some(),
@@ -776,6 +830,31 @@ pub fn resolve_project_wasm(manifest_toml: &str, files_json: &str, contexts_json
 #[wasm_bindgen(js_name = buildProject)]
 pub fn build_project_wasm(manifest_toml: &str, files_json: &str, contexts_json: &str) -> String {
     project::build_project_json(manifest_toml, files_json, contexts_json)
+}
+
+/// Builds one checked interop document (`figma` or `tokens-studio`) for the project. The
+/// project's configured targets do not run; the response's only file is the document.
+///
+/// `root_key` (`tokens-studio` only, `None` or omitted for the previous behaviour) writes
+/// every `$root` token as that child key of its group.
+#[must_use]
+#[wasm_bindgen(js_name = exportProject)]
+// An optional string argument reaches a wasm-bindgen export owned.
+#[allow(clippy::needless_pass_by_value)]
+pub fn export_project_wasm(
+    manifest_toml: &str,
+    files_json: &str,
+    contexts_json: &str,
+    format: &str,
+    root_key: Option<String>,
+) -> String {
+    project::export_project_json(
+        manifest_toml,
+        files_json,
+        contexts_json,
+        format,
+        root_key.as_deref(),
+    )
 }
 
 /// Inspects a single token's resolved value, provenance, and transitive dependents.

@@ -13,11 +13,12 @@
 
 use crate::context_ir::MultiAxisIR;
 use crate::filter::{glob_match, transform_token_path_str};
+use crate::ledger::EmitLedger;
 use crate::react_native::to_style_key;
-use crate::{format_css_value, to_css_var_for_target};
+use crate::{format_css_value, stylesheet_config};
 use kento_color::ColorValue;
 use kento_core::{
-    AuditConfig, Config, DimensionUnit, TargetConfig, TokenDeprecation, TokenGraph, TokenPath,
+    AuditConfig, Config, DimensionUnit, TokenDeprecation, TokenGraph, TokenPath, TokenRole,
     TypedValue,
 };
 use kento_resolver::ResolvedToken;
@@ -215,18 +216,21 @@ impl AuditManifest {
         graph: &TokenGraph,
         resolved: &BTreeMap<TokenPath, ResolvedToken>,
         multi_ir: Option<&MultiAxisIR>,
+        stylesheets: &EmitLedger,
     ) -> Self {
-        let css_target = select_css_target(config);
-        let css_var_prefix = config
-            .audit
-            .css_var_prefix
-            .clone()
-            .or_else(|| css_target.as_ref().and_then(|t| t.prefix.clone()));
-        let effective_css_target = TargetConfig {
-            prefix: css_var_prefix.clone(),
-            strip_prefix: css_target.as_ref().and_then(|t| t.strip_prefix.clone()),
-            ..TargetConfig::default()
-        };
+        // Names come from `stylesheets`, the ledger of the project's own stylesheet targets
+        // (see `stylesheet_ledger`), so the index only holds properties the build declares,
+        // in the contexts and split files it declares them for.
+        let css_names = stylesheets.css_names();
+        let css_var_prefix = config.audit.css_var_prefix.clone();
+        let effective_css_target = css_names
+            .target()
+            .and_then(|id| {
+                stylesheet_config(config, css_var_prefix.as_deref())
+                    .targets
+                    .remove(id)
+            })
+            .unwrap_or_default();
         let rem_base = if config.audit.rem_base.is_finite() && config.audit.rem_base > 0.0 {
             config.audit.rem_base
         } else {
@@ -250,21 +254,44 @@ impl AuditManifest {
         }
 
         let mut index_snapshot =
-            |ctx_label: Option<&str>, map: &BTreeMap<TokenPath, ResolvedToken>| {
+            |ctx_label: Option<&str>,
+             snap_graph: &TokenGraph,
+             map: &BTreeMap<TokenPath, ResolvedToken>| {
+                let _ = snap_graph;
+                let wanted: Vec<&str> = ctx_label.map_or_else(Vec::new, |l| l.split(',').collect());
                 for (path, tok) in map {
-                    let var_name = to_css_var_for_target(path, &effective_css_target);
+                    // A value is paired with a name only where the stylesheet declares the
+                    // token for that context. Where it does not (contexts off, or the token
+                    // is not written for this context), the property holds the base value,
+                    // which the base pass has indexed; pairing the name with this context's
+                    // value would suggest a variable that resolves to something else.
+                    let declared = if ctx_label.is_some() {
+                        css_names.get_for_context(path, &wanted)
+                    } else {
+                        css_names.get(path, &wanted, true)
+                    };
+                    let Some(var_name) = declared.map(str::to_owned) else {
+                        continue;
+                    };
                     let css_val = format_css_value(tok);
                     let dep_reason = deprecation_reason(tok.deprecated.as_ref());
                     let is_dep = dep_reason.is_some();
 
-                    if css_var_prefix.is_none()
-                        && let Some(first_seg) =
-                            transform_token_path_str(path, &effective_css_target)
-                                .split('.')
-                                .next()
+                    // Managed namespaces follow the emitted names, whatever produced them
+                    // (target prefix, strip_prefix, Tailwind's own namespaces).
+                    if let Some(first_seg) = transform_token_path_str(path, &effective_css_target)
+                        .split('.')
+                        .next()
                         && !first_seg.is_empty()
                     {
-                        namespaces.insert(format!("--{first_seg}-"));
+                        let from_path = format!("--{first_seg}-");
+                        if var_name.starts_with(&from_path) {
+                            namespaces.insert(from_path);
+                        } else if let Some((head, _)) = var_name[2..].split_once('-') {
+                            // The generator renamed the leading segment (e.g. Tailwind's
+                            // `elevation.sm` -> `--shadow-sm`).
+                            namespaces.insert(format!("--{head}-"));
+                        }
                     }
 
                     css_vars
@@ -308,7 +335,7 @@ impl AuditManifest {
                                 }
                             }
                             TypedValue::Dimension(d) => {
-                                if is_font_size_path(path.as_str()) {
+                                if tok.role == TokenRole::FontSize {
                                     let px = match d.unit {
                                         DimensionUnit::Px => d.value,
                                         DimensionUnit::Rem => d.value * rem_base,
@@ -342,7 +369,7 @@ impl AuditManifest {
                                 }
                             }
                             TypedValue::Number(n)
-                                if is_z_index_path(path.as_str())
+                                if tok.role == TokenRole::ZIndex
                                     && n.is_finite()
                                     && (n.fract().abs() < 1e-9) =>
                             {
@@ -360,7 +387,7 @@ impl AuditManifest {
                             }
                             _ => {}
                         }
-                    } else if is_z_index_path(path.as_str())
+                    } else if tok.role == TokenRole::ZIndex
                         && let Some(zi) = tok.value.as_i64()
                     {
                         let key = format!("{}|{zi}", path.as_str());
@@ -376,17 +403,17 @@ impl AuditManifest {
                 }
             };
 
-        index_snapshot(None, resolved);
+        index_snapshot(None, graph, resolved);
         if let Some(ir) = multi_ir {
             for (axis_name, slices) in &ir.axis_slices {
                 for (val, snap) in slices {
                     let label = format!("{axis_name}={val}");
-                    index_snapshot(Some(&label), &snap.resolved);
+                    index_snapshot(Some(&label), &snap.graph, &snap.resolved);
                 }
             }
             for combo in &ir.combinations {
                 let label = crate::context_ir::format_context_key(&combo.inputs);
-                index_snapshot(Some(&label), &combo.resolved);
+                index_snapshot(Some(&label), &combo.graph, &combo.resolved);
             }
         }
 
@@ -1945,19 +1972,6 @@ pub fn render_audit_sarif(report: &AuditReport) -> Value {
 // Low-level Helpers
 // ---------------------------------------------------------------------------
 
-fn select_css_target(config: &Config) -> Option<&TargetConfig> {
-    config
-        .targets
-        .values()
-        .find(|t| t.plugin == "css")
-        .or_else(|| {
-            config
-                .targets
-                .values()
-                .find(|t| matches!(t.plugin.as_str(), "tailwind" | "tailwindcss" | "typescript"))
-        })
-}
-
 fn deprecation_reason(dep: Option<&TokenDeprecation>) -> Option<String> {
     match dep {
         Some(TokenDeprecation::Flag(true)) => Some(String::new()),
@@ -1973,26 +1987,6 @@ fn is_primitive_path(path: &str) -> bool {
         || lower.starts_with("palette.")
         || lower.starts_with("core.")
         || lower.starts_with("ref.")
-}
-
-fn is_font_size_path(path: &str) -> bool {
-    let lower = path.to_ascii_lowercase();
-    lower.contains("fontsize")
-        || lower.contains("font-size")
-        || lower.contains("font_size")
-        || lower.contains("font.size")
-        || lower.contains("text.size")
-        || lower.contains("type.size")
-        || lower.contains("typography.size")
-}
-
-fn is_z_index_path(path: &str) -> bool {
-    let lower = path.to_ascii_lowercase();
-    lower.contains("zindex")
-        || lower.contains("z-index")
-        || lower.contains("z_index")
-        || lower.starts_with("z.")
-        || lower.contains(".z.")
 }
 
 fn contains_svg_or_data_uri(s: &str) -> bool {

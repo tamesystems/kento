@@ -108,153 +108,29 @@ pub(crate) const CATALOG_JS: &str = r#"
       .replaceAll('"', "&quot;");
   }
 
-  function contrastBadgeHtml(ratio) {
-    if (ratio == null) return "";
-    if (ratio >= 7) return '<span class="badge badge-pass">AAA</span>';
-    if (ratio >= 4.5) return '<span class="badge badge-pass">AA</span>';
-    if (ratio >= 3) return '<span class="badge badge-dep">AA+</span>';
-    return '<span class="badge badge-fail">Fail</span>';
+  // Previews are drawn by the generator, never here. The inspector's preview is an inert
+  // <template>; the small color swatches are copies of the one in the token's table row.
+  function previewNode(tok) {
+    const tpl = document.getElementById(`pv-${tok.preview}`);
+    return tpl ? tpl.content.cloneNode(true) : "";
   }
 
-  function renderInspectorPreview(tok) {
-    if (tok.type === "color") {
-      const w = tok.contrastWhite != null ? tok.contrastWhite.toFixed(2) + ":1" : "—";
-      const b = tok.contrastBlack != null ? tok.contrastBlack.toFixed(2) + ":1" : "—";
-      return `
-        <div class="inspector-preview-card">
-          <div class="inspector-swatch"><div style="background:${escHtml(tok.cssValue)}"></div></div>
-          <div class="contrast-grid">
-            <div class="contrast-cell">
-              <div class="contrast-head"><span class="contrast-surf"><span class="surf-dot" style="background:#ffffff"></span>Light</span>${contrastBadgeHtml(tok.contrastWhite)}</div>
-              <div class="contrast-ratio">${w}</div>
-            </div>
-            <div class="contrast-cell">
-              <div class="contrast-head"><span class="contrast-surf"><span class="surf-dot" style="background:#000000"></span>Dark</span>${contrastBadgeHtml(tok.contrastBlack)}</div>
-              <div class="contrast-ratio">${b}</div>
-            </div>
-          </div>
-        </div>`;
+  const rowSwatches = new Map();
+  for (const row of document.querySelectorAll('tr[data-token-item][data-type="color"]')) {
+    const fill = row.querySelector(".preview-cell .mini-swatch > span");
+    if (fill) rowSwatches.set(`${row.dataset.ctx || ""}\n${row.dataset.path}`, fill);
+  }
+  function rowSwatch(ctx, path) {
+    return rowSwatches.get(`${ctx}\n${path}`) || rowSwatches.get(`\n${path}`);
+  }
+  function swatchSlot(ctx, path, size) {
+    return `<span class="mini-swatch" style="width:${size}px;height:${size}px;border-radius:4px" data-swatch-ctx="${escHtml(ctx)}" data-swatch-path="${escHtml(path)}"></span>`;
+  }
+  function fillSwatches(root) {
+    for (const slot of root.querySelectorAll("[data-swatch-path]")) {
+      const fill = rowSwatch(slot.dataset.swatchCtx, slot.dataset.swatchPath);
+      if (fill) slot.appendChild(fill.cloneNode(true));
     }
-    if (tok.type === "dimension") {
-      const px = Math.max(4, Math.min(220, tok.dimensionPx || 16));
-      return `
-        <div class="inspector-preview-card">
-          <div class="inspector-preview-stage">
-            <div style="width:${px}px;height:14px;border-radius:4px;background:var(--accent)"></div>
-            <div style="font-family:var(--mono);font-size:12px;color:var(--muted)">${escHtml(tok.cssValue)}</div>
-          </div>
-        </div>`;
-    }
-    if (tok.type === "shadow") {
-      return `
-        <div class="inspector-preview-card">
-          <div class="inspector-preview-stage" style="background:#f4f4f5">
-            <div style="width:128px;height:52px;border-radius:10px;background:#ffffff;border:1px solid rgba(15,23,42,0.06);box-shadow:${escHtml(tok.cssValue)}"></div>
-          </div>
-        </div>`;
-    }
-    if (tok.type === "typography" || tok.type === "fontFamily" || tok.type === "fontWeight") {
-      const style = tok.specimenStyle || "font-size:20px;font-weight:600";
-      return `
-        <div class="inspector-preview-card">
-          <div class="inspector-preview-stage" style="align-items:flex-start">
-            <div style="${escHtml(style)}">The quick brown fox 0123</div>
-          </div>
-        </div>`;
-    }
-    if (tok.type === "gradient") {
-      return `
-        <div class="inspector-preview-card">
-          <div class="inspector-swatch"><div style="background:${escHtml(tok.cssValue)}"></div></div>
-          <div style="padding:10px 14px;border-top:1px solid var(--border);font-family:var(--mono);font-size:11.5px;color:var(--muted);word-break:break-word">${escHtml(tok.cssValue)}</div>
-        </div>`;
-    }
-    if (tok.type === "duration" || tok.type === "cubicBezier" || tok.type === "transition") {
-      const durMs = Math.max(1, Number(tok.durationMs != null ? tok.durationMs : 900));
-      const delayMs = Math.max(0, Number(tok.delayMs != null ? tok.delayMs : 0));
-      const ease = tok.timingFunction || (tok.type === "duration" ? "linear" : "ease-in-out");
-      const showCompare = tok.type === "cubicBezier" || tok.type === "transition";
-      const curveHtml = tok.bezierSvg
-        ? `<div class="inspector-curve-wrap">${tok.bezierSvg}</div>`
-        : "";
-      const laneLabel = tok.type === "duration" ? `${durMs}ms` : escHtml(ease);
-      const compareHtml = showCompare
-        ? `<div class="motion-lane">
-             <div class="motion-lane-head"><span>Linear reference</span><span>${durMs}ms</span></div>
-             <div class="motion-stage-track motion-stage-track-ghost">
-               <span class="motion-ghost-dot" id="insp-motion-ghost"></span>
-             </div>
-           </div>`
-        : "";
-      return `
-        <div class="inspector-preview-card">
-          <div class="motion-stage" id="insp-motion-stage" data-motion-kind="${escHtml(tok.type)}" data-dur="${durMs}" data-delay="${delayMs}" data-ease="${escHtml(ease)}">
-            ${curveHtml}
-            <div class="motion-lanes" id="insp-motion-lanes" title="Click to replay animation">
-              <div class="motion-lane">
-                <div class="motion-lane-head"><span>Token preview</span><span>${laneLabel}</span></div>
-                <div class="motion-stage-track" id="insp-motion-track">
-                  <span class="motion-live-fill" id="insp-motion-fill"></span>
-                  <span class="motion-live-dot" id="insp-motion-dot"></span>
-                </div>
-              </div>
-              ${compareHtml}
-            </div>
-            <div class="motion-controls">
-              <span class="motion-spec">${escHtml(tok.cssValue)}</span>
-              <button type="button" class="replay-btn" id="insp-motion-replay">▶ Replay</button>
-            </div>
-          </div>
-        </div>`;
-    }
-    if (tok.type === "number") {
-      const numVal = tok.numberValue != null ? tok.numberValue : Number(tok.cssValue);
-      if (tok.numberKind === "lineHeight" && Number.isFinite(numVal)) {
-        return `
-          <div class="inspector-preview-card">
-            <div class="inspector-preview-stage" style="align-items:stretch">
-              <div class="lh-specimen-box">
-                <p style="line-height:${numVal}">Design tokens align spacing, rhythm, and typographic cadence across every platform.</p>
-              </div>
-              <div style="font-family:var(--mono);font-size:11.5px;color:var(--muted);text-align:center">line-height: ${escHtml(tok.cssValue)}</div>
-            </div>
-          </div>`;
-      }
-      if (tok.numberKind === "opacity" && Number.isFinite(numVal)) {
-        const pct = Math.round(Math.max(0, Math.min(1, numVal)) * 100);
-        return `
-          <div class="inspector-preview-card">
-            <div class="inspector-swatch"><div style="background:var(--accent);opacity:${numVal}"></div></div>
-            <div style="padding:10px 14px;border-top:1px solid var(--border);font-family:var(--mono);font-size:11.5px;color:var(--muted);text-align:center">${pct}% opacity (${escHtml(tok.cssValue)})</div>
-          </div>`;
-      }
-      if (tok.numberKind === "zIndex") {
-        return `
-          <div class="inspector-preview-card">
-            <div class="inspector-preview-stage">
-              <div class="z-stack" aria-hidden="true">
-                <div class="z-layer z-layer-1">base</div>
-                <div class="z-layer z-layer-2">surface</div>
-                <div class="z-layer z-layer-3">z: ${escHtml(tok.cssValue)}</div>
-              </div>
-              <div style="font-family:var(--mono);font-size:11.5px;color:var(--muted)">z-index: ${escHtml(tok.cssValue)}</div>
-            </div>
-          </div>`;
-      }
-      return `
-        <div class="inspector-preview-card">
-          <div class="inspector-preview-stage">
-            <div class="num-hero">${escHtml(tok.cssValue)}</div>
-            <div style="font-family:var(--mono);font-size:11.5px;color:var(--muted)">unitless number</div>
-          </div>
-        </div>`;
-    }
-    return `
-      <div class="inspector-preview-card">
-        <div class="inspector-preview-stage">
-          <code style="font-family:var(--mono);font-size:13px">${escHtml(tok.cssValue)}</code>
-        </div>
-      </div>`;
   }
 
   function wireMotionStage() {
@@ -267,9 +143,8 @@ pub(crate) const CATALOG_JS: &str = r#"
     const replayBtn = document.getElementById("insp-motion-replay");
     const lanes = document.getElementById("insp-motion-lanes");
 
-    const dur = Math.max(1, Number(stage.dataset.dur || 600));
-    const delay = Math.max(0, Number(stage.dataset.delay || 0));
-    const ease = stage.dataset.ease || "ease-in-out";
+    // Duration, delay and easing are the stage's own --motion-* properties.
+    const timing = "var(--motion-dur) var(--motion-ease) var(--motion-delay)";
 
     let toEnd = true;
     function play(resetFirst) {
@@ -294,14 +169,14 @@ pub(crate) const CATALOG_JS: &str = r#"
       const ghostX = toEnd ? ghostTravel : 0;
       const fillW = toEnd ? track.clientWidth : 0;
       requestAnimationFrame(() => {
-        dot.style.transition = `transform ${dur}ms ${ease} ${delay}ms`;
+        dot.style.transition = `transform ${timing}`;
         dot.style.transform = `translateX(${targetX}px)`;
         if (fill) {
-          fill.style.transition = `width ${dur}ms ${ease} ${delay}ms`;
+          fill.style.transition = `width ${timing}`;
           fill.style.width = `${fillW}px`;
         }
         if (ghost) {
-          ghost.style.transition = `transform ${dur}ms linear ${delay}ms`;
+          ghost.style.transition = "transform var(--motion-dur) linear var(--motion-delay)";
           ghost.style.transform = `translateX(${ghostX}px)`;
         }
       });
@@ -330,21 +205,14 @@ pub(crate) const CATALOG_JS: &str = r#"
       el.classList.toggle("selected", el.dataset.path === path && (!el.dataset.ctx || el.dataset.ctx === activeCtx));
     }
 
-    const tabs = [
-      ["css", "CSS"],
-      ["tailwind", "TW v4"],
-      ["ts", "TS"],
-      ["rn", "RN"],
-      ["swift", "Swift"],
-      ["kotlin", "Kotlin"],
-      ["flutter", "Flutter"],
-      ["scss", "SCSS"],
-    ];
     const snippets = tok.snippets || {};
-    if (!snippets[activeSnippetTab]) activeSnippetTab = "css";
+    const snippetNotes = tok.snippetNotes || {};
+    const tabs = (DATA.snippetTabs || []).filter(([id]) => snippets[id]);
+    if (!snippets[activeSnippetTab]) activeSnippetTab = tabs.length ? tabs[0][0] : "";
+    const activeTabLabel = (tabs.find(([id]) => id === activeSnippetTab) || ["", "Snippet"])[1];
 
     const depHtml = tok.deprecated
-      ? `<div class="badge badge-dep" style="align-self:flex-start">Deprecated${typeof tok.deprecated === "string" ? `: ${escHtml(tok.deprecated)}` : ""}</div>`
+      ? `<div class="badge badge-dep badge-wrap" style="align-self:flex-start">Deprecated${typeof tok.deprecated === "string" ? `: ${escHtml(tok.deprecated)}` : ""}</div>`
       : "";
 
     const aliasHtml =
@@ -383,13 +251,10 @@ pub(crate) const CATALOG_JS: &str = r#"
                  .map((cn) => {
                    const ct = DATA.contexts[cn] && DATA.contexts[cn][path];
                    if (!ct) return "";
-                   const sw =
-                     ct.type === "color"
-                       ? `<span class="mini-swatch" style="width:16px;height:16px;border-radius:4px"><span style="background:${escHtml(ct.cssValue)}"></span></span>`
-                       : "";
+                   const sw = ct.type === "color" && rowSwatch(cn, path) ? swatchSlot(cn, path, 16) : "";
                    return `<button type="button" class="ctx-compare-btn${cn === activeCtx ? " active" : ""}" data-switch-ctx="${escHtml(cn)}">
                      <span class="ctx-compare-left">${sw}${escHtml(cn)}</span>
-                     <span class="ctx-compare-val">${escHtml(ct.hex || ct.cssValue)}</span>
+                     <span class="ctx-compare-val" title="${escHtml(ct.cssValue)}">${escHtml(ct.hex || ct.cssValue)}</span>
                    </button>`;
                  })
                  .join("")}
@@ -406,30 +271,31 @@ pub(crate) const CATALOG_JS: &str = r#"
         <button type="button" class="inspector-close" id="insp-close" aria-label="Close inspector">✕</button>
       </div>
       ${depHtml}
-      ${renderInspectorPreview(tok)}
+      <div id="insp-preview"></div>
       ${tok.description ? `<div class="insp-section"><div class="insp-label">Description</div><p class="insp-desc">${escHtml(tok.description)}</p></div>` : ""}
-      <div class="insp-section">
-        <div class="insp-label">Platform Usage</div>
+      ${tabs.length ? `<div class="insp-section">
+        <div class="insp-label">Platform Usage${DATA.snippetDefaults ? " · default examples (no targets configured)" : ""}</div>
         <div class="code-panel">
           <div class="code-tabs">
             ${tabs
               .map(
                 ([id, lbl]) =>
-                  `<button type="button" class="code-tab${id === activeSnippetTab ? " active" : ""}" data-snippet-tab="${id}">${lbl}</button>`,
+                  `<button type="button" class="code-tab${id === activeSnippetTab ? " active" : ""}" data-snippet-tab="${escHtml(id)}">${escHtml(lbl)}</button>`,
               )
               .join("")}
           </div>
           <div class="code-body">
-            <code id="insp-code">${escHtml(snippets[activeSnippetTab] || tok.cssVar)}</code>
+            <code id="insp-code">${escHtml(snippets[activeSnippetTab])}</code>
             <button type="button" class="copy-btn" id="insp-copy">Copy</button>
           </div>
         </div>
-      </div>
+        ${snippetNotes[activeSnippetTab] ? `<p class="insp-desc">${escHtml(snippetNotes[activeSnippetTab])}</p>` : ""}
+      </div>` : ""}
       ${ctxCompareHtml}
       <div class="insp-section">
         <div class="insp-label">Resolved Spec Properties</div>
         <div class="kv-list">
-          <div class="kv-row"><span class="kv-k">CSS Variable</span><span class="kv-v">${escHtml(tok.cssVar)}</span></div>
+          ${tok.cssVar ? `<div class="kv-row"><span class="kv-k">CSS Variable</span><span class="kv-v">${escHtml(tok.cssVar)}</span></div>` : ""}
           <div class="kv-row"><span class="kv-k">Value</span><span class="kv-v">${escHtml(tok.cssValue)}</span></div>
           ${tok.hex ? `<div class="kv-row"><span class="kv-k">sRGB Hex</span><span class="kv-v">${escHtml(tok.hex)}</span></div>` : ""}
           ${tok.colorSpace ? `<div class="kv-row"><span class="kv-k">Color Space</span><span class="kv-v">${escHtml(tok.colorSpace)}</span></div>` : ""}
@@ -440,12 +306,15 @@ pub(crate) const CATALOG_JS: &str = r#"
       ${depsHtml}
     `;
 
+    document.getElementById("insp-preview").replaceWith(previewNode(tok));
+    fillSwatches(inspectorInner);
+
     const closeBtn = document.getElementById("insp-close");
     if (closeBtn) closeBtn.addEventListener("click", () => inspector.classList.remove("open"));
     const copyBtn = document.getElementById("insp-copy");
     if (copyBtn) {
       copyBtn.addEventListener("click", () => {
-        copyText(snippets[activeSnippetTab] || tok.cssVar, activeSnippetTab.toUpperCase());
+        copyText(snippets[activeSnippetTab], activeTabLabel);
       });
     }
     for (const tabBtn of inspectorInner.querySelectorAll("[data-snippet-tab]")) {
@@ -585,7 +454,7 @@ pub(crate) const CATALOG_JS: &str = r#"
         if (!term) return true;
         return (
           t.path.toLowerCase().includes(term) ||
-          t.cssVar.toLowerCase().includes(term) ||
+          (t.cssVar || "").toLowerCase().includes(term) ||
           t.type.toLowerCase().includes(term) ||
           t.cssValue.toLowerCase().includes(term) ||
           (t.description || "").toLowerCase().includes(term)
@@ -604,8 +473,8 @@ pub(crate) const CATALOG_JS: &str = r#"
     cmdResults.innerHTML = cmdMatches
       .map((t, idx) => {
         const swatch =
-          t.type === "color"
-            ? `<span class="mini-swatch" style="width:18px;height:18px;border-radius:4px"><span style="background:${escHtml(t.cssValue)}"></span></span>`
+          t.type === "color" && rowSwatch(activeCtx, t.path)
+            ? swatchSlot(activeCtx, t.path, 18)
             : `<span class="type-dot dot-${escHtml(t.type)}"></span>`;
         return `<button type="button" class="cmd-item${idx === cmdIndex ? " active" : ""}" data-cmd-idx="${idx}">
           <span class="cmd-item-left">${swatch}<span class="cmd-item-path">${escHtml(t.path)}</span></span>
@@ -613,6 +482,7 @@ pub(crate) const CATALOG_JS: &str = r#"
         </button>`;
       })
       .join("");
+    fillSwatches(cmdResults);
     for (const btn of cmdResults.querySelectorAll("[data-cmd-idx]")) {
       btn.addEventListener("click", () => {
         const tok = cmdMatches[Number(btn.dataset.cmdIdx)];

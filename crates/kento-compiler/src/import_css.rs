@@ -6,6 +6,7 @@
 //! strict DTCG 2025.10 project (`tokens/*.tokens.json`, `system.resolver.json`, `kento.toml`).
 
 use crate::format::canonicalize_json;
+use crate::import_names::{ImportOptions, NameHint};
 use crate::interop::{ImportedProject, InteropError, parse_legacy_hex_to_dtcg};
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -63,8 +64,17 @@ struct CssBlock {
 
 /// Imports a CSS stylesheet containing custom properties (`--*`) into a canonical
 /// strict DTCG 2025.10 Kento project.
-#[allow(clippy::too_many_lines)]
 pub fn import_css_variables(raw_css: &str) -> Result<ImportedProject, InteropError> {
+    import_css_variables_with(raw_css, ImportOptions::default())
+}
+
+/// [`import_css_variables`] with [`ImportOptions`]: with `roles`, a property's name is read
+/// as words when it decides a type (see [`crate::import_names`]).
+#[allow(clippy::too_many_lines)]
+pub fn import_css_variables_with(
+    raw_css: &str,
+    options: ImportOptions,
+) -> Result<ImportedProject, InteropError> {
     let stripped = strip_css_comments(raw_css);
     let mut blocks = Vec::new();
     parse_css_blocks(&stripped, None, &mut blocks);
@@ -181,10 +191,10 @@ pub fn import_css_variables(raw_css: &str) -> Result<ImportedProject, InteropErr
         .collect();
 
     for var_name in &all_var_names {
-        if resolve_css_var_value(var_name, &combined_default, &wide_base, 0).is_some()
+        if resolve_css_var_value(var_name, &combined_default, &wide_base, 0, options).is_some()
             || theme_vars
                 .values()
-                .any(|m| resolve_css_var_value(var_name, m, &wide_base, 0).is_some())
+                .any(|m| resolve_css_var_value(var_name, m, &wide_base, 0, options).is_some())
         {
             valid_var_names.insert(var_name.clone());
         }
@@ -201,6 +211,7 @@ pub fn import_css_variables(raw_css: &str) -> Result<ImportedProject, InteropErr
             &combined_default,
             &valid_var_names,
             &var_to_path,
+            options,
         ) {
             resolved_base_tokens.push((name.clone(), tok));
         }
@@ -228,6 +239,7 @@ pub fn import_css_variables(raw_css: &str) -> Result<ImportedProject, InteropErr
                 &merged_env,
                 &valid_var_names,
                 &var_to_path,
+                options,
             ) {
                 list.push((name.clone(), tok));
             }
@@ -366,6 +378,7 @@ pub fn import_css_variables(raw_css: &str) -> Result<ImportedProject, InteropErr
         token_count,
         sets_imported,
         modes_imported,
+        warnings: Vec::new(),
     })
 }
 
@@ -609,13 +622,14 @@ fn resolve_css_var_value(
     env: &BTreeMap<String, String>,
     wide_env: &BTreeMap<String, String>,
     depth: usize,
+    options: ImportOptions,
 ) -> Option<(&'static str, Value)> {
     if depth > 12 {
         return None;
     }
     let raw = env.get(var_name)?;
     if let Some((target, fallback)) = parse_css_var_ref(raw) {
-        if let Some(res) = resolve_css_var_value(&target, env, wide_env, depth + 1) {
+        if let Some(res) = resolve_css_var_value(&target, env, wide_env, depth + 1, options) {
             return Some(res);
         }
         if let Some(fb) = fallback {
@@ -623,13 +637,20 @@ fn resolve_css_var_value(
                 var_name,
                 &fb,
                 wide_env.get(var_name).map(String::as_str),
+                options,
             );
         }
         return None;
     }
-    parse_typed_css_value(var_name, raw, wide_env.get(var_name).map(String::as_str))
+    parse_typed_css_value(
+        var_name,
+        raw,
+        wide_env.get(var_name).map(String::as_str),
+        options,
+    )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn build_dtcg_token_from_css(
     var_name: &str,
     raw_val: &str,
@@ -638,6 +659,7 @@ fn build_dtcg_token_from_css(
     env: &BTreeMap<String, String>,
     valid_vars: &BTreeSet<String>,
     var_to_path: &BTreeMap<String, String>,
+    options: ImportOptions,
 ) -> Option<Value> {
     let mut obj = Map::new();
 
@@ -645,7 +667,7 @@ fn build_dtcg_token_from_css(
         if target != var_name
             && valid_vars.contains(&target)
             && let Some(alias_path) = var_to_path.get(&target)
-            && let Some((ty, _)) = resolve_css_var_value(&target, env, &BTreeMap::new(), 0)
+            && let Some((ty, _)) = resolve_css_var_value(&target, env, &BTreeMap::new(), 0, options)
         {
             obj.insert("$type".to_owned(), Value::String(ty.to_owned()));
             obj.insert(
@@ -669,6 +691,7 @@ fn build_dtcg_token_from_css(
                 env,
                 valid_vars,
                 var_to_path,
+                options,
             );
         }
         return None;
@@ -690,7 +713,7 @@ fn build_dtcg_token_from_css(
         return Some(Value::Object(obj));
     }
 
-    let (ty, val) = parse_typed_css_value(var_name, raw_val, wide_val)?;
+    let (ty, val) = parse_typed_css_value(var_name, raw_val, wide_val, options)?;
     obj.insert("$type".to_owned(), Value::String(ty.to_owned()));
     obj.insert("$value".to_owned(), val);
     if let Some(sys) = forced_color {
@@ -740,8 +763,9 @@ pub(crate) fn parse_typed_css_value(
     name_hint: &str,
     raw: &str,
     wide_gamut_raw: Option<&str>,
+    options: ImportOptions,
 ) -> Option<(&'static str, Value)> {
-    let lower_name = name_hint.to_ascii_lowercase();
+    let name = NameHint::new(name_hint, options);
     let s = raw.trim();
 
     // 1. Color (with optional P3/OKLCH wide-gamut upgrade preserving sRGB hex fallback)
@@ -774,12 +798,7 @@ pub(crate) fn parse_typed_css_value(
     // 4. Dimension (`px` / `rem` / `0`)
     if let Some(dim) = parse_css_dimension(s) {
         // Avoid classifying unitless `0` as dimension if it's clearly opacity or z-index
-        if s == "0"
-            && (lower_name.contains("opacity")
-                || lower_name.contains("z-index")
-                || lower_name.contains("z_index")
-                || lower_name.contains("weight"))
-        {
+        if s == "0" && (name.opacity() || name.z_index() || name.weight()) {
             return Some(("number", json!(0)));
         }
         return Some(("dimension", dim));
@@ -791,7 +810,7 @@ pub(crate) fn parse_typed_css_value(
     }
 
     // 6. Font weight
-    if lower_name.contains("weight")
+    if name.weight()
         && let Ok(w) = s.parse::<u16>()
         && (1..=1000).contains(&w)
     {
@@ -806,9 +825,7 @@ pub(crate) fn parse_typed_css_value(
     }
 
     // 8. Font family (comma-separated or quoted font stack when name indicates font)
-    if (lower_name.contains("font-family")
-        || lower_name.contains("font_family")
-        || lower_name.contains("font-stack"))
+    if name.font_family()
         && let Some(ff) = parse_css_font_family(s)
     {
         return Some(("fontFamily", ff));
@@ -1233,7 +1250,7 @@ fn parse_single_shadow_layer(raw: &str) -> Option<Value> {
     Some(Value::Object(obj))
 }
 
-fn split_css_shadow_tokens(s: &str) -> Vec<String> {
+pub(crate) fn split_css_shadow_tokens(s: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut cur = String::new();
     let mut depth = 0usize;

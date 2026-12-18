@@ -1,6 +1,7 @@
 import wasmInit, {
   auditProject as wasmAuditProject,
   buildProject as wasmBuildProject,
+  exportProject as wasmExportProject,
   checkBuildProject as wasmCheckBuildProject,
   checkColorContrast as wasmCheckColorContrast,
   checkColorContrastOver as wasmCheckColorContrastOver,
@@ -276,7 +277,9 @@ export function compileVanillaExtract(tokens) {
 /**
  * Export DTCG 2025.10 tokens to Tokens Studio JSON.
  * @param {string | Record<string, unknown>} tokens
- * @param {{ preserveReferences?: boolean }} [options]
+ * @param {{ preserveReferences?: boolean, rootKey?: string }} [options] `rootKey` writes
+ *   every `$root` token as that child key of its group (`color.blue.DEFAULT`), which is what
+ *   lets a token that is also a group be exported; see `importTokensStudio`.
  */
 export function exportTokensStudio(tokens, options = {}) {
   ensureInitialized();
@@ -284,6 +287,7 @@ export function exportTokensStudio(tokens, options = {}) {
     wasmExportTokensStudio(
       toJsonString(tokens),
       Boolean(options.preserveReferences ?? true),
+      options.rootKey ?? undefined,
     ),
   );
 }
@@ -339,28 +343,38 @@ export function compileUnoCss(tokens, options = {}) {
 /**
  * Import a Figma Variables REST API JSON export into canonical DTCG 2025.10 virtual project files.
  * @param {string | Record<string, unknown>} figmaPayload
+ * @param {{ roles?: boolean }} [options] `roles` reads variable names as whole words, lets
+ *   scopes decide a type before the name (effect and paragraph-indent scopes are lengths), and
+ *   gives variables linked by aliases one type. Off by default.
  */
-export function importFigma(figmaPayload) {
+export function importFigma(figmaPayload, options = {}) {
   ensureInitialized();
-  return JSON.parse(wasmImportFigma(toJsonString(figmaPayload)));
+  return JSON.parse(wasmImportFigma(toJsonString(figmaPayload), Boolean(options?.roles)));
 }
 
 /**
  * Import a legacy or mixed Tokens Studio JSON export into canonical DTCG 2025.10 virtual project files.
  * @param {string | Record<string, unknown>} tokensStudioPayload
+ * @param {{ rootKey?: string }} [options] `rootKey` is the child key that stands for a group's
+ *   `$root` token, as `exportProject(..., { rootKey })` wrote it: a token at that key becomes
+ *   `$root` again and references to it follow.
  */
-export function importTokensStudio(tokensStudioPayload) {
+export function importTokensStudio(tokensStudioPayload, options = {}) {
   ensureInitialized();
-  return JSON.parse(wasmImportTokensStudio(toJsonString(tokensStudioPayload)));
+  return JSON.parse(
+    wasmImportTokensStudio(toJsonString(tokensStudioPayload), options?.rootKey ?? undefined),
+  );
 }
 
 /**
  * Import CSS custom properties (`--*`) into canonical DTCG 2025.10 virtual project files.
  * @param {string} rawCss
+ * @param {{ roles?: boolean }} [options] `roles` reads property names as whole words. Off by
+ *   default.
  */
-export function importCss(rawCss) {
+export function importCss(rawCss, options = {}) {
   ensureInitialized();
-  return JSON.parse(wasmImportCss(String(rawCss)));
+  return JSON.parse(wasmImportCss(String(rawCss), Boolean(options?.roles)));
 }
 
 /**
@@ -484,6 +498,31 @@ export function buildProject(manifestToml, files, contexts = {}) {
       manifestToml,
       JSON.stringify(files),
       JSON.stringify(contexts),
+    ),
+  );
+}
+
+/**
+ * Build one checked interop document for a project. The project's configured targets do not
+ * run: the response's only file is the document, and `ok` is false (with diagnostics) when
+ * the export would lose tokens or a context does not resolve.
+ * @param {string} manifestToml
+ * @param {Record<string, string>} files
+ * @param {"figma" | "tokens-studio"} format
+ * @param {Record<string, string>} [contexts]
+ * @param {{ rootKey?: string }} [options] `rootKey` (`tokens-studio` only) writes every `$root`
+ *   token as that child key of its group, e.g. `color.blue.$root` as `color.blue.DEFAULT`.
+ *   Without it a `$root` beside child tokens fails the export.
+ */
+export function exportProject(manifestToml, files, format, contexts = {}, options = {}) {
+  ensureInitialized();
+  return JSON.parse(
+    wasmExportProject(
+      manifestToml,
+      JSON.stringify(files),
+      JSON.stringify(contexts),
+      format,
+      options?.rootKey ?? undefined,
     ),
   );
 }

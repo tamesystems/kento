@@ -4,6 +4,7 @@
 pub mod config;
 pub mod diagnostic;
 pub mod graph;
+pub mod role;
 pub mod token;
 pub mod typed;
 
@@ -13,6 +14,7 @@ pub use config::{
 };
 pub use diagnostic::{Diagnostic, DiagnosticCode, Severity, SourceSpan};
 pub use graph::TokenGraph;
+pub use role::{RoleSource, TokenRole};
 pub use token::{
     GroupMetadata, TokenDeprecation, TokenNode, TokenPath, TokenPathError, TokenRef, TokenType,
     TokenValue, extract_refs_from_value,

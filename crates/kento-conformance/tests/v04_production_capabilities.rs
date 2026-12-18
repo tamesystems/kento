@@ -596,7 +596,7 @@ export const styles = {
     )
     .unwrap();
 
-    let manifest = build_audit_manifest(&config, &check, &base_dir);
+    let manifest = build_audit_manifest(&config, &check, &base_dir).expect("audit manifest");
     let sources = discover_audit_sources(&base_dir, &manifest, &[]);
     assert_eq!(
         sources.len(),
@@ -905,7 +905,7 @@ fn audit_flags_top_level_scss_variables_and_nested_media_compound_selectors() {
     );
 
     // Top-level SCSS variables with hardcoded hex colors are flagged.
-    let manifest = build_audit_manifest(&config, &check, &base_dir);
+    let manifest = build_audit_manifest(&config, &check, &base_dir).expect("audit manifest");
     let mut sources = BTreeMap::new();
     sources.insert(
         "src/theme.scss".to_owned(),
@@ -930,7 +930,7 @@ fn tear_audit_sources_never_panics_on_arbitrary_utf8_css_and_tsx() {
     write_redwood_multi_axis_project(&dir);
     let (config, base_dir) = Config::load_or_discover(Some(&dir)).expect("load");
     let check = check_project(&config, &base_dir, &BTreeMap::new()).expect("check");
-    let manifest = build_audit_manifest(&config, &check, &base_dir);
+    let manifest = build_audit_manifest(&config, &check, &base_dir).expect("audit manifest");
     let _ = std::fs::remove_dir_all(&dir);
 
     property((r#gen::string(), r#gen::string()), |_cx, (tsx, css)| {

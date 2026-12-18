@@ -448,6 +448,28 @@ fn xcassets_emits_combined_dark_and_high_contrast_appearances_for_cisco_momentum
         },
     );
     let check = check_project(&config, &base_dir, &BTreeMap::new()).expect("check momentum");
+
+    // Momentum's dark and high-contrast themes define colors the default (light) theme lacks.
+    // A color set needs a default color, so the catalog cannot hold them: the build says so,
+    // and they are left to `exclude`.
+    let Err(kento_compiler::CompileError::StrandedTokens(report)) =
+        generate_targets(&config, &check, &base_dir)
+    else {
+        panic!("colors only a non-default theme defines were dropped without a word");
+    };
+    assert!(
+        report.0.iter().all(|t| {
+            t.context.starts_with("theme=")
+                && !check.resolved.keys().any(|p| p.as_str() == t.path)
+                && t.reason
+                    == kento_compiler::StrandedReason::NoDeclaration(
+                        "default color for its color set",
+                    )
+        }),
+        "{report}"
+    );
+    let target = config.targets.get_mut("ios").expect("ios target");
+    target.exclude = report.0.iter().map(|t| t.path.clone()).collect();
     let files = generate_targets(&config, &check, &base_dir).expect("generate xcassets");
 
     let has_combined_hc_dark = files.iter().any(|f| {

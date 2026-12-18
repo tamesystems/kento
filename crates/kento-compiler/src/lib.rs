@@ -15,9 +15,11 @@ pub mod fluid;
 pub mod flutter;
 pub mod format;
 pub mod import_css;
+pub mod import_names;
 pub mod import_sd;
 pub mod interop;
 pub mod kotlin;
+pub mod ledger;
 pub mod lint;
 pub mod lit;
 pub mod panda;
@@ -28,7 +30,10 @@ pub mod swift;
 pub mod tailwind;
 pub mod tailwind_v3;
 pub mod test_runner;
+mod tokens_studio_heights;
+mod tokens_studio_values;
 pub mod typescript;
+pub mod units;
 pub mod unocss;
 pub mod watch;
 pub mod xcassets;
@@ -41,8 +46,9 @@ pub use audit::{
     render_audit_markdown, render_audit_sarif, render_audit_text, should_ignore_source_file,
 };
 pub use context_ir::{
-    CompoundOverride, ContextSnapshot, ModifierAxis, MultiAxisIR, context_matches_filters,
-    discover_context_matrix, format_context_key,
+    CompoundOverride, ContextFailure, ContextFailureReport, ContextNeed, ContextSnapshot,
+    ModifierAxis, MultiAxisIR, context_matches_filters, discover_context_matrix,
+    format_context_key,
 };
 pub use css_in_js::{
     StylexGenerator, VanillaExtractGenerator, generate_multi_context_stylex,
@@ -53,7 +59,10 @@ pub use diff::{
     diff_snapshots,
 };
 pub use docs::{
-    DocsGenerator, html_escape, render_html_catalog, render_multi_context_html_catalog,
+    DocsGenerator, docs_rem_base, html_escape, render_html_catalog,
+    render_html_catalog_from_ledger, render_html_catalog_with_rem_base,
+    render_multi_context_html_catalog, render_multi_context_html_catalog_from_ledger,
+    render_multi_context_html_catalog_with_rem_base,
 };
 pub use drift::{
     BuildCheckReport, DriftStatus, FileDrift, check_outputs_in_memory, check_outputs_on_disk,
@@ -65,15 +74,29 @@ pub use filter::{
 };
 pub use fix::{FixChange, FixDocumentResult, fix_dtcg_str};
 pub use fluid::{FLUID_EXT_KEY, FORCED_COLORS_EXT_KEY, forced_color_for_token, format_fluid_clamp};
-pub use flutter::{FlutterGenerator, render_multi_context_flutter};
+pub use flutter::{
+    FlutterGenerator, render_multi_context_flutter, render_multi_context_flutter_checked,
+};
 pub use format::{canonicalize_json, format_dtcg_str};
-pub use import_css::{CSS_SYSTEM_COLORS, canonical_system_color, import_css_variables};
+pub use import_css::{
+    CSS_SYSTEM_COLORS, canonical_system_color, import_css_variables, import_css_variables_with,
+};
+pub use import_names::ImportOptions;
 pub use import_sd::import_style_dictionary;
 pub use interop::{
-    FigmaGenerator, ImportedProject, InteropError, TokensStudioGenerator, export_figma_variables,
-    export_tokens_studio, import_figma_variables, import_tokens_studio, parse_legacy_hex_to_dtcg,
+    FigmaGenerator, ImportedProject, InteropError, RootKey, TokensStudioGenerator,
+    TokensStudioOptions, export_figma_variables, export_figma_variables_checked,
+    export_tokens_studio, export_tokens_studio_checked, export_tokens_studio_checked_with,
+    export_tokens_studio_with, import_figma_variables, import_figma_variables_with,
+    import_tokens_studio, import_tokens_studio_with, parse_legacy_hex_to_dtcg,
 };
-pub use kotlin::{KotlinGenerator, render_multi_context_kotlin};
+pub use kotlin::{
+    KotlinGenerator, render_multi_context_kotlin, render_multi_context_kotlin_checked,
+};
+pub use ledger::{
+    Collision, CollisionKind, CollisionReport, EmitLedger, EmitRecord, LedgerTarget, NameRule,
+    RoleSeen, Scope, Unplaced, UnplacedWhy, checked_export,
+};
 pub use lint::{
     DeprecatedReferenceValidator, UnusedPrimitiveValidator, run_configured_lint_rules,
     run_default_lints, run_project_lints,
@@ -83,7 +106,7 @@ pub use panda::{PandaGenerator, generate_multi_context_panda};
 pub use react_native::{ReactNativeGenerator, render_multi_axis_rn};
 pub use report::{render_diff_markdown, render_lint_markdown, render_test_markdown};
 pub use scss::{ScssGenerator, generate_multi_context_scss};
-pub use swift::{SwiftGenerator, render_multi_context_swift};
+pub use swift::{SwiftGenerator, render_multi_context_swift, render_multi_context_swift_checked};
 pub use tailwind::TailwindGenerator;
 pub use tailwind_v3::TailwindV3Generator;
 pub use test_runner::{
@@ -96,8 +119,8 @@ pub use watch::{WatchDiff, WatchEngine, collect_watch_paths, fnv1a_64, snapshot_
 pub use xcassets::{XcassetsGenerator, generate_multi_context_xcassets};
 
 use kento_core::{
-    Config, Diagnostic, FontFamilyValue, Severity, StrokeStyleValue, TokenGraph, TokenPath,
-    TokenValue, TypedValue,
+    Config, Diagnostic, FontFamilyValue, Severity, StrokeStyleValue, TargetConfig, TokenGraph,
+    TokenPath, TokenValue, TypedValue,
 };
 use kento_parser::{merge_token_documents, parse_value_into};
 use kento_plugin::{GenerateContext, GeneratedFile, Generator, PluginError};
@@ -131,6 +154,27 @@ pub enum CompileError {
         path: PathBuf,
         source: std::io::Error,
     },
+    /// Generated output would silently lose data; reported before anything is written.
+    #[error("{0}")]
+    Collisions(CollisionReport),
+    /// A modifier context that a target (or tool) needs failed to resolve; reported before
+    /// anything is written.
+    #[error("{0}")]
+    ContextResolution(ContextFailureReport),
+    /// A role-aware target would emit one key for a token whose role differs between modes;
+    /// reported before anything is written.
+    #[error("{0}")]
+    RoleConflicts(RoleConflictReport),
+    /// A `split_by_group` target would drop tokens that only a non-default context defines,
+    /// because their group has no file; reported before anything is written.
+    #[error("{0}")]
+    StrandedTokens(StrandedTokenReport),
+    /// A refused write (`error`) whose empty placeholder files could not all be removed.
+    #[error("{error}\n{}", notes.join("\n"))]
+    Leftovers {
+        error: Box<CompileError>,
+        notes: Vec<String>,
+    },
 }
 
 /// Output of loading, parsing, resolving, and validating a Kento project.
@@ -140,6 +184,9 @@ pub struct CheckOutput {
     pub graph: TokenGraph,
     pub resolved: BTreeMap<TokenPath, ResolvedToken>,
     pub diagnostics: Vec<Diagnostic>,
+    /// For each modifier, where its active context gets each token its sources set
+    /// themselves (see [`ResolverRunOutput::context_origins`]). Empty without a resolver.
+    pub context_origins: BTreeMap<String, BTreeMap<TokenPath, String>>,
 }
 
 impl CheckOutput {
@@ -193,6 +240,7 @@ pub fn load_snapshot(
             graph: run.graph,
             resolved: run.resolution.tokens,
             diagnostics: run.diagnostics,
+            context_origins: run.context_origins,
         });
     }
 
@@ -233,6 +281,7 @@ pub fn load_snapshot(
         graph,
         resolved,
         diagnostics,
+        context_origins: BTreeMap::new(),
     })
 }
 
@@ -252,6 +301,7 @@ pub fn check_project(
             graph: run.graph,
             resolved: run.resolution.tokens,
             diagnostics: run.diagnostics,
+            context_origins: run.context_origins,
         });
     }
 
@@ -311,6 +361,7 @@ pub fn check_project(
         graph,
         resolved,
         diagnostics,
+        context_origins: BTreeMap::new(),
     })
 }
 
@@ -340,12 +391,14 @@ pub fn discover_project_json_files(config: &Config, base_dir: &Path) -> Vec<Path
 
 /// Builds a full [`AuditManifest`] for a filesystem-backed Kento project, indexing all
 /// resolver contexts/axes when a `.resolver.json` is configured.
-#[must_use]
+///
+/// # Errors
+/// [`CompileError::ContextResolution`] when a modifier context the audit indexes fails to resolve.
 pub fn build_audit_manifest(
     config: &Config,
     check: &CheckOutput,
     base_dir: &Path,
-) -> AuditManifest {
+) -> Result<AuditManifest, CompileError> {
     let resolver_pair = load_target_resolver(config, base_dir);
     let resolver_doc = resolver_pair.as_ref().map(|(_, doc)| doc);
     build_audit_manifest_with_resolver(config, check, resolver_doc, |inputs| match &resolver_pair {
@@ -356,23 +409,307 @@ pub fn build_audit_manifest(
 
 /// Builds a full [`AuditManifest`] using an abstract resolver closure (shared between
 /// filesystem CLI and in-memory WASM / VFS).
-#[must_use]
+///
+/// # Errors
+/// [`CompileError::ContextResolution`] when a modifier context the audit indexes fails to resolve.
 pub fn build_audit_manifest_with_resolver(
     config: &Config,
     check: &CheckOutput,
     resolver_doc: Option<&ResolverDocument>,
     resolve: impl Fn(&BTreeMap<String, String>) -> ResolverRunOutput,
-) -> AuditManifest {
+) -> Result<AuditManifest, CompileError> {
     let multi_ir = resolver_doc.and_then(|doc| {
         let baseline = ContextSnapshot {
             inputs: check.active_contexts.clone(),
             graph: check.graph.clone(),
             resolved: check.resolved.clone(),
+            context_origins: check.context_origins.clone(),
         };
         let ir = MultiAxisIR::build(doc, &check.active_contexts, baseline, &resolve);
         if ir.axes.is_empty() { None } else { Some(ir) }
     });
-    AuditManifest::from_project(config, &check.graph, &check.resolved, multi_ir.as_ref())
+    // The audit indexes every slice and combination; a missing one would hide real tokens.
+    if let Some(ir) = &multi_ir
+        && !ir.failed.is_empty()
+    {
+        return Err(CompileError::ContextResolution(ContextFailureReport(
+            ir.failed.clone(),
+        )));
+    }
+    let stylesheets = stylesheet_ledger_with_resolver(
+        config,
+        check,
+        resolver_doc,
+        &resolve,
+        config.audit.css_var_prefix.as_deref(),
+        false,
+    )?;
+    Ok(AuditManifest::from_project(
+        config,
+        &check.graph,
+        &check.resolved,
+        multi_ir.as_ref(),
+        &stylesheets,
+    ))
+}
+
+/// Generated artifacts plus the ledger of what each built-in generator emitted into them.
+pub struct BuildOutput {
+    pub files: Vec<GeneratedFile>,
+    pub ledger: EmitLedger,
+    /// One line per target that leaves `roles` off although turning it on would change what
+    /// the target emits, with the number of tokens affected.
+    pub notes: Vec<String>,
+}
+
+/// A token whose role differs between two modes that one role-aware target emits together.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RoleConflict {
+    pub path: String,
+    pub target: String,
+    pub plugin: String,
+    /// `(context, "role (type)")` for the first mode the target wrote the token for and for
+    /// the mode that disagrees.
+    pub baseline: (String, String),
+    pub other: (String, String),
+    /// The `$type` differs (whatever the roles are): only making the types agree settles it.
+    pub type_differs: bool,
+}
+
+/// Every [`RoleConflict`] of a failed build.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RoleConflictReport(pub Vec<RoleConflict>);
+
+impl std::fmt::Display for RoleConflictReport {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{} token(s) have a different role or type in different modes; no files were written:",
+            self.0.len()
+        )?;
+        for c in &self.0 {
+            write!(
+                f,
+                "\n  - token '{}' is {} in {} but {} in {} (target '{}' [{}], roles = true). ",
+                c.path, c.baseline.1, c.baseline.0, c.other.1, c.other.0, c.target, c.plugin,
+            )?;
+            if c.type_differs {
+                write!(f, "Give the token the same $type in every mode.")?;
+            } else {
+                write!(
+                    f,
+                    "Set $extensions[\"{}\"] on the token so every mode agrees.",
+                    kento_core::role::ROLE_EXTENSION
+                )?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// A token that a target has nowhere to write for a non-default context, usually because
+/// only that context defines it: see [`StrandedReason`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StrandedToken {
+    pub path: String,
+    pub group: String,
+    pub target: String,
+    pub plugin: String,
+    /// The context that defines it, as `axis=value`.
+    pub context: String,
+    pub reason: StrandedReason,
+    /// For [`StrandedReason::Contested`], the context whose value took the place.
+    pub other_context: Option<String>,
+}
+
+impl StrandedToken {
+    /// A token a generator reported it has nowhere to write. `target` is empty when the
+    /// generator ran outside a configured build.
+    fn unplaced(unplaced: &ledger::Unplaced) -> Self {
+        let (reason, other_context) = match &unplaced.why {
+            ledger::UnplacedWhy::Undeclared => {
+                (StrandedReason::NoDeclaration(unplaced.needs), None)
+            }
+            ledger::UnplacedWhy::DefaultType(is) => (
+                StrandedReason::DefaultType {
+                    is,
+                    needs: unplaced.needs,
+                },
+                None,
+            ),
+            ledger::UnplacedWhy::Contested(other) => (
+                StrandedReason::Contested(unplaced.needs),
+                Some(other.to_string()),
+            ),
+        };
+        Self {
+            path: unplaced.path.as_str().to_owned(),
+            group: filter::top_level_group(&unplaced.path).to_owned(),
+            target: unplaced.target.to_string(),
+            plugin: unplaced.plugin.to_string(),
+            context: unplaced.context.to_string(),
+            reason,
+            other_context,
+        }
+    }
+}
+
+/// Why a target cannot write a [`StrandedToken`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum StrandedReason {
+    /// Its top-level group has no tokens in the default context: a `split_by_group` target
+    /// writes one file per default-context group, so no file can carry it.
+    NoGroupFile,
+    /// The target's format declares every token from the default context and only overrides
+    /// values per context; the payload names the declaration the token would have needed
+    /// (a `stylex.defineVars` entry, a theme contract entry, a Panda `base` value).
+    NoDeclaration(&'static str),
+    /// As [`NoDeclaration`](Self::NoDeclaration), but the default context does have the token,
+    /// as another type: it is an `is` (a color) in the context, and the format has no `needs`
+    /// (a default color) to override.
+    DefaultType {
+        is: &'static str,
+        needs: &'static str,
+    },
+    /// Two contexts are written to one place of the format (the payload: an Apple
+    /// appearance) with different values; [`StrandedToken::other_context`] took it.
+    Contested(&'static str),
+}
+
+/// Every [`StrandedToken`] of a failed build.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StrandedTokenReport(pub Vec<StrandedToken>);
+
+impl std::fmt::Display for StrandedTokenReport {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{} token(s) would be dropped from a non-default context; no files were written:",
+            self.0.len()
+        )?;
+        for t in &self.0 {
+            // Reported by a generator called directly: there is no target table to edit.
+            let (holder, or_else) = if t.target.is_empty() {
+                (
+                    "the output".to_owned(),
+                    "leave it out of the tokens passed in".to_owned(),
+                )
+            } else {
+                (
+                    format!("target '{}' [{}]", t.target, t.plugin),
+                    format!(
+                        "add it to `exclude` under [targets.{}] in kento.toml",
+                        t.target
+                    ),
+                )
+            };
+            let declares = "the format declares tokens from the default context and only \
+                            overrides their values per context";
+            match t.reason {
+                StrandedReason::NoGroupFile => write!(
+                    f,
+                    "\n  - token '{}' exists in context {} but its group '{}' has no tokens in \
+                     the default context, so target '{}' [{}] (`split_by_group`) writes no '{}' \
+                     file to hold it. Give the group a token in the default context, or add the \
+                     token to `exclude` under [targets.{}] in kento.toml.",
+                    t.path, t.context, t.group, t.target, t.plugin, t.group, t.target,
+                )?,
+                StrandedReason::NoDeclaration(needs) => write!(
+                    f,
+                    "\n  - token '{}' exists in context {} but not in the default context, and \
+                     {holder} has no {needs} to hold it: {declares}. Give the token a value in \
+                     the default context, or {or_else}.",
+                    t.path, t.context,
+                )?,
+                StrandedReason::DefaultType { is, needs } => write!(
+                    f,
+                    "\n  - token '{}' is a {is} in context {} but not in the default context, \
+                     where it has another type, and {holder} has no {needs} to hold it: \
+                     {declares}. Make the token a {is} in the default context, or {or_else}.",
+                    t.path, t.context,
+                )?,
+                StrandedReason::Contested(place) => write!(
+                    f,
+                    "\n  - token '{}' has one value in context {} and another in context {}, \
+                     and {holder} writes both contexts as {place}, which holds one value. \
+                     Give the token the same value in both, rename a context so that only one \
+                     of them is written there, or {or_else}.",
+                    t.path,
+                    t.context,
+                    t.other_context.as_deref().unwrap_or("?"),
+                )?,
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Role-aware targets write one key per token for all modes, so a token must be the same
+/// kind of thing in every mode a target writes it for. Computed from what the generators
+/// actually wrote ([`ledger::RoleSeen`]): a token a target never emits, or a mode it never
+/// reads, cannot conflict.
+fn role_conflicts(config: &Config, seen: &[ledger::RoleSeen]) -> Vec<RoleConflict> {
+    let label = |context: &str| {
+        if context.is_empty() {
+            "the default context".to_owned()
+        } else {
+            context.to_owned()
+        }
+    };
+    let kind = |s: &ledger::RoleSeen| {
+        format!(
+            "{} ({})",
+            s.role.as_str(),
+            s.token_type.map_or("untyped", |ty| ty.as_dtcg_str())
+        )
+    };
+    let mut first: BTreeMap<(&str, &TokenPath), &ledger::RoleSeen> = BTreeMap::new();
+    let mut out: BTreeMap<(&str, &TokenPath), RoleConflict> = BTreeMap::new();
+    for s in seen {
+        let Some(target) = config.targets.get(&*s.target).filter(|t| t.roles) else {
+            continue;
+        };
+        let key = (&*s.target, &s.path);
+        let base = *first.entry(key).or_insert(s);
+        // The type is compared whatever the role is, `unknown` included.
+        let type_differs = s.token_type != base.token_type;
+        if type_differs || s.role != base.role {
+            out.entry(key).or_insert_with(|| RoleConflict {
+                path: s.path.as_str().to_owned(),
+                target: s.target.to_string(),
+                plugin: target.plugin.clone(),
+                baseline: (label(&base.context), kind(base)),
+                other: (label(&s.context), kind(s)),
+                type_differs,
+            });
+        }
+    }
+    out.into_values().collect()
+}
+
+/// One line per target that leaves `roles` off although turning it on would change its
+/// output: the number of distinct tokens, over every mode the target wrote, that would get
+/// another name, bucket, unit or scope. References to a renamed token follow it and are not
+/// counted separately.
+fn role_notes(config: &Config, seen: &[ledger::RoleSeen]) -> Vec<String> {
+    let mut would_change: BTreeMap<&str, BTreeSet<&TokenPath>> = BTreeMap::new();
+    for s in seen.iter().filter(|s| s.changes) {
+        would_change.entry(&s.target).or_default().insert(&s.path);
+    }
+    would_change
+        .into_iter()
+        .filter_map(|(id, paths)| {
+            let target = config.targets.get(id).filter(|t| !t.roles)?;
+            Some(format!(
+                "note: target '{id}' [{}]: {} token(s) would get a different name, bucket, unit \
+                 or scope with `roles = true` (output unchanged; see the token roles section of \
+                 the README)",
+                target.plugin,
+                paths.len()
+            ))
+        })
+        .collect()
 }
 
 /// Runs all configured target generators and returns the generated artifacts.
@@ -381,9 +718,18 @@ pub fn generate_targets(
     check: &CheckOutput,
     base_dir: &Path,
 ) -> Result<Vec<GeneratedFile>, CompileError> {
+    build_targets(config, check, base_dir).map(|out| out.files)
+}
+
+/// Like [`generate_targets`], also returning the [`EmitLedger`]. Nothing is written to disk.
+pub fn build_targets(
+    config: &Config,
+    check: &CheckOutput,
+    base_dir: &Path,
+) -> Result<BuildOutput, CompileError> {
     let resolver_pair = load_target_resolver(config, base_dir);
     let resolver_doc = resolver_pair.as_ref().map(|(_, doc)| doc);
-    generate_targets_with_resolver(config, check, Some(base_dir), resolver_doc, |inputs| {
+    build_targets_with_resolver(config, check, Some(base_dir), resolver_doc, |inputs| {
         match &resolver_pair {
             Some((path, _)) => resolve_document_file(path, inputs, config.validation.strict),
             None => ResolverRunOutput::default(),
@@ -403,12 +749,425 @@ pub fn generate_targets_with_resolver(
     resolver_doc: Option<&ResolverDocument>,
     resolve: impl Fn(&BTreeMap<String, String>) -> ResolverRunOutput,
 ) -> Result<Vec<GeneratedFile>, CompileError> {
+    build_targets_with_resolver(config, check, base_dir, resolver_doc, resolve).map(|out| out.files)
+}
+
+/// Generates every configured target in memory, then checks the [`EmitLedger`] for collisions.
+///
+/// Fails with [`CompileError::Collisions`] when two tokens (or two targets) would overwrite
+/// each other; because nothing has been written yet, a failed build leaves the disk untouched.
+/// Docs targets render last so their snippets come from what the other targets emitted.
+pub fn build_targets_with_resolver(
+    config: &Config,
+    check: &CheckOutput,
+    base_dir: Option<&Path>,
+    resolver_doc: Option<&ResolverDocument>,
+    resolve: impl Fn(&BTreeMap<String, String>) -> ResolverRunOutput,
+) -> Result<BuildOutput, CompileError> {
+    let out = run_targets(config, check, base_dir, resolver_doc, &resolve, false)?;
+    let collisions = out.ledger.check();
+    if collisions.is_empty() {
+        Ok(out)
+    } else {
+        Err(CompileError::Collisions(CollisionReport(collisions)))
+    }
+}
+
+fn declares_css_custom_properties(plugin: &str) -> bool {
+    matches!(
+        plugin,
+        "css" | "tailwind" | "tailwindcss" | "lit" | "css-sheet" | "constructable-css"
+    )
+}
+
+/// The part of `config` that declares CSS custom properties: its stylesheet targets (CSS,
+/// Tailwind, Lit) exactly as configured. A project without one gets a single stand-in `css`
+/// target (with a TypeScript target's options when there is one, since `cssVarNames` follow
+/// the CSS generator). `prefix_override` is the explicit `audit.css_var_prefix`.
+pub(crate) fn stylesheet_config(config: &Config, prefix_override: Option<&str>) -> Config {
+    let mut targets: BTreeMap<String, TargetConfig> = config
+        .targets
+        .iter()
+        .filter(|(_, t)| declares_css_custom_properties(&t.plugin))
+        .map(|(id, t)| (id.clone(), t.clone()))
+        .collect();
+    if targets.is_empty() {
+        let mut stand_in = config
+            .targets
+            .values()
+            .find(|t| t.plugin == "typescript")
+            .cloned()
+            .unwrap_or_default();
+        "css".clone_into(&mut stand_in.plugin);
+        stand_in.split_by_group = false;
+        // The TypeScript `cssVarNames` map lists base names only.
+        stand_in.contexts = false;
+        targets.insert("css".to_owned(), stand_in);
+    }
+    if let Some(prefix) = prefix_override {
+        for target in targets.values_mut() {
+            target.prefix = Some(prefix.to_owned());
+        }
+    }
+    Config {
+        project: config.project.clone(),
+        targets,
+        validation: config.validation.clone(),
+        tests: config.tests.clone(),
+        audit: config.audit.clone(),
+    }
+}
+
+/// Runs the project's stylesheet targets in memory, as a build would (filters, split groups,
+/// contexts), and returns what they emitted. Tooling reads CSS custom property names from it
+/// with [`EmitLedger::css_names`]. `check` must be the project's default snapshot.
+///
+/// # Errors
+/// A generator error, or [`CompileError::ContextResolution`] when a context one of the
+/// stylesheet targets needs fails to resolve.
+pub fn stylesheet_ledger_with_resolver(
+    config: &Config,
+    check: &CheckOutput,
+    resolver_doc: Option<&ResolverDocument>,
+    resolve: impl Fn(&BTreeMap<String, String>) -> ResolverRunOutput,
+    prefix_override: Option<&str>,
+    tolerate_failed_contexts: bool,
+) -> Result<EmitLedger, CompileError> {
+    let stylesheets = stylesheet_config(config, prefix_override);
+    run_targets(
+        &stylesheets,
+        check,
+        None,
+        resolver_doc,
+        &resolve,
+        tolerate_failed_contexts,
+    )
+    .map(|out| out.ledger)
+}
+
+/// [`stylesheet_ledger_with_resolver`] for a project on disk.
+///
+/// # Errors
+/// Same as [`stylesheet_ledger_with_resolver`].
+pub fn stylesheet_ledger(
+    config: &Config,
+    check: &CheckOutput,
+    base_dir: &Path,
+    prefix_override: Option<&str>,
+    tolerate_failed_contexts: bool,
+) -> Result<EmitLedger, CompileError> {
+    let resolver_pair = load_target_resolver(config, base_dir);
+    let resolver_doc = resolver_pair.as_ref().map(|(_, doc)| doc);
+    stylesheet_ledger_with_resolver(
+        config,
+        check,
+        resolver_doc,
+        |inputs| match &resolver_pair {
+            Some((path, _)) => resolve_document_file(path, inputs, config.validation.strict),
+            None => ResolverRunOutput::default(),
+        },
+        prefix_override,
+        tolerate_failed_contexts,
+    )
+}
+
+/// What the stylesheet targets of the project at `manifest_path` emit in its default build
+/// (see [`stylesheet_ledger`]).
+///
+/// # Errors
+/// The project cannot be loaded, or see [`stylesheet_ledger_with_resolver`].
+pub fn project_stylesheet_ledger(manifest_path: &Path) -> Result<EmitLedger, CompileError> {
+    let check = load_snapshot(manifest_path, &BTreeMap::new(), false)?;
+    if let Ok((config, base_dir)) = Config::load_from_target(manifest_path) {
+        return stylesheet_ledger(&config, &check, &base_dir, None, true);
+    }
+    let config = Config {
+        project: kento_core::ProjectConfig {
+            name: String::new(),
+            spec: "2025.10".to_owned(),
+            resolver: None,
+            sources: Vec::new(),
+        },
+        targets: BTreeMap::new(),
+        validation: kento_core::ValidationConfig::default(),
+        tests: kento_core::TestsConfig::default(),
+        audit: kento_core::AuditConfig::default(),
+    };
+    stylesheet_ledger_with_resolver(
+        &config,
+        &check,
+        None,
+        |_| ResolverRunOutput::default(),
+        None,
+        true,
+    )
+}
+
+/// Which runs of the shared [`MultiAxisIR`] a built-in generator consumes for `target`
+/// (`contexts = true`), following the rendering branch it will actually take. `None` for
+/// generators that do not read the IR: they resolve the contexts they need themselves, or
+/// use none.
+fn shared_ir_need(target: &TargetConfig, ir: &MultiAxisIR) -> Option<ContextNeed> {
+    let plugin = target.plugin.as_str();
+    let is_tailwind = matches!(plugin, "tailwind" | "tailwindcss");
+    let is_lit = matches!(plugin, "lit" | "css-sheet" | "constructable-css");
+    match plugin {
+        // Lit renders through the CSS generator over an identical IR of its own.
+        _ if plugin == "css" || is_tailwind || is_lit => {
+            // Uniwind variants and `light-dark()` pairs are written from single-axis slices.
+            // Without a resolved light/dark pair, `light_dark` falls back to the regular
+            // renderer, which also writes compound blocks.
+            let light_dark_pair = || {
+                ir.axes.iter().any(|axis| {
+                    let slices = ir.axis_slices.get(&axis.name);
+                    ["light", "dark"].iter().all(|ctx| {
+                        axis.values.iter().any(|v| v == ctx)
+                            && slices.is_some_and(|s| s.contains_key(*ctx))
+                    })
+                })
+            };
+            let slices_only = (is_tailwind && target.uniwind)
+                || (!is_tailwind && target.light_dark && light_dark_pair());
+            Some(if slices_only {
+                ContextNeed::SingleAxis
+            } else {
+                ContextNeed::All
+            })
+        }
+        "typescript" | "react-native" | "react-native-stylesheet" => Some(ContextNeed::All),
+        "flutter" | "dart" | "swift" | "swiftui" | "kotlin" | "compose" | "tokens-studio"
+        | "figma" | "figma-variables" | "docs" | "documentation" | "html" => {
+            Some(ContextNeed::PrimaryAxis)
+        }
+        _ => None,
+    }
+}
+
+fn is_docs_plugin(plugin: &str) -> bool {
+    matches!(plugin, "docs" | "documentation" | "html")
+}
+
+/// One unit of generation: a whole target, or one split group of it.
+struct TargetRun<'a> {
+    id: &'a str,
+    group: Option<String>,
+    target: TargetConfig,
+    tokens: BTreeMap<TokenPath, ResolvedToken>,
+}
+
+/// The multi-context IR for one run, built on demand so only one run's IR is alive at a time
+/// (every snapshot clones its graph). The per-target filter is kept across a target's groups.
+fn run_ir<'a>(
+    shared: Option<&MultiAxisIR>,
+    cache: &mut Option<(&'a str, MultiAxisIR)>,
+    run: &TargetRun<'a>,
+) -> Option<MultiAxisIR> {
+    let shared = shared.filter(|_| run.target.contexts)?;
+    if run.group.is_none() {
+        return Some(shared.filter_for_target(&run.target));
+    }
+    if cache.as_ref().is_none_or(|(id, _)| *id != run.id) {
+        *cache = Some((run.id, shared.filter_for_target(&run.target)));
+    }
+    // The group's file holds the group's tokens in every context, including the ones only a
+    // context defines (which have no base path to match).
+    let group = run.group.as_deref()?;
+    cache
+        .as_ref()
+        .map(|(_, ir)| ir.restrict_where(|path| filter::top_level_group(path) == group))
+}
+
+/// Whether `target`'s generator reads any context besides the build's own: from the shared
+/// IR, or by resolving contexts itself (the built-in generators [`dispatch_target`] hands the
+/// resolver to). The rest write the default context only, and so do external WASM plugins,
+/// which are given neither the IR nor the resolver.
+fn consumes_contexts(
+    target: &TargetConfig,
+    shared_ir: Option<&MultiAxisIR>,
+    resolver_doc: Option<&ResolverDocument>,
+) -> bool {
+    if !target.contexts {
+        return false;
+    }
+    if shared_ir.is_some_and(|ir| shared_ir_need(target, ir).is_some()) {
+        return true;
+    }
+    resolver_doc.is_some()
+        && matches!(
+            target.plugin.as_str(),
+            "scss"
+                | "sass"
+                | "stylex"
+                | "vanilla-extract"
+                | "android-xml"
+                | "xml"
+                | "xcassets"
+                | "ios-xcassets"
+                | "lit"
+                | "css-sheet"
+                | "constructable-css"
+                | "panda"
+                | "pandacss"
+        )
+}
+
+/// The non-default runs of `ir` that a generator with `need` reads.
+fn snapshots_read(ir: &MultiAxisIR, need: ContextNeed) -> impl Iterator<Item = &ContextSnapshot> {
+    let primary = ir.primary_axis().map(|a| &a.name);
+    let slices = ir
+        .axis_slices
+        .iter()
+        .filter(move |(axis, _)| need != ContextNeed::PrimaryAxis || Some(*axis) == primary)
+        .flat_map(|(_, slices)| slices.values());
+    let combinations = ir
+        .combinations
+        .iter()
+        .filter(move |_| need == ContextNeed::All);
+    slices.chain(combinations)
+}
+
+/// The tokens a `split_by_group` target would drop because only a non-default context defines
+/// them and their top-level group has no file (`groups` are the ones that have), and the
+/// context runs that failed while looking.
+///
+/// Whether a token is the target's to emit is the generator's call, not a second model of
+/// it: the generator runs once more over just those tokens, with an empty default context and
+/// a ledger of its own, and a token counts when the generator records it (or reports that it
+/// cannot place it). A number that an asset catalog never emits is therefore not stranded.
+/// This runs once per target, also when no group has a file at all. A target whose generator
+/// reads the shared IR is not run again when no context defines such a token.
+#[allow(clippy::too_many_arguments)]
+fn tokens_without_a_group_file(
+    config: &Config,
+    check: &CheckOutput,
+    base_dir: Option<&Path>,
+    resolver_doc: Option<&ResolverDocument>,
+    shared_ir: Option<&MultiAxisIR>,
+    resolve: &impl Fn(&BTreeMap<String, String>) -> ResolverRunOutput,
+    (id, target): (&str, &kento_core::TargetConfig),
+    groups: Option<&BTreeSet<&str>>,
+) -> (Vec<StrandedToken>, Vec<ContextFailure>) {
+    let mut probe_target = target.clone();
+    if let Some(dir) = base_dir {
+        probe_target.output = dir.join(&target.output);
+    }
+    let candidate = |path: &TokenPath| {
+        groups.is_none_or(|g| !g.contains(filter::top_level_group(path)))
+            && filter::matches_target_filters(path, &probe_target)
+    };
+    // Path -> the first context that defines it.
+    let candidates: std::cell::RefCell<BTreeMap<TokenPath, String>> =
+        std::cell::RefCell::new(BTreeMap::new());
+    let failures: std::cell::RefCell<Vec<ContextFailure>> = std::cell::RefCell::new(Vec::new());
+    let note = |path: &TokenPath, inputs: &BTreeMap<String, String>| {
+        if candidate(path) {
+            candidates
+                .borrow_mut()
+                .entry(path.clone())
+                .or_insert_with(|| varied_context(inputs, &check.active_contexts));
+        }
+    };
+
+    // What the generator would read from the shared IR is looked at in place first: the IR is
+    // copied (once, already cut down) only when some token is in question.
+    let shared = shared_ir.and_then(|ir| Some((ir, shared_ir_need(&probe_target, ir)?)));
+    if let Some((ir, need)) = shared {
+        for snap in snapshots_read(ir, need) {
+            for path in snap.resolved.keys() {
+                note(path, &snap.inputs);
+            }
+        }
+        if candidates.borrow().is_empty() {
+            return (Vec::new(), Vec::new());
+        }
+    }
+    let ir = shared.map(|(ir, _)| ir.restrict_where(candidate));
+    let probe_resolve = |inputs: &BTreeMap<String, String>| {
+        let mut context_run = resolve(inputs);
+        // A failed run is reported as such; what it leaves behind says nothing.
+        if let Some(failure) =
+            ContextFailure::from_run(inputs, &check.active_contexts, &context_run)
+        {
+            failures.borrow_mut().push(failure);
+        } else {
+            for path in context_run.resolution.tokens.keys() {
+                note(path, inputs);
+            }
+        }
+        context_run
+            .resolution
+            .tokens
+            .retain(|path, _| candidate(path));
+        context_run
+    };
+
+    let nothing = BTreeMap::new();
+    let ctx = GenerateContext {
+        graph: &check.graph,
+        resolved: &nothing,
+        target: &probe_target,
+    };
+    let (generated, probe) = ledger::capture(|| {
+        ledger::begin_target(id, &probe_target.plugin, &probe_target.output);
+        dispatch_target(
+            config,
+            check,
+            base_dir,
+            &ctx,
+            resolver_doc,
+            ir.as_ref(),
+            &probe_resolve,
+            None,
+        )
+    });
+    // If the generator cannot run on these tokens at all, nothing vouches for dropping them.
+    let emitted: Option<BTreeSet<&TokenPath>> = generated
+        .is_ok()
+        .then(|| probe.records().iter().map(|r| &r.path).collect());
+    // A format that declares tokens from the default context needs the token itself there:
+    // a file for its group (from some other token) would still have no declaration for it.
+    let unplaced: BTreeMap<&TokenPath, &ledger::Unplaced> =
+        probe.unplaced().iter().map(|u| (&u.path, u)).collect();
+    let stranded = candidates
+        .into_inner()
+        .into_iter()
+        .filter_map(|(path, context)| {
+            if let Some(unplaced) = unplaced.get(&path) {
+                return Some(StrandedToken::unplaced(unplaced));
+            }
+            emitted
+                .as_ref()
+                .is_none_or(|e| e.contains(&path))
+                .then(|| StrandedToken {
+                    group: filter::top_level_group(&path).to_owned(),
+                    path: path.as_str().to_owned(),
+                    target: id.to_owned(),
+                    plugin: target.plugin.clone(),
+                    context,
+                    reason: StrandedReason::NoGroupFile,
+                    other_context: None,
+                })
+        })
+        .collect();
+    (stranded, failures.into_inner())
+}
+
+#[allow(clippy::too_many_lines)]
+pub(crate) fn run_targets(
+    config: &Config,
+    check: &CheckOutput,
+    base_dir: Option<&Path>,
+    resolver_doc: Option<&ResolverDocument>,
+    resolve: &impl Fn(&BTreeMap<String, String>) -> ResolverRunOutput,
+    tolerate_failed_contexts: bool,
+) -> Result<BuildOutput, CompileError> {
     let needs_contexts = config.targets.values().any(|t| t.contexts);
     let shared_ir = if needs_contexts && let Some(doc) = resolver_doc {
         let baseline = ContextSnapshot {
             inputs: check.active_contexts.clone(),
             graph: check.graph.clone(),
             resolved: check.resolved.clone(),
+            context_origins: check.context_origins.clone(),
         };
         let ir = MultiAxisIR::build(doc, &check.active_contexts, baseline, &resolve);
         if ir.axes.is_empty() { None } else { Some(ir) }
@@ -416,19 +1175,14 @@ pub fn generate_targets_with_resolver(
         None
     };
 
-    let mut outputs = Vec::new();
-
-    for target in config.targets.values() {
+    let mut runs: Vec<TargetRun<'_>> = Vec::new();
+    for (id, target) in &config.targets {
         let mut resolved_target = target.clone();
         if let Some(dir) = base_dir {
             resolved_target.output = dir.join(&target.output);
         }
 
         let filtered = filter::filter_resolved(&check.resolved, &resolved_target);
-        let target_ir = shared_ir
-            .as_ref()
-            .filter(|_| resolved_target.contexts)
-            .map(|ir| ir.filter_for_target(&resolved_target));
 
         if resolved_target.split_by_group {
             let ext = fallback_ext_for_plugin(&resolved_target.plugin);
@@ -436,42 +1190,247 @@ pub fn generate_targets_with_resolver(
                 let mut group_target = resolved_target.clone();
                 group_target.output =
                     filter::split_output_path(&resolved_target.output, &group, ext);
-                let group_keys: BTreeSet<TokenPath> = group_tokens.keys().cloned().collect();
-                let group_ir = target_ir.as_ref().map(|ir| ir.restrict_paths(&group_keys));
-                let ctx = GenerateContext {
-                    graph: &check.graph,
-                    resolved: &group_tokens,
-                    target: &group_target,
-                };
-                outputs.extend(dispatch_target(
-                    config,
-                    check,
-                    base_dir,
-                    &ctx,
-                    resolver_doc,
-                    group_ir.as_ref(),
-                    &resolve,
-                )?);
+                runs.push(TargetRun {
+                    id,
+                    group: Some(group),
+                    target: group_target,
+                    tokens: group_tokens,
+                });
             }
         } else {
+            runs.push(TargetRun {
+                id,
+                group: None,
+                target: resolved_target,
+                tokens: filtered,
+            });
+        }
+    }
+
+    // Everything except docs generates first, recording what it emits.
+    let mut slots: Vec<Option<Vec<GeneratedFile>>> = Vec::with_capacity(runs.len());
+    let mut ir_cache = None;
+
+    // Context runs that failed, keyed by what they varied, with the targets that need them.
+    // Generators skip a failed run, which would silently drop that context from the output.
+    let mut failed_contexts: BTreeMap<BTreeMap<String, String>, ContextFailure> = BTreeMap::new();
+    let seen_failures: std::cell::RefCell<Vec<ContextFailure>> =
+        std::cell::RefCell::new(Vec::new());
+    // Generators that resolve contexts themselves go through this, so exactly the runs a
+    // target asks for are tracked.
+    let tracked_resolve = |inputs: &BTreeMap<String, String>| {
+        let run = resolve(inputs);
+        if let Some(failure) = ContextFailure::from_run(inputs, &check.active_contexts, &run) {
+            seen_failures.borrow_mut().push(failure);
+        }
+        run
+    };
+    let mut note_failures = |id: &str, failures: Vec<ContextFailure>| {
+        for failure in failures {
+            failed_contexts
+                .entry(failure.varied.clone())
+                .or_insert(failure)
+                .targets
+                .insert(id.to_owned());
+        }
+    };
+    // The split groups each target is written as.
+    let mut target_groups: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    for run in &runs {
+        if let Some(group) = &run.group {
+            target_groups.entry(run.id).or_default().insert(group);
+        }
+    }
+    // Targets that read the shared IR need the runs their generator consumes. This holds per
+    // configured target, not per run: a split target whose filtered default context is empty
+    // has no run at all, and a context it would have written may still have failed.
+    if let Some(ir) = &shared_ir {
+        for (id, target) in &config.targets {
+            if target.contexts
+                && let Some(need) = shared_ir_need(target, ir)
+            {
+                note_failures(id, ir.failures(need));
+            }
+        }
+    }
+    let (generated, mut ledger) = ledger::capture(|| {
+        // A configured target counts even when a filter leaves it nothing to generate.
+        for (id, target) in &config.targets {
+            if !is_docs_plugin(&target.plugin) {
+                ledger::declare_target(id, &target.plugin);
+            }
+        }
+        for run in &runs {
+            if is_docs_plugin(&run.target.plugin) {
+                slots.push(None);
+                continue;
+            }
+            ledger::begin_target(run.id, &run.target.plugin, &run.target.output);
+            let ir = run_ir(shared_ir.as_ref(), &mut ir_cache, run);
             let ctx = GenerateContext {
                 graph: &check.graph,
-                resolved: &filtered,
-                target: &resolved_target,
+                resolved: &run.tokens,
+                target: &run.target,
             };
-            outputs.extend(dispatch_target(
+            // A split group's file holds that group's tokens in every context, like its base
+            // block: a context run handed to the group's generator is cut down to the group.
+            let group_resolve = |inputs: &BTreeMap<String, String>| {
+                let mut context_run = tracked_resolve(inputs);
+                if let Some(group) = run.group.as_deref() {
+                    context_run
+                        .resolution
+                        .tokens
+                        .retain(|path, _| filter::top_level_group(path) == group);
+                }
+                context_run
+            };
+            slots.push(Some(dispatch_target(
                 config,
                 check,
                 base_dir,
                 &ctx,
                 resolver_doc,
-                target_ir.as_ref(),
-                &resolve,
+                ir.as_ref(),
+                &group_resolve,
+                None,
+            )?));
+            // What a generator resolved itself is what it consumed, except where its need was
+            // already taken from the shared IR (Lit resolves every run before picking a branch).
+            let resolved_itself = seen_failures.take();
+            let from_shared_ir = shared_ir
+                .as_ref()
+                .is_some_and(|ir| shared_ir_need(&run.target, ir).is_some());
+            if !from_shared_ir {
+                note_failures(run.id, resolved_itself);
+            }
+        }
+        Ok::<(), CompileError>(())
+    });
+    generated?;
+    let conflicts = role_conflicts(config, ledger.roles_seen());
+    if !conflicts.is_empty() {
+        return Err(CompileError::RoleConflicts(RoleConflictReport(conflicts)));
+    }
+    let notes = role_notes(config, ledger.roles_seen());
+    let mut stranded: BTreeMap<(String, String), StrandedToken> = BTreeMap::new();
+    for (id, target) in &config.targets {
+        if target.split_by_group
+            && !is_docs_plugin(&target.plugin)
+            && consumes_contexts(target, shared_ir.as_ref(), resolver_doc)
+        {
+            let groups = target_groups.get(id.as_str());
+            let (tokens, failures) = tokens_without_a_group_file(
+                config,
+                check,
+                base_dir,
+                resolver_doc,
+                shared_ir.as_ref(),
+                resolve,
+                (id, target),
+                groups,
+            );
+            for token in tokens {
+                stranded.insert((id.clone(), token.path.clone()), token);
+            }
+            // A target with no run at all resolved nothing during generation, so the runs its
+            // generator asked for here are the only record of the contexts it needs. (With
+            // runs, generation already noted them; a reader of the shared IR is covered above.)
+            let from_shared_ir = shared_ir
+                .as_ref()
+                .is_some_and(|ir| shared_ir_need(target, ir).is_some());
+            if groups.is_none() && !from_shared_ir {
+                note_failures(id, failures);
+            }
+        }
+    }
+    for unplaced in ledger.unplaced() {
+        stranded
+            .entry((
+                unplaced.target.to_string(),
+                unplaced.path.as_str().to_owned(),
+            ))
+            .or_insert_with(|| StrandedToken::unplaced(unplaced));
+    }
+    // Generators that are handed themes by context name alone report that name; the axis it
+    // belongs to is the resolver's to say.
+    for token in stranded.values_mut() {
+        if !token.context.contains('=')
+            && let Some(axis) = resolver_doc.and_then(|doc| {
+                doc.modifiers_in_order()
+                    .into_iter()
+                    .find(|(_, modifier)| modifier.contexts.contains_key(&token.context))
+                    .map(|(axis, _)| axis)
+            })
+        {
+            token.context = format!("{axis}={}", token.context);
+        }
+    }
+    if !stranded.is_empty() {
+        return Err(CompileError::StrandedTokens(StrandedTokenReport(
+            stranded.into_values().collect(),
+        )));
+    }
+    if !tolerate_failed_contexts && !failed_contexts.is_empty() {
+        return Err(CompileError::ContextResolution(ContextFailureReport(
+            failed_contexts.into_values().collect(),
+        )));
+    }
+
+    // Docs render last, from the ledger of the targets configured in this same build.
+    for (run, slot) in runs.iter().zip(&mut slots) {
+        if slot.is_none() {
+            let ir = run_ir(shared_ir.as_ref(), &mut ir_cache, run);
+            let ctx = GenerateContext {
+                graph: &check.graph,
+                resolved: &run.tokens,
+                target: &run.target,
+            };
+            *slot = Some(dispatch_target(
+                config,
+                check,
+                base_dir,
+                &ctx,
+                resolver_doc,
+                ir.as_ref(),
+                resolve,
+                Some(&ledger),
             )?);
         }
     }
 
-    Ok(outputs)
+    let mut files = Vec::new();
+    for (run, slot) in runs.iter().zip(slots) {
+        for file in slot.unwrap_or_default() {
+            ledger.add_writer(
+                run.id,
+                &run.target.plugin,
+                run.group.as_deref(),
+                &file.path,
+                run.group.as_ref().and_then(|_| run.tokens.keys().next()),
+            );
+            files.push(file);
+        }
+    }
+
+    Ok(BuildOutput {
+        files,
+        ledger,
+        notes,
+    })
+}
+
+/// The part of `inputs` that differs from the build's baseline, as `axis=value[,…]`.
+fn varied_context(
+    inputs: &BTreeMap<String, String>,
+    baseline: &BTreeMap<String, String>,
+) -> String {
+    format_context_key(
+        &inputs
+            .iter()
+            .filter(|(axis, value)| baseline.get(*axis) != Some(*value))
+            .map(|(axis, value)| (axis.clone(), value.clone()))
+            .collect(),
+    )
 }
 
 fn fallback_ext_for_plugin(plugin: &str) -> &'static str {
@@ -499,7 +1458,7 @@ fn fallback_ext_for_plugin(plugin: &str) -> &'static str {
     }
 }
 
-#[allow(clippy::too_many_lines)]
+#[allow(clippy::too_many_lines, clippy::too_many_arguments)]
 fn dispatch_target(
     config: &Config,
     check: &CheckOutput,
@@ -508,12 +1467,13 @@ fn dispatch_target(
     resolver_doc: Option<&ResolverDocument>,
     multi_ir: Option<&MultiAxisIR>,
     resolve: &impl Fn(&BTreeMap<String, String>) -> ResolverRunOutput,
+    docs_ledger: Option<&EmitLedger>,
 ) -> Result<Vec<GeneratedFile>, CompileError> {
     let target = ctx.target;
     match target.plugin.as_str() {
         "css" | "tailwind" | "tailwindcss" => {
             if let Some(ir) = multi_ir {
-                Ok(vec![generate_context_stylesheet_from_ir(ctx, ir)])
+                Ok(vec![context_stylesheet_from_ir(ctx, ir)])
             } else if target.plugin == "css" {
                 Ok(CssGenerator.generate(ctx)?)
             } else {
@@ -525,7 +1485,7 @@ fn dispatch_target(
             if let Some(ir) = multi_ir {
                 Ok(vec![GeneratedFile {
                     path: target.output.clone(),
-                    contents: render_multi_axis_typescript(ir, target),
+                    contents: typescript::multi_axis_typescript(ir, target),
                 }])
             } else {
                 Ok(TypeScriptGenerator.generate(ctx)?)
@@ -536,7 +1496,7 @@ fn dispatch_target(
             if target.contexts
                 && let Some(doc) = resolver_doc
             {
-                Ok(vec![generate_multi_context_scss(
+                Ok(vec![scss::multi_context_scss(
                     ctx,
                     doc,
                     &check.active_contexts,
@@ -550,7 +1510,7 @@ fn dispatch_target(
             if target.contexts
                 && let Some(doc) = resolver_doc
             {
-                Ok(vec![generate_multi_context_stylex(
+                Ok(vec![css_in_js::multi_context_stylex(
                     ctx,
                     doc,
                     &check.active_contexts,
@@ -564,7 +1524,7 @@ fn dispatch_target(
             if target.contexts
                 && let Some(doc) = resolver_doc
             {
-                Ok(vec![generate_multi_context_vanilla_extract(
+                Ok(vec![css_in_js::multi_context_vanilla_extract(
                     ctx,
                     doc,
                     &check.active_contexts,
@@ -594,7 +1554,7 @@ fn dispatch_target(
             if target.contexts
                 && let Some(doc) = resolver_doc
             {
-                Ok(generate_multi_context_android_xml(
+                Ok(android_xml::multi_context_android_xml(
                     ctx,
                     doc,
                     &check.active_contexts,
@@ -608,7 +1568,7 @@ fn dispatch_target(
             if target.contexts
                 && let Some(doc) = resolver_doc
             {
-                Ok(generate_multi_context_xcassets(
+                Ok(xcassets::multi_context_xcassets(
                     ctx,
                     doc,
                     &check.active_contexts,
@@ -625,11 +1585,32 @@ fn dispatch_target(
                     let default_name = ir
                         .primary_axis()
                         .map_or("global", |a| a.default_value.as_str());
-                    let payload = export_tokens_studio(
+                    let mut options = interop::tokens_studio_options(target)?;
+                    // Each mode's own graph says which of its tokens are references there.
+                    if let Some(slices) = ir
+                        .primary_axis()
+                        .and_then(|axis| ir.axis_slices.get(&axis.name))
+                    {
+                        options.set_graphs = slices
+                            .iter()
+                            .map(|(mode, snapshot)| (mode.clone(), &snapshot.graph))
+                            .collect();
+                        // And what each mode's own sources set, the default mode's too.
+                        if let Some(axis) = ir.primary_axis() {
+                            options.set_origins = slices
+                                .iter()
+                                .filter_map(|(mode, snapshot)| {
+                                    let declared = snapshot.context_origins.get(&axis.name)?;
+                                    Some((mode.clone(), declared))
+                                })
+                                .collect();
+                        }
+                    }
+                    let payload = interop::export_tokens_studio_with(
                         ctx.graph,
                         default_name,
                         &sets,
-                        target.preserve_references,
+                        &options,
                     );
                     let contents = serde_json::to_string_pretty(&payload).map_err(|err| {
                         PluginError::Generation {
@@ -649,7 +1630,7 @@ fn dispatch_target(
             if target.contexts
                 && let Some(doc) = resolver_doc
             {
-                Ok(vec![generate_multi_context_lit(
+                Ok(vec![lit::multi_context_lit(
                     ctx,
                     doc,
                     &check.active_contexts,
@@ -664,7 +1645,7 @@ fn dispatch_target(
             if target.contexts
                 && let Some(doc) = resolver_doc
             {
-                Ok(vec![generate_multi_context_panda(
+                Ok(vec![panda::multi_context_panda(
                     ctx,
                     doc,
                     &check.active_contexts,
@@ -700,11 +1681,12 @@ fn dispatch_target(
                         .map_or("light", |a| a.default_value.as_str());
                     return Ok(vec![GeneratedFile {
                         path: target.output.clone(),
-                        contents: render_multi_context_kotlin(
+                        contents: kotlin::render_multi_context_kotlin_for(
                             default_name,
                             ctx.resolved,
                             &themes,
                             target.rem_base,
+                            target.roles,
                         ),
                     }]);
                 }
@@ -721,29 +1703,29 @@ fn dispatch_target(
             if out_path.extension().is_none() {
                 out_path.push("index.html");
             }
-            let html = if let Some(ir) = multi_ir {
+            let multi = multi_ir.and_then(|ir| {
                 let snapshots = ir.primary_axis_snapshots();
-                if snapshots.len() > 1 {
+                (snapshots.len() > 1).then(|| {
                     let default_name = ir
                         .primary_axis()
-                        .map_or("default", |a| a.default_value.as_str());
-                    render_multi_context_html_catalog(project_name, default_name, &snapshots)
-                } else {
-                    render_html_catalog(
-                        project_name,
-                        ctx.graph,
-                        ctx.resolved,
-                        &check.active_contexts,
-                    )
-                }
-            } else {
-                render_html_catalog(
-                    project_name,
-                    ctx.graph,
-                    ctx.resolved,
-                    &check.active_contexts,
-                )
+                        .map_or_else(|| "default".to_owned(), |a| a.default_value.clone());
+                    let axis = ir.primary_axis().map_or("", |a| a.name.as_str());
+                    (axis, default_name, snapshots)
+                })
+            });
+            let catalog = match &multi {
+                Some((axis, default_name, snapshots)) => docs::Catalog::Multi {
+                    primary_axis: axis,
+                    default_context: default_name,
+                    snapshots,
+                },
+                None => docs::Catalog::Single {
+                    graph: ctx.graph,
+                    resolved: ctx.resolved,
+                    active_contexts: &check.active_contexts,
+                },
             };
+            let html = docs::render_catalog(project_name, &catalog, docs_ledger, target.rem_base);
             Ok(vec![GeneratedFile {
                 path: out_path,
                 contents: html,
@@ -756,12 +1738,13 @@ fn dispatch_target(
                     let default_name = ir
                         .primary_axis()
                         .map_or("default", |a| a.default_value.as_str());
-                    let payload = interop::export_figma_variables_with_base(
+                    let payload = interop::export_figma(
                         ctx.graph,
                         default_name,
                         &modes,
                         target.preserve_references,
                         target.rem_base,
+                        target.roles,
                     );
                     let contents = serde_json::to_string_pretty(&payload).map_err(|err| {
                         PluginError::Generation {
@@ -781,7 +1764,7 @@ fn dispatch_target(
             if let Some(ir) = multi_ir {
                 Ok(vec![GeneratedFile {
                     path: target.output.clone(),
-                    contents: render_multi_axis_rn(ir, target.rem_base),
+                    contents: react_native::multi_axis_rn(ir, target.rem_base),
                 }])
             } else {
                 Ok(ReactNativeGenerator.generate(ctx)?)
@@ -835,29 +1818,138 @@ fn generate_external_or_err(
     Err(CompileError::UnknownPlugin(plugin_spec.to_owned()))
 }
 
+/// Runs `render` with a resolver that notes every context run that fails. Generators skip a
+/// failed run, so without this a direct caller would get output that silently lacks a context.
+/// What `render` reports it cannot place ([`ledger::unplaced`]) fails the call the same way:
+/// outside a build there is no ledger of the build's to catch it.
+///
+/// # Errors
+/// [`CompileError::ContextResolution`] listing every run `render` asked for that failed;
+/// [`CompileError::StrandedTokens`] listing every token only a non-default context defines
+/// that the format has no declaration for.
+pub(crate) fn require_contexts<R>(
+    base_contexts: &BTreeMap<String, String>,
+    resolve: impl Fn(&BTreeMap<String, String>) -> ResolverRunOutput,
+    render: impl FnOnce(&dyn Fn(&BTreeMap<String, String>) -> ResolverRunOutput) -> R,
+) -> Result<R, CompileError> {
+    let failed: std::cell::RefCell<BTreeMap<BTreeMap<String, String>, ContextFailure>> =
+        std::cell::RefCell::new(BTreeMap::new());
+    let (rendered, unplaced) = ledger::unplaced_during(|| {
+        render(&|inputs| {
+            let run = resolve(inputs);
+            if let Some(failure) = ContextFailure::from_run(inputs, base_contexts, &run) {
+                failed
+                    .borrow_mut()
+                    .entry(failure.varied.clone())
+                    .or_insert(failure);
+            }
+            run
+        })
+    });
+    let failed = failed.into_inner();
+    if !failed.is_empty() {
+        return Err(CompileError::ContextResolution(ContextFailureReport(
+            failed.into_values().collect(),
+        )));
+    }
+    if !unplaced.is_empty() {
+        return Err(CompileError::StrandedTokens(StrandedTokenReport(
+            unplaced.iter().map(StrandedToken::unplaced).collect(),
+        )));
+    }
+    Ok(rendered)
+}
+
+/// Runs `render` and fails when it reports a token it has nowhere to write
+/// ([`ledger::unplaced`]), for renderers called outside a build.
+///
+/// # Errors
+/// [`CompileError::StrandedTokens`] listing every such token.
+pub(crate) fn require_placed<R>(render: impl FnOnce() -> R) -> Result<R, CompileError> {
+    let (rendered, unplaced) = ledger::unplaced_during(render);
+    if unplaced.is_empty() {
+        Ok(rendered)
+    } else {
+        Err(CompileError::StrandedTokens(StrandedTokenReport(
+            unplaced.iter().map(StrandedToken::unplaced).collect(),
+        )))
+    }
+}
+
+/// Fails when a run of `ir` that a consumer with `need` reads did not resolve.
+pub(crate) fn require_ir_runs(ir: &MultiAxisIR, need: ContextNeed) -> Result<(), CompileError> {
+    let failed = ir.failures(need);
+    if failed.is_empty() {
+        Ok(())
+    } else {
+        Err(CompileError::ContextResolution(ContextFailureReport(
+            failed,
+        )))
+    }
+}
+
 /// Generates CSS or Tailwind for a resolver project, including orthogonal multi-axis modifier
 /// overrides and compound interaction blocks when needed.
-#[must_use]
+///
+/// # Errors
+/// [`CompileError::ContextResolution`] when a context run the stylesheet is written from
+/// fails to resolve: the output would silently lack it.
 pub fn generate_context_stylesheet(
     base_ctx: &GenerateContext<'_>,
     doc: &ResolverDocument,
     base_contexts: &BTreeMap<String, String>,
     resolve: impl Fn(&BTreeMap<String, String>) -> ResolverRunOutput,
+) -> Result<GeneratedFile, CompileError> {
+    let ir = stylesheet_ir(base_ctx, doc, base_contexts, &resolve);
+    generate_context_stylesheet_from_ir(base_ctx, &ir)
+}
+
+/// [`generate_context_stylesheet`] that skips failed context runs; the caller accounts for them.
+pub(crate) fn context_stylesheet(
+    base_ctx: &GenerateContext<'_>,
+    doc: &ResolverDocument,
+    base_contexts: &BTreeMap<String, String>,
+    resolve: impl Fn(&BTreeMap<String, String>) -> ResolverRunOutput,
 ) -> GeneratedFile {
+    let ir = stylesheet_ir(base_ctx, doc, base_contexts, &resolve);
+    context_stylesheet_from_ir(base_ctx, &ir)
+}
+
+fn stylesheet_ir(
+    base_ctx: &GenerateContext<'_>,
+    doc: &ResolverDocument,
+    base_contexts: &BTreeMap<String, String>,
+    resolve: &impl Fn(&BTreeMap<String, String>) -> ResolverRunOutput,
+) -> MultiAxisIR {
     let baseline = ContextSnapshot {
         inputs: base_contexts.clone(),
         graph: base_ctx.graph.clone(),
         resolved: base_ctx.resolved.clone(),
+        context_origins: BTreeMap::new(),
     };
-    let ir = MultiAxisIR::build(doc, base_contexts, baseline, &resolve)
-        .filter_for_target(base_ctx.target);
-    generate_context_stylesheet_from_ir(base_ctx, &ir)
+    MultiAxisIR::build(doc, base_contexts, baseline, resolve).filter_for_target(base_ctx.target)
 }
 
 /// Generates CSS or Tailwind directly from a pre-filtered [`MultiAxisIR`].
-#[must_use]
-#[allow(clippy::too_many_lines)]
+///
+/// # Errors
+/// [`CompileError::ContextResolution`] when `ir` records a failed run that the stylesheet
+/// would be written from.
 pub fn generate_context_stylesheet_from_ir(
+    base_ctx: &GenerateContext<'_>,
+    ir: &MultiAxisIR,
+) -> Result<GeneratedFile, CompileError> {
+    require_ir_runs(
+        ir,
+        shared_ir_need(base_ctx.target, ir).unwrap_or(ContextNeed::All),
+    )?;
+    Ok(context_stylesheet_from_ir(base_ctx, ir))
+}
+
+/// [`generate_context_stylesheet_from_ir`] that writes what resolved; the caller accounts for
+/// the failed runs in `ir`.
+#[allow(clippy::too_many_lines)]
+pub(crate) fn context_stylesheet_from_ir(
     base_ctx: &GenerateContext<'_>,
     ir: &MultiAxisIR,
 ) -> GeneratedFile {
@@ -905,7 +1997,9 @@ pub fn generate_context_stylesheet_from_ir(
                 resolved: &snap.resolved,
                 target: base_ctx.target,
             };
-            let override_entries = entries(&override_ctx);
+            let override_entries = ledger::in_context(&format!("{}={ctx_name}", axis.name), || {
+                entries(&override_ctx)
+            });
 
             let diffs: Vec<(&String, &String)> = override_entries
                 .iter()
@@ -956,7 +2050,12 @@ pub fn generate_context_stylesheet_from_ir(
             resolved: &combo.resolved,
             target: base_ctx.target,
         };
-        let combo_entries = entries(&combo_ctx);
+        let combo_label = non_default
+            .iter()
+            .map(|(axis, value)| format!("{axis}={value}"))
+            .collect::<Vec<_>>()
+            .join(",");
+        let combo_entries = ledger::in_context(&combo_label, || entries(&combo_ctx));
 
         let compound_diffs: Vec<(&String, &String)> = combo_entries
             .iter()
@@ -1028,7 +2127,9 @@ fn try_generate_light_dark_stylesheet_from_ir(
     };
 
     let light_entries = render_css_entries(&light_ctx);
-    let dark_entries = render_css_entries(&dark_ctx);
+    let dark_entries = ledger::in_context(&format!("{}=dark", theme_axis.name), || {
+        render_css_entries(&dark_ctx)
+    });
 
     // Track which CSS vars are color tokens so we only wrap colors in `light-dark(...)`.
     let color_vars: BTreeSet<String> = light_snap
@@ -1090,7 +2191,9 @@ fn try_generate_light_dark_stylesheet_from_ir(
                 resolved: &snap.resolved,
                 target: base_ctx.target,
             };
-            let override_entries = render_css_entries(&ctx);
+            let override_entries = ledger::in_context(&format!("{}={ctx_name}", axis.name), || {
+                render_css_entries(&ctx)
+            });
             let diffs: Vec<(&String, &String)> = override_entries
                 .iter()
                 .filter(|(k, v)| light_entries.get(*k) != Some(*v))
@@ -1132,7 +2235,9 @@ fn generate_uniwind_stylesheet_from_ir(base_ctx: &GenerateContext<'_>, ir: &Mult
                 resolved: &snap.resolved,
                 target: base_ctx.target,
             };
-            let entries = tailwind::render_tailwind_entries(&ctx);
+            let entries = ledger::in_context(&format!("{}={ctx_name}", axis.name), || {
+                tailwind::render_tailwind_entries(&ctx)
+            });
             let wide = if base_ctx.target.gamut_fallbacks {
                 collect_wide_gamut_entries(&ctx)
             } else {
@@ -1292,20 +2397,215 @@ fn resolve_uniwind_variant_name(
 }
 
 /// Writes generated artifacts to disk, creating parent directories as needed.
+///
+/// Fails without writing any contents when two outputs are one file on disk, or when an
+/// output path is something other than a regular file. See [`write_build`].
 pub fn write_outputs(files: &[GeneratedFile]) -> Result<(), CompileError> {
-    for file in files {
-        if let Some(parent) = file.path.parent() {
-            std::fs::create_dir_all(parent).map_err(|source| CompileError::WriteOutput {
-                path: file.path.clone(),
-                source,
-            })?;
+    write_checked(files, &EmitLedger::default())
+}
+
+/// [`write_outputs`] for a build, naming the targets involved when two outputs are one file.
+///
+/// Two spellings can name one file through symlinks, case folding, Unicode normalization or
+/// hard links, and only the filesystem knows. So before any contents are written:
+///
+/// - a missing output is created empty and exclusively, which proves this call created it
+///   (a dangling symlink is refused, not followed);
+/// - an existing output must be a regular file and is opened without truncating;
+/// - the identities of the open handles are compared, and any repeat is a collision.
+///
+/// Contents are then written through those same handles, never by reopening a name. When the
+/// write is refused, a placeholder is removed only if this call created it, it is still empty
+/// and its path still names it; anything else is left alone and listed in the error.
+/// Directories created for the outputs stay. Other processes changing the output paths while
+/// this runs are not defended against beyond that.
+///
+/// Identity is device and inode on Unix. Elsewhere it is the canonical path, which does not
+/// recognize two hard links to one file.
+pub fn write_build(build: &BuildOutput) -> Result<(), CompileError> {
+    write_checked(&build.files, &build.ledger)
+}
+
+struct OpenOutput<'a> {
+    path: &'a Path,
+    handle: std::fs::File,
+    identity: FileIdentity,
+    created: bool,
+}
+
+fn open_output(path: &Path) -> std::io::Result<OpenOutput<'_>> {
+    use std::io::{Error, ErrorKind};
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let (handle, created) = match std::fs::metadata(path) {
+        // Checked before opening: opening a FIFO blocks.
+        Ok(meta) if !meta.is_file() => {
+            return Err(Error::other(
+                "the path exists and is not a regular file (directory, FIFO, device or socket)",
+            ));
         }
-        std::fs::write(&file.path, &file.contents).map_err(|source| CompileError::WriteOutput {
-            path: file.path.clone(),
-            source,
-        })?;
+        Ok(_) => (std::fs::OpenOptions::new().write(true).open(path)?, false),
+        Err(err) if err.kind() == ErrorKind::NotFound => {
+            let made = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(path)
+                .map_err(|err| match err.kind() {
+                    ErrorKind::AlreadyExists => Error::other(
+                        "the path is a dangling symbolic link, or appeared while the outputs \
+                         were being checked; it was left untouched",
+                    ),
+                    _ => err,
+                })?;
+            (made, true)
+        }
+        Err(err) => return Err(err),
+    };
+    let identity = file_identity(&handle.metadata()?, path)?;
+    Ok(OpenOutput {
+        path,
+        handle,
+        identity,
+        created,
+    })
+}
+
+/// Whether the directory entry at `output.path` is still the empty regular file this call created.
+/// The entry itself is inspected (no symlink following), so a symlink or other file that replaced
+/// the placeholder is never treated as ours. Off Unix there is no handle-based file identity, so
+/// placeholders are never removed there and are reported instead.
+#[cfg(unix)]
+fn placeholder_is_ours(output: &OpenOutput<'_>) -> std::io::Result<bool> {
+    let entry = std::fs::symlink_metadata(output.path)?;
+    Ok(entry.file_type().is_file()
+        && file_identity(&entry, output.path)? == output.identity
+        && output.handle.metadata()?.len() == 0)
+}
+
+#[cfg(not(unix))]
+#[allow(clippy::unnecessary_wraps)]
+fn placeholder_is_ours(_: &OpenOutput<'_>) -> std::io::Result<bool> {
+    Ok(false)
+}
+
+/// Removes the placeholders among `outputs` that are provably this call's and still empty.
+/// Returns a note for each one that had to stay.
+fn remove_placeholders(outputs: &[OpenOutput<'_>]) -> Vec<String> {
+    let mut notes = Vec::new();
+    for output in outputs.iter().filter(|o| o.created) {
+        let ours = placeholder_is_ours(output);
+        let left = match ours {
+            Ok(true) => std::fs::remove_file(output.path)
+                .err()
+                .map(|err| err.to_string()),
+            Ok(false) => Some("it changed after it was created".to_owned()),
+            Err(err) => Some(err.to_string()),
+        };
+        if let Some(why) = left {
+            notes.push(format!(
+                "note: the placeholder '{}' was left in place: {why}",
+                output.path.display()
+            ));
+        }
+    }
+    notes
+}
+
+fn write_checked(files: &[GeneratedFile], ledger: &EmitLedger) -> Result<(), CompileError> {
+    let refused = |error: CompileError, outputs: &[OpenOutput<'_>]| {
+        let notes = remove_placeholders(outputs);
+        if notes.is_empty() {
+            error
+        } else {
+            CompileError::Leftovers {
+                error: Box::new(error),
+                notes,
+            }
+        }
+    };
+    let mut outputs: Vec<OpenOutput<'_>> = Vec::with_capacity(files.len());
+    let mut collisions = Vec::new();
+    for file in files {
+        match open_output(&file.path) {
+            Ok(output) => {
+                if let Some(first) = outputs.iter().find(|o| o.identity == output.identity) {
+                    collisions.push(ledger.same_file_collision(first.path, output.path));
+                }
+                outputs.push(output);
+            }
+            Err(source) => {
+                let path = file.path.clone();
+                return Err(refused(
+                    CompileError::WriteOutput { path, source },
+                    &outputs,
+                ));
+            }
+        }
+    }
+    if !collisions.is_empty() {
+        return Err(refused(
+            CompileError::Collisions(CollisionReport(collisions)),
+            &outputs,
+        ));
+    }
+    for (idx, file) in files.iter().enumerate() {
+        use std::io::Write;
+        let mut handle = &outputs[idx].handle;
+        let written = handle
+            .set_len(0)
+            .and_then(|()| handle.write_all(file.contents.as_bytes()));
+        if let Err(source) = written {
+            let path = file.path.clone();
+            return Err(refused(
+                CompileError::WriteOutput { path, source },
+                &outputs[idx + 1..],
+            ));
+        }
     }
     Ok(())
+}
+
+/// Read-only companion of [`write_build`] for `build --check`: outputs that already exist
+/// and are one file on disk are a collision. Nothing is created, so missing outputs are not
+/// compared.
+pub fn check_existing_outputs(build: &BuildOutput) -> Result<(), CompileError> {
+    let mut seen: Vec<(FileIdentity, &Path)> = Vec::new();
+    let mut collisions = Vec::new();
+    for file in &build.files {
+        let path = file.path.as_path();
+        let Ok(identity) = std::fs::metadata(path).and_then(|meta| file_identity(&meta, path))
+        else {
+            continue;
+        };
+        if let Some((_, first)) = seen.iter().find(|(known, _)| *known == identity) {
+            collisions.push(build.ledger.same_file_collision(first, path));
+        }
+        seen.push((identity, path));
+    }
+    if collisions.is_empty() {
+        Ok(())
+    } else {
+        Err(CompileError::Collisions(CollisionReport(collisions)))
+    }
+}
+
+#[cfg(unix)]
+type FileIdentity = (u64, u64);
+
+#[cfg(unix)]
+#[allow(clippy::unnecessary_wraps)]
+fn file_identity(meta: &std::fs::Metadata, _: &Path) -> std::io::Result<FileIdentity> {
+    use std::os::unix::fs::MetadataExt;
+    Ok((meta.dev(), meta.ino()))
+}
+
+#[cfg(not(unix))]
+type FileIdentity = PathBuf;
+
+#[cfg(not(unix))]
+fn file_identity(_: &std::fs::Metadata, path: &Path) -> std::io::Result<FileIdentity> {
+    std::fs::canonicalize(path)
 }
 
 /// Built-in CSS custom properties generator (`plugin = "css"`).
@@ -1626,7 +2926,7 @@ pub(crate) fn collect_wide_gamut_entries(ctx: &GenerateContext<'_>) -> Vec<(Stri
             && is_wide_gamut_color(c)
         {
             let var_name = if is_tailwind {
-                tailwind::to_tailwind_var_for_target(path, resolved.token_type, ctx.target)
+                tailwind::tailwind_var(path, resolved, ctx.target)
             } else {
                 to_css_var_for_target(path, ctx.target)
             };
@@ -1702,6 +3002,13 @@ fn render_css_entries(ctx: &GenerateContext<'_>) -> BTreeMap<String, String> {
         } else {
             format_css_value(resolved)
         };
+        ledger::record(path, || {
+            ledger::Emit::new(
+                ledger::Scope::target(ledger::CSS_CUSTOM_PROPERTIES),
+                &var_name,
+            )
+            .access(format!("var({var_name})"))
+        });
         entries.insert(var_name, css_val);
     }
     entries
@@ -1716,6 +3023,12 @@ impl Generator for JsonGenerator {
     }
 
     fn generate(&self, ctx: &GenerateContext<'_>) -> Result<Vec<GeneratedFile>, PluginError> {
+        // One entry per token, keyed by the token's own path.
+        for path in ctx.resolved.keys() {
+            ledger::record(path, || {
+                ledger::Emit::new(ledger::Scope::file("JSON token entries"), path.as_str())
+            });
+        }
         let contents =
             serde_json::to_string_pretty(ctx.resolved).map_err(|err| PluginError::Generation {
                 plugin: self.name().to_owned(),
@@ -1727,12 +3040,6 @@ impl Generator for JsonGenerator {
             contents,
         }])
     }
-}
-
-pub(crate) fn to_css_var(path: &TokenPath) -> String {
-    let raw = path.as_str();
-    let trimmed = raw.strip_suffix(".$root").unwrap_or(raw);
-    format!("--{}", trimmed.replace('.', "-"))
 }
 
 pub(crate) fn to_css_var_for_target(path: &TokenPath, target: &kento_core::TargetConfig) -> String {
@@ -1875,5 +3182,46 @@ fn format_untyped_css_value(value: &Value) -> String {
             value.to_string()
         }
         other => other.to_string(),
+    }
+}
+
+#[cfg(all(test, unix))]
+mod placeholder_cleanup_tests {
+    use super::{file_identity, open_output, remove_placeholders};
+
+    #[test]
+    fn a_symlink_that_replaced_a_placeholder_is_never_removed() {
+        let dir = std::env::temp_dir().join(format!(
+            "kento-placeholder-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos())
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("a");
+        let output = open_output(&path).unwrap();
+        assert!(output.created);
+        // Another process moves the placeholder aside and leaves a symlink to it in its place.
+        let moved = dir.join("moved");
+        std::fs::rename(&path, &moved).unwrap();
+        std::os::unix::fs::symlink("moved", &path).unwrap();
+        // Following the link would still find our (empty) inode.
+        assert_eq!(
+            file_identity(&std::fs::metadata(&path).unwrap(), &path).unwrap(),
+            output.identity
+        );
+
+        let notes = remove_placeholders(std::slice::from_ref(&output));
+
+        assert_eq!(notes.len(), 1, "the kept entry must be reported: {notes:?}");
+        assert!(
+            std::fs::symlink_metadata(&path)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        assert!(moved.exists());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
