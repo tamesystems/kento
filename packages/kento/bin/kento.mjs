@@ -14,6 +14,7 @@ import {
   checkBuild,
   checkProject,
   diffProjects,
+  fixDocument,
   formatDocument,
   importCss,
   importFigma,
@@ -122,7 +123,7 @@ function parseArgs(argv) {
       flags.baseline = argv[++i];
     } else if (arg === "--write-baseline") {
       flags.writeBaseline = argv[++i];
-    } else if (arg.startsWith("-")) {
+    } else if (arg.startsWith("-") && arg !== "-") {
       throw new Error(`Unknown option '${arg}'`);
     } else {
       positionals.push(arg);
@@ -255,8 +256,15 @@ function main() {
     const report = checkProject(manifestToml, files, contexts);
     if (flags.format === "json") {
       console.log(JSON.stringify(report, null, 2));
+    } else if (flags.format === "markdown" || flags.format === "md") {
+      const badge = report.ok ? "PASS" : "FAIL";
+      console.log(`### Kento Validation (${badge})\n\n- **Tokens:** ${report.resolved_count}\n- **Errors:** ${report.errors}\n- **Warnings:** ${report.warnings}`);
+      if ((report.diagnostics ?? []).length > 0) {
+        console.log("\n| Severity | Code | Message |\n| --- | --- | --- |");
+        for (const d of report.diagnostics) console.log(`| ${d.severity} | ${d.code} | ${d.message} |`);
+      }
     } else {
-      for (const d of report.diagnostics) console.error(formatDiagnostic(d));
+      for (const d of report.diagnostics ?? []) console.error(formatDiagnostic(d));
       console.log(`Loaded ${report.loaded_files} token document(s)`);
       const ctxEntries = Object.entries(report.active_contexts);
       if (ctxEntries.length) {
@@ -330,8 +338,9 @@ function main() {
 
     const { manifestToml, files, baseDir } = loadVirtualProject(flags.manifest);
     const res = buildProject(manifestToml, files, contexts);
-    for (const d of res.diagnostics) console.error(formatDiagnostic(d));
+    for (const d of res.diagnostics ?? []) console.error(formatDiagnostic(d));
     if (!res.ok) {
+      if (res.error && !(res.diagnostics ?? []).length) console.error(`error: ${res.error}`);
       console.error("Build aborted due to validation errors.");
       process.exit(1);
     }
@@ -611,35 +620,36 @@ function main() {
     return;
   }
 
-  if (command === "format") {
+  if (command === "format" || command === "fix") {
+    const isFix = command === "fix";
     const { files, baseDir } = loadVirtualProject(flags.manifest);
     let changed = 0;
     const entries = Object.entries(files).sort(([a], [b]) => a.localeCompare(b));
     for (const [rel, raw] of entries) {
-      const res = formatDocument(raw);
+      const res = isFix ? fixDocument(raw) : formatDocument(raw);
       if (!res.ok) {
-        console.error(`error: failed to format '${rel}': ${res.error}`);
+        console.error(`error: failed to ${command} '${rel}': ${res.error}`);
         process.exit(1);
       }
       if (raw !== res.formatted) {
         changed += 1;
         const abs = resolve(baseDir, rel);
         if (flags.check) {
-          console.log(`Would format ${rel}`);
+          console.log(`Would ${command} ${rel}`);
         } else {
           writeFileSync(abs, res.formatted);
-          console.log(`Formatted ${rel}`);
+          console.log(`${isFix ? "Fixed" : "Formatted"} ${rel}`);
         }
       }
     }
     if (flags.check) {
       if (changed > 0) {
-        console.error(`${changed} file(s) need formatting`);
+        console.error(`${changed} file(s) need ${isFix ? "fixing" : "formatting"}`);
         process.exit(1);
       }
       console.log(`All ${entries.length} file(s) properly formatted`);
     } else {
-      console.log(`Checked ${entries.length} file(s) · ${changed} formatted`);
+      console.log(`Checked ${entries.length} file(s) · ${changed} ${isFix ? "fixed" : "formatted"}`);
     }
     return;
   }

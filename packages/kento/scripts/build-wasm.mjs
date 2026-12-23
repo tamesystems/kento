@@ -575,26 +575,77 @@ export function importTokensStudio(input, rootKey) {
 
   const convertScalar = (val) => {
     if (typeof val === "string") {
-      if (val.startsWith("{") && val.endsWith("}")) {
+      const t = val.trim();
+      if (t.startsWith("{") && t.endsWith("}")) {
         if (rootKey) {
-          const inner = val.slice(1, -1);
+          const inner = t.slice(1, -1);
           if (inner.endsWith("." + rootKey)) {
             return "{" + inner.slice(0, -(rootKey.length)) + "$root}";
           }
           if (inner === rootKey) return "{$root}";
         }
-        return val;
+        return t;
       }
-      const hc = parseHexToDtcg(val);
+      const hc = parseCssColorToDtcg(t);
       if (hc) return hc;
-      const dm = /^(-?\\d+(?:\\.\\d+)?)(px|rem)$/.exec(val.trim());
+      const dm = /^(-?\\d+(?:\\.\\d+)?)(px|rem)$/.exec(t);
       if (dm) return { value: Number(dm[1]), unit: dm[2] };
-      if (val.trim().endsWith("%")) {
-        const pct = Number(val.trim().slice(0, -1));
+      const durm = /^(\\d+(?:\\.\\d+)?)(ms|s)$/.exec(t);
+      if (durm) return { value: Number(durm[1]), unit: durm[2] };
+      if (t.endsWith("%")) {
+        const pct = Number(t.slice(0, -1));
         if (Number.isFinite(pct)) return pct / 100;
       }
     }
     return val;
+  };
+  const convertFontWeight = (v) => {
+    if (typeof v === "string" && /^\\d+$/.test(v.trim())) {
+      const n = Number(v.trim());
+      if (n >= 1 && n <= 1000) return n;
+    }
+    return v;
+  };
+  const convertStrokeStyle = (v) => {
+    if (v && typeof v === "object" && !Array.isArray(v)) {
+      return {
+        ...(Array.isArray(v.dashArray) ? { dashArray: v.dashArray.map(convertScalar) } : {}),
+        ...(v.lineCap !== undefined ? { lineCap: v.lineCap } : {}),
+      };
+    }
+    return v;
+  };
+  const convertShadowLayer = (v) => {
+    if (!v || typeof v !== "object") return convertScalar(v);
+    const out = {};
+    if (v.color !== undefined) out.color = convertScalar(v.color);
+    if (v.x !== undefined) out.offsetX = convertScalar(v.x);
+    else if (v.offsetX !== undefined) out.offsetX = convertScalar(v.offsetX);
+    if (v.y !== undefined) out.offsetY = convertScalar(v.y);
+    else if (v.offsetY !== undefined) out.offsetY = convertScalar(v.offsetY);
+    if (v.blur !== undefined) out.blur = convertScalar(v.blur);
+    if (v.spread !== undefined) out.spread = convertScalar(v.spread);
+    if (v.type === "innerShadow" || v.inset === true) out.inset = true;
+    return out;
+  };
+  const convertGradient = (v) => {
+    if (typeof v === "string" && v.trim().startsWith("linear-gradient(") && v.trim().endsWith(")")) {
+      const inner = v.trim().slice(16, -1);
+      const rawStops = inner.split(",").map((s) => s.trim()).filter((s) => s && !s.endsWith("deg") && !s.startsWith("to "));
+      const stops = [];
+      rawStops.forEach((stp, idx) => {
+        const sp = stp.lastIndexOf(" ");
+        let colStr = stp, pos = rawStops.length > 1 ? idx / (rawStops.length - 1) : 0;
+        if (sp !== -1 && stp.slice(sp + 1).trim().endsWith("%")) {
+          const p = parseFloat(stp.slice(sp + 1));
+          if (Number.isFinite(p)) { pos = Math.max(0, Math.min(1, p / 100)); colStr = stp.slice(0, sp).trim(); }
+        }
+        const c = parseCssColorToDtcg(colStr);
+        if (c) stops.push({ color: c, position: pos });
+      });
+      if (stops.length > 0) return stops;
+    }
+    return v;
   };
 
   const convertNode = (node, pathArr) => {
@@ -606,7 +657,8 @@ export function importTokensStudio(input, rootKey) {
         borderWidth: "dimension", fontSizes: "dimension", letterSpacing: "dimension", dimension: "dimension",
         fontFamilies: "fontFamily", fontFamily: "fontFamily", fontWeights: "fontWeight", fontWeight: "fontWeight",
         lineHeights: "number", opacity: "number", number: "number", boxShadow: "shadow", shadow: "shadow",
-        border: "border", typography: "typography", duration: "duration",
+        border: "border", typography: "typography", duration: "duration", transition: "transition",
+        strokeStyle: "strokeStyle", cubicBezier: "cubicBezier", gradient: "gradient",
       };
       let dtcgType = mapType[rawType] ?? rawType;
       if (rawType === "lineHeights" && typeof node.value === "string" && /^-?\\d+(?:\\.\\d+)?(?:px|rem)$/.test(node.value.trim())) {
@@ -635,14 +687,36 @@ export function importTokensStudio(input, rootKey) {
           lhOut = Number(lhOut.slice(0, -2)) / fsPx;
         } else if (typeof lhOut === "string" && lhOut.endsWith("%")) {
           lhOut = Number(lhOut.slice(0, -1)) / 100;
+        } else if (typeof lhOut === "string" && Number.isFinite(Number(lhOut))) {
+          lhOut = Number(lhOut);
         }
         valOut = {
           ...(valOut.fontFamily !== undefined ? { fontFamily: valOut.fontFamily } : {}),
           ...(valOut.fontSize !== undefined ? { fontSize: convertScalar(valOut.fontSize) } : {}),
-          ...(valOut.fontWeight !== undefined ? { fontWeight: valOut.fontWeight } : {}),
+          ...(valOut.fontWeight !== undefined ? { fontWeight: convertFontWeight(valOut.fontWeight) } : {}),
           ...(valOut.letterSpacing !== undefined ? { letterSpacing: convertScalar(valOut.letterSpacing) } : {}),
           ...(lhOut !== undefined ? { lineHeight: lhOut } : {}),
         };
+      } else if (dtcgType === "shadow") {
+        valOut = Array.isArray(valOut) ? valOut.map(convertShadowLayer) : convertShadowLayer(valOut);
+      } else if (dtcgType === "border" && valOut && typeof valOut === "object") {
+        valOut = {
+          ...(valOut.color !== undefined ? { color: convertScalar(valOut.color) } : {}),
+          ...(valOut.width !== undefined ? { width: convertScalar(valOut.width) } : {}),
+          ...(valOut.style !== undefined ? { style: convertStrokeStyle(valOut.style) } : {}),
+        };
+      } else if (dtcgType === "transition" && valOut && typeof valOut === "object") {
+        valOut = {
+          ...(valOut.duration !== undefined ? { duration: convertScalar(valOut.duration) } : {}),
+          ...(valOut.delay !== undefined ? { delay: convertScalar(valOut.delay) } : {}),
+          ...(valOut.timingFunction !== undefined ? { timingFunction: valOut.timingFunction } : {}),
+        };
+      } else if (dtcgType === "strokeStyle") {
+        valOut = convertStrokeStyle(valOut);
+      } else if (dtcgType === "gradient") {
+        valOut = convertGradient(valOut);
+      } else if (dtcgType === "fontWeight") {
+        valOut = convertFontWeight(valOut);
       } else {
         valOut = convertScalar(valOut);
       }
@@ -676,11 +750,18 @@ export function importTokensStudio(input, rootKey) {
   if (topSets.length > 0 && (doc.$metadata?.tokenSetOrder || themes.length > 0 || topSets.every((s) => ["global", "common", "light", "dark", "core", "semantic", "primitives"].includes(s)))) {
     setsImported = topSets.length;
     const setFiles = {};
+    const usedFiles = new Map();
     for (const setName of topSets) {
       const conv = convertNode(doc[setName], []);
       totalCount += countTokens(conv);
       const safe = sanitizeFileSeg(setName);
-      const fname = "tokens/" + safe + ".tokens.json";
+      let fname = "tokens/" + safe + ".tokens.json";
+      if (usedFiles.has(fname)) {
+        let suffix = 2;
+        while (usedFiles.has("tokens/" + safe + "-" + suffix + ".tokens.json")) suffix++;
+        fname = "tokens/" + safe + "-" + suffix + ".tokens.json";
+      }
+      usedFiles.set(fname, setName);
       setFiles[setName] = fname;
       files[fname] = JSON.stringify(conv, null, 2) + "\\n";
     }
@@ -756,18 +837,7 @@ export function lintProject(manifest, files, contexts = "{}") {
   return callRaw({ op: "lintProject", manifest, files, contexts });
 }
 export function diffProjects(baseManifest, baseFiles, headManifest, headFiles, baseContexts = "{}", headContexts = "{}") {
-  const b = JSON.parse(resolveProject(baseManifest, baseFiles, baseContexts));
-  const h = JSON.parse(resolveProject(headManifest, headFiles, headContexts));
-  if (!b.ok || !h.ok) {
-    return JSON.stringify({ ok: false, diagnostics: [...(b.diagnostics ?? []), ...(h.diagnostics ?? [])] });
-  }
-  const toDoc = (toks) => Object.fromEntries(Object.entries(toks).map(([k, v]) => [k, {
-    ...(v.token_type ? { $type: v.token_type } : {}),
-    $value: v.value,
-    ...(v.deprecated != null ? { $deprecated: v.deprecated } : {}),
-  }]));
-  const diff = JSON.parse(diffDocuments(JSON.stringify(toDoc(b.tokens)), JSON.stringify(toDoc(h.tokens))));
-  return JSON.stringify({ ok: true, diff, diagnostics: [] });
+  return callRaw({ op: "diffProjects", baseManifest, baseFiles, headManifest, headFiles, baseContexts, headContexts });
 }
 export function testProject(manifest, files, contexts = "{}") {
   return callRaw({ op: "testProject", manifest, files, contexts });
@@ -808,11 +878,30 @@ export function auditProject(manifest, tokenFiles, sourceFiles, optionsJson = "{
   const findings = [];
   const usedTokens = new Set();
 
+  const hslToSrgbJs = (h, s, l) => {
+    const sn = s / 100, ln = l / 100;
+    const c = (1 - Math.abs(2 * ln - 1)) * sn;
+    const hp = (((h % 360) + 360) % 360) / 60;
+    const x = c * (1 - Math.abs((hp % 2) - 1));
+    let r = 0, g = 0, b = 0;
+    if (hp < 1) { r = c; g = x; }
+    else if (hp < 2) { r = x; g = c; }
+    else if (hp < 3) { g = c; b = x; }
+    else if (hp < 4) { g = x; b = c; }
+    else if (hp < 5) { r = x; b = c; }
+    else { r = c; b = x; }
+    const m0 = ln - c / 2;
+    return [r + m0, g + m0, b + m0];
+  };
   const findClosestColor = (raw) => {
     const dtcg = parseCssColorToDtcg(raw);
     if (!dtcg || !Array.isArray(m.colors) || m.colors.length === 0) return null;
     let lab = null;
     if (dtcg.colorSpace === "srgb") lab = srgbToOklabJs(dtcg.components[0], dtcg.components[1], dtcg.components[2]);
+    else if (dtcg.colorSpace === "hsl") {
+      const [r, g, b] = hslToSrgbJs(dtcg.components[0], dtcg.components[1], dtcg.components[2]);
+      lab = srgbToOklabJs(r, g, b);
+    }
     else if (dtcg.colorSpace === "oklab") lab = dtcg.components;
     else if (dtcg.colorSpace === "oklch") {
       const hRad = (dtcg.components[2] * Math.PI) / 180;
@@ -851,11 +940,23 @@ export function auditProject(manifest, tokenFiles, sourceFiles, optionsJson = "{
     filesScanned++;
     const lines = String(content).split("\\n");
     let ignoreNext = false;
+    let inBlockComment = false;
     lines.forEach((origLine, idx) => {
       const ln = idx + 1;
       const ignoreThis = ignoreNext || origLine.includes("kento-audit-ignore");
       ignoreNext = origLine.includes("kento-audit-ignore-next-line");
-      const line = origLine.replace(/\\/\\*.*?\\*\\//g, "").replace(/(^|[^:])\\/\\/.*$/, "$1");
+      let line = "";
+      for (let ci = 0; ci < origLine.length; ci++) {
+        if (inBlockComment) {
+          if (origLine[ci] === "*" && origLine[ci + 1] === "/") { inBlockComment = false; ci++; }
+        } else if (origLine[ci] === "/" && origLine[ci + 1] === "*") {
+          inBlockComment = true; ci++;
+        } else if (origLine[ci] === "/" && origLine[ci + 1] === "/" && (ci === 0 || origLine[ci - 1] !== ":")) {
+          break;
+        } else {
+          line += origLine[ci];
+        }
+      }
       if (ignoreThis || !line.trim()) return;
 
       for (const hit of line.matchAll(varRe)) {

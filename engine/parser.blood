@@ -166,6 +166,10 @@ pub fn resolve_json_pointer(doc: std.json.Value, pointer: str) -> Option<std.jso
                 cur = next.to_owned()
             },
             .List { items } => {
+                // RFC 6901: array indices cannot have leading zeros (except "0" itself)
+                if key.len() > 1 && key.starts_with("0") {
+                    return .None
+                }
                 let idx = try { std.num.parse_u64(key)? } catch {
                     std.Malformed { .. } => return .None,
                     std.Overflow { .. } => return .None,
@@ -257,32 +261,53 @@ fn inject_type_if_missing(move obj: std.json.Value, ty_val: std.json.Value) -> s
 }
 
 /// Recursively expands group-level `$extends` references with cycle detection,
-/// target validation, and inherited ancestor `$type` propagation.
+/// bounded depth (64) to prevent stack exhaustion, target validation, and inherited ancestor `$type` propagation.
 pub fn expand_extends(root: std.json.Value, source: Option<str>, mut diagnostics: Vec<Diagnostic>) -> std.json.Value {
     let visiting: Set<str> = Set.new()
-    let cache: Map<str, std.json.Value> = Map.new()
+    let cache: Map<str, (std.json.Value, u64)> = Map.new()
     let empty_segs: Vec<str> = []
-    expand_extends_at(root, root, empty_segs, source, mut visiting, mut cache, mut diagnostics)
+    expand_extends_at(root, root, empty_segs, 0, source, mut visiting, mut cache, mut diagnostics).0
 }
 
 fn expand_extends_at(
     root: std.json.Value,
     node: std.json.Value,
     path_segs: Vec<str>,
+    depth: u64,
     source: Option<str>,
     mut visiting: Set<str>,
-    mut cache: Map<str, std.json.Value>,
+    mut cache: Map<str, (std.json.Value, u64)>,
     mut diagnostics: Vec<Diagnostic>,
-) -> std.json.Value {
-    let .Object { keys, values } = node else { return node.clone() }
+) -> (std.json.Value, u64) {
+    let .Object { keys, values } = node else { return (node.clone(), 0) }
     if node.get_view("$$value").is_some() {
-        return node.clone()
+        return (node.clone(), 0)
+    }
+    if depth > 64 {
+        let cur_k = segs_to_key(path_segs.view_of())
+        diagnostics.push(Diagnostic {
+            severity: .Error,
+            code: "K007",
+            message: "$$extends expansion depth exceeded maximum limit (64) at '$cur_k'",
+            source: source.clone(),
+        })
+        return (std.json.object().finish(), 65)
     }
 
     let cur_key = segs_to_key(path_segs.view_of())
     if !cur_key.is_empty() {
         if cache.get_view(cur_key) is .Some(cached) {
-            return cached.to_owned()
+            let c_own = cached.to_owned()
+            if depth + c_own.1 > 64 {
+                diagnostics.push(Diagnostic {
+                    severity: .Error,
+                    code: "K007",
+                    message: "$$extends inheritance chain depth exceeded maximum limit (64) at '$cur_key'",
+                    source: source.clone(),
+                })
+                return (std.json.object().finish(), 65)
+            }
+            return c_own
         }
     }
 
@@ -313,6 +338,7 @@ fn expand_extends_at(
 
     let base_merged = std.json.Value.Object { keys: out_keys, values: out_vals }
     let self_has_type = base_merged.get_view("$$type").is_some()
+    let chain_height: u64 = 0
 
     let merged_obj = if ext_target is .Some(target_ref) {
         if !cur_key.is_empty() {
@@ -359,16 +385,28 @@ fn expand_extends_at(
                                 })
                                 base_merged
                             } else {
-                                let expanded_target = expand_extends_at(root, raw_target, t_segs.clone(), source, mut visiting, mut cache, mut diagnostics)
-                                let with_type = if !self_has_type && expanded_target.get_view("$$type").is_none() {
-                                    match effective_ancestor_type(root, t_segs.view_of()) {
-                                        .Some(at) => inject_type_if_missing(move expanded_target, at),
-                                        .None => expanded_target,
-                                    }
+                                let exp_pair = expand_extends_at(root, raw_target, t_segs.clone(), depth + 1, source, mut visiting, mut cache, mut diagnostics)
+                                chain_height = exp_pair.1 + 1
+                                if chain_height > 64 {
+                                    diagnostics.push(Diagnostic {
+                                        severity: .Error,
+                                        code: "K007",
+                                        message: "$$extends inheritance chain depth exceeded maximum limit (64) at '$cur_key'",
+                                        source: source.clone(),
+                                    })
+                                    base_merged
                                 } else {
-                                    expanded_target
+                                    let expanded_target = exp_pair.0
+                                    let with_type = if !self_has_type && expanded_target.get_view("$$type").is_none() {
+                                        match effective_ancestor_type(root, t_segs.view_of()) {
+                                            .Some(at) => inject_type_if_missing(move expanded_target, at),
+                                            .None => expanded_target,
+                                        }
+                                    } else {
+                                        expanded_target
+                                    }
+                                    deep_merge_json(move with_type, base_merged)
                                 }
-                                deep_merge_json(move with_type, base_merged)
                             }
                         },
                     }
@@ -384,7 +422,7 @@ fn expand_extends_at(
     }
 
     // Recursively expand child groups inside the merged result
-    let .Object { keys: mkeys, values: mvals } = move merged_obj else { return std.json.object().finish() }
+    let .Object { keys: mkeys, values: mvals } = move merged_obj else { return (std.json.object().finish(), chain_height) }
     let mn = std.num.min<u64>(mkeys.len(), mvals.len())
     let final_k: buf<str> = std.buf.new()
     let final_v: buf<std.json.Value> = std.buf.new()
@@ -394,7 +432,7 @@ fn expand_extends_at(
         if !ck.starts_with("$$") && cv.is_object() && cv.get_view("$$value").is_none() {
             let child_segs = path_segs.clone()
             child_segs.push(ck.clone())
-            let exp_child = expand_extends_at(root, cv, child_segs, source, mut visiting, mut cache, mut diagnostics)
+            let exp_child = expand_extends_at(root, cv, child_segs, depth + 1, source, mut visiting, mut cache, mut diagnostics).0
             std.buf.push(mut final_k, ck.clone())
             std.buf.push(mut final_v, move exp_child)
         } else {
@@ -404,9 +442,9 @@ fn expand_extends_at(
     }
     let final_obj = std.json.Value.Object { keys: final_k, values: final_v }
     if !cur_key.is_empty() {
-        cache.insert(cur_key, final_obj.clone())
+        cache.insert(cur_key, (final_obj.clone(), chain_height))
     }
-    final_obj
+    (final_obj, chain_height)
 }
 
 /// Parses a single DTCG 2025.10 JSON string into a TokenGraph + diagnostics.
@@ -775,6 +813,14 @@ fn walk_group(
         }
         if root_tok.is_object() && root_tok.get_view("$$value").is_some() {
             parse_token(root_tok, root_path, group_type, group_custom, source, spans, mut graph, mut diagnostics)
+        } else {
+            diagnostics.push(Diagnostic {
+                severity: .Error,
+                code: "K002",
+                message: "malformed $$root token at '$root_path': expected token object with $$value",
+                token_path: .Some(root_path),
+                source: source.clone(),
+            })
         }
     }
 
@@ -1098,6 +1144,7 @@ fn parse_border_value(val: std.json.Value) -> Result<BorderValue, str> {
     let .Some(sv) = val.get_view("style") else { return .Err("border missing style") }
     let color = parse_color_value(cv)?
     let width = parse_dimension_value(wv)?
+    if width.value < 0.0 { return .Err("border width must be non-negative") }
     let style = parse_stroke_style_value(sv)?
     .Ok(BorderValue { color, width, style })
 }
@@ -1177,6 +1224,7 @@ fn parse_typography_value(val: std.json.Value) -> Result<TypographyValue, str> {
     let .Some(lhv) = val.get_view("lineHeight") else { return .Err("typography missing lineHeight") }
     let font_family = parse_font_family_value(ffv)?
     let font_size = parse_dimension_value(fsv)?
+    if font_size.value <= 0.0 { return .Err("typography fontSize must be positive") }
     let font_weight = parse_font_weight_value(fwv)?
     let letter_spacing = match val.get_view("letterSpacing") {
         .Some(lsv) => parse_dimension_value(lsv)?,

@@ -105,14 +105,16 @@ pub fn build_multi_axis_ir_with_ctx(
 
         for combo in combos {
             if combo.len() < 2 { continue }
-            let ov: Map<str, str> = Map.new()
+            let ov = base_ctx.clone()
             let key_parts: Vec<str> = []
             for p in combo {
                 ov.insert(p.0.clone(), p.1.clone())
                 key_parts.push("${p.0}=${p.1}")
             }
             let run = resolve_document_parsed(doc, base_dir, ov, strict, mut cache)
-            if run.error_count() > 0 { continue }
+            if run.error_count() > 0 {
+                return .Err("compound context '${std.text.join(key_parts, ",")}' failed to resolve with ${std.text.show(run.error_count())} error(s)")
+            }
 
             // Compare against independent single-axis superposition.
             let diff_toks: Map<str, ResolvedToken> = Map.new()
@@ -382,14 +384,45 @@ pub fn render_multi_axis_css(ir: MultiAxisIR, target: TargetConfig) -> str {
 
     if target.gamut_fallbacks {
         let base_wide = collect_wide_css_vars(base_filtered, target)
-        if !base_wide.is_empty() {
-            out.push_str("\n@supports (color: oklch(0 0 0)) {\n  ")
-            out.push_str(base_selector)
-            out.push_str(" {\n")
-            for pair in base_wide {
-                out.push_str("    ${pair.0}: ${pair.1};\n")
+        let base_wide_map: Map<str, str> = Map.new()
+        for bp in base_wide { base_wide_map.insert(bp.0.clone(), bp.1.clone()) }
+        let slice_wides: Vec<(str, Vec<(str, str)>)> = []
+        for sl in ir.slices {
+            let sfilt = filter_resolved(sl.resolved, target)
+            let sw = collect_wide_css_vars(sfilt, target)
+            let sdiffs: Vec<(str, str)> = []
+            for p in sw {
+                let changed = match base_wide_map.get_view(p.0) { .Some(bv) => bv != p.1, .None => true }
+                if changed { sdiffs.push(p.clone()) }
             }
-            out.push_str("  }\n}\n")
+            if !sdiffs.is_empty() {
+                slice_wides.push((selector_for_slice(sl.axis, sl.value, target), sdiffs))
+            }
+        }
+        if !base_wide.is_empty() || !slice_wides.is_empty() {
+            out.push_str("\n@supports (color: oklch(0 0 0)) {\n")
+            if !base_wide.is_empty() {
+                out.push_str("  ")
+                out.push_str(base_selector)
+                out.push_str(" {\n")
+                for pair in base_wide {
+                    out.push_str("    ${pair.0}: ${pair.1};\n")
+                }
+                out.push_str("  }\n")
+            }
+            for sw_entry in slice_wides {
+                let sel = sw_entry.0.trim()
+                if sel.starts_with("@") {
+                    out.push_str("  $sel {\n    $base_selector {\n")
+                    for pair in sw_entry.1 { out.push_str("      ${pair.0}: ${pair.1};\n") }
+                    out.push_str("    }\n  }\n")
+                } else {
+                    out.push_str("  $sel {\n")
+                    for pair in sw_entry.1 { out.push_str("    ${pair.0}: ${pair.1};\n") }
+                    out.push_str("  }\n")
+                }
+            }
+            out.push_str("}\n")
         }
     }
 
@@ -1203,7 +1236,7 @@ pub fn render_multi_context_tokens_studio(ir: MultiAxisIR, target: TargetConfig)
     let entries: Vec<(str, str)> = []
     append_ts_set_entries(default_set, ir.base_graph, base_filt, .None, target, mut entries)
     for sl in ir.slices {
-        append_ts_set_entries(slice_label(sl), sl.graph, filter_resolved(sl.resolved, target), .Some(base_filt.clone()), target, mut entries)
+        append_ts_set_entries(slice_label(sl), sl.graph, filter_resolved(sl.resolved, target), .None, target, mut entries)
     }
     let body = emit_nested_json_tree(entries.view_of())
     let trimmed = body.trim()
@@ -1494,6 +1527,10 @@ pub fn render_multi_axis_tailwind(ir: MultiAxisIR, target: TargetConfig) -> str 
 /// - Rejects role/type conflicts across contexts when `target.roles == true`.
 pub fn check_multi_context_invariants(target: TargetConfig, ir: MultiAxisIR) -> Result<(), str> {
     let base_filt = filter_resolved(ir.base_resolved, target)
+    let base_cols = check_target_collisions(target, ir.base_resolved)
+    if !base_cols.is_empty() {
+        return .Err(format_collisions(base_cols.view_of()))
+    }
     let requires_default_decl = match target.plugin {
         "stylex" | "vanilla-extract" | "ve" | "panda" | "pandacss" | "panda-css"
         | "flutter" | "dart" | "swift" | "swiftui" | "ios"
@@ -1501,6 +1538,10 @@ pub fn check_multi_context_invariants(target: TargetConfig, ir: MultiAxisIR) -> 
         _ => false,
     }
     for sl in ir.slices {
+        let sl_cols = check_target_collisions(target, sl.resolved)
+        if !sl_cols.is_empty() {
+            return .Err("context '${sl.axis}=${sl.value}': ${format_collisions(sl_cols.view_of())}")
+        }
         let sfilt = filter_resolved(sl.resolved, target)
         for path in sorted_keys(sfilt) {
             let .Some(stok) = sfilt.get_view(path) else { continue }
@@ -1525,7 +1566,55 @@ pub fn check_multi_context_invariants(target: TargetConfig, ir: MultiAxisIR) -> 
             }
         }
     }
+    for comp in ir.compounds {
+        let comp_cols = check_target_collisions(target, comp.tokens)
+        if !comp_cols.is_empty() {
+            return .Err("compound context '${comp.key}': ${format_collisions(comp_cols.view_of())}")
+        }
+    }
     .Ok(())
+}
+
+fn filter_map_to_group(m: Map<str, ResolvedToken>, group: str) -> Map<str, ResolvedToken> {
+    let prefix = "$group."
+    let sub: Map<str, ResolvedToken> = Map.new()
+    for k in m.keys_view() {
+        if k == group || k.starts_with(prefix) {
+            if m.get_view(k) is .Some(v) { sub.insert(k.clone(), v.to_owned()) }
+        }
+    }
+    sub
+}
+
+fn filter_ir_to_group(ir: MultiAxisIR, group: str) -> MultiAxisIR {
+    let slices: Vec<ContextSlice> = []
+    for sl in ir.slices {
+        slices.push(ContextSlice {
+            axis: sl.axis.clone(),
+            value: sl.value.clone(),
+            graph: sl.graph.clone(),
+            resolved: filter_map_to_group(sl.resolved, group),
+        })
+    }
+    let compounds: Vec<CompoundOverride> = []
+    for c in ir.compounds {
+        let ct = filter_map_to_group(c.tokens, group)
+        if !ct.is_empty() {
+            compounds.push(CompoundOverride {
+                key: c.key.clone(),
+                non_default: c.non_default.clone(),
+                graph: c.graph.clone(),
+                tokens: ct,
+            })
+        }
+    }
+    MultiAxisIR {
+        axes: ir.axes.clone(),
+        base_graph: ir.base_graph.clone(),
+        base_resolved: filter_map_to_group(ir.base_resolved, group),
+        slices,
+        compounds,
+    }
 }
 
 /// Unified multi-context dispatcher for all targets when `contexts = true`.
@@ -1535,6 +1624,23 @@ pub fn render_multi_context_target(
     target: TargetConfig,
 ) -> Result<Vec<GeneratedFile>, str> {
     check_multi_context_invariants(target, ir)?
+    if target.split_by_group && plugin != "xcassets" && plugin != "ios-xcassets" && plugin != "docs" && plugin != "html" && plugin != "html-docs" && plugin != "documentation" {
+        let base_filt = filter_resolved(ir.base_resolved, target)
+        let groups = split_resolved_by_group(base_filt)
+        let all_files: Vec<GeneratedFile> = []
+        for gpair in groups {
+            let gname = gpair.0
+            let sub_ir = filter_ir_to_group(ir, gname)
+            let sub_target = TargetConfig {
+                output: split_group_output_path(target.output, gname),
+                split_by_group: false,
+                ..target.clone()
+            }
+            let fs = render_multi_context_target(plugin, sub_ir, sub_target)?
+            for f in move fs { all_files.push(move f) }
+        }
+        return .Ok(all_files)
+    }
     let files: Vec<GeneratedFile> = []
     match plugin {
         "css" => files.push(GeneratedFile { path: target.output.clone(), contents: render_multi_axis_css(ir, target) }),

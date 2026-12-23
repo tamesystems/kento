@@ -140,11 +140,84 @@ pub fn generate_target_files(
     kento.compile_single_target(target.plugin, check.graph, check.resolved, target)
 }
 
+fn normalize_lex_path(p: str) -> str {
+    let is_abs = p.starts_with("/")
+    let parts = p.replace("\\", "/").split("/")
+    let stack: Vec<str> = []
+    for seg in parts {
+        if seg.is_empty() || seg == "." { continue }
+        if seg == ".." {
+            if !stack.is_empty() && stack[stack.len() - 1] != ".." {
+                let _ = try { stack.pop()? } catch { NotFound => "" }
+            } else if !is_abs {
+                stack.push("..")
+            }
+        } else {
+            stack.push(seg.clone())
+        }
+    }
+    let joined = std.text.join(stack, "/")
+    if is_abs { "/$joined" } else if joined.is_empty() { "." } else { joined }
+}
+
+fn resolve_symlinks_lex(path: str) -> str needs { std.sys.Fs } {
+    let cur = normalize_lex_path(path)
+    let hops: u64 = 0
+    while hops < 16 {
+        hops += 1
+        let is_abs = cur.starts_with("/")
+        let parts = cur.split("/")
+        let built = if is_abs { "/" } else { "" }
+        let expanded = false
+        for i in 0..parts.len() {
+            let seg = parts[i]
+            if seg.is_empty() { continue }
+            let next_p = if built.is_empty() { seg.clone() } else if built == "/" { "/$seg" } else { "$built/$seg" }
+            let link_opt: Option<str> = try { Option<str>.Some(std.sys.Fs.read_link(next_p)?) } catch {
+                std.sys.IoError { .. } => .None,
+            }
+            if link_opt is .Some(target) {
+                let resolved_head = if target.starts_with("/") {
+                    target
+                } else {
+                    let parent = if built.is_empty() { "." } else { built.clone() }
+                    std.path.join(parent, target)
+                }
+                let rest: Vec<str> = []
+                for j in (i + 1)..parts.len() {
+                    if !parts[j].is_empty() { rest.push(parts[j].clone()) }
+                }
+                let combined = if rest.is_empty() { resolved_head } else { std.path.join(resolved_head, std.text.join(rest, "/")) }
+                cur = normalize_lex_path(combined)
+                expanded = true
+                break
+            }
+            built = next_p
+        }
+        if !expanded { break }
+    }
+    cur
+}
+
+fn canonical_output_key(path: str) -> str needs { std.sys.Fs } {
+    resolve_symlinks_lex(path)
+}
+
 pub fn build_project(
     cfg: kento.Config,
     base_dir: str,
     ctx_overrides: Map<str, str>,
     check_only: bool,
+) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    build_project_fmt(cfg, base_dir, ctx_overrides, check_only, "text")
+}
+
+pub fn build_project_fmt(
+    cfg: kento.Config,
+    base_dir: str,
+    ctx_overrides: Map<str, str>,
+    check_only: bool,
+    format_mode: str,
 ) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
     let check = kento.check_project(cfg, base_dir, ctx_overrides)
     if check.error_count() > 0 {
@@ -167,7 +240,7 @@ pub fn build_project(
         return 1
     }
     // Stage ALL generated files in memory first so a later target failure or path conflict writes nothing!
-    let staged: Vec<(str, str)> = []
+    let staged: Vec<(str, str, str)> = []
     let seen_paths: Set<str> = Set.new()
     for target in cfg.targets {
         let gen = generate_target_files(cfg, base_dir, check, ctx_overrides, target)
@@ -176,19 +249,50 @@ pub fn build_project(
             return 1
         }
         for f in files {
-            let out_path = std.path.join(base_dir, f.path)
-            if !seen_paths.insert(out_path.clone()) {
+            let out_path = normalize_lex_path(std.path.join(base_dir, f.path))
+            let canon_key = canonical_output_key(out_path)
+            if !seen_paths.insert(canon_key) {
                 std.sys.Stdio.eprintln("error: output file '$out_path' is written twice by multiple targets; no files were written")
                 return 1
             }
-            staged.push((out_path, f.contents.clone()))
+            // Pre-flight check: reject special files (FIFOs, dirs, sockets) BEFORE reading or writing!
+            let st_kind_opt: Option<std.sys.FileKind> = try { Option<std.sys.FileKind>.Some(std.sys.Fs.stat(out_path)?.kind) } catch { std.sys.IoError { .. } => .None }
+            if st_kind_opt is .Some(sk) {
+                if sk != .File {
+                    std.sys.Stdio.eprintln("error: output path '$out_path' exists and is not a regular file; no files were written")
+                    return 1
+                }
+            }
+            // Pre-flight parent path check: ensure no ancestor segment is an existing non-directory file!
+            let anc = try { std.path.parent(out_path)? } catch { NotFound => "." }
+            let anc_guard: u64 = 0
+            while !anc.is_empty() && anc != "." && anc != "/" && anc_guard < 32 {
+                anc_guard += 1
+                let ast: Option<std.sys.FileKind> = try { Option<std.sys.FileKind>.Some(std.sys.Fs.stat(anc)?.kind) } catch { std.sys.IoError { .. } => .None }
+                if ast is .Some(sk) {
+                    if sk != .Dir {
+                        std.sys.Stdio.eprintln("error: output parent '$anc' is not a directory; no files were written")
+                        return 1
+                    }
+                    break
+                }
+                let next_anc = try { std.path.parent(anc)? } catch { NotFound => "" }
+                if next_anc == anc { break }
+                anc = next_anc
+            }
+            staged.push((f.path.clone(), out_path, f.contents.clone()))
         }
     }
     let drift_count: u64 = 0
+    let stale_count: u64 = 0
+    let missing_count: u64 = 0
+    let up_to_date_count: u64 = 0
     let checked_count: u64 = 0
+    let file_statuses: Vec<(str, str)> = []
     for item in staged {
-        let out_path = item.0
-        let contents = item.1
+        let rel_path = item.0.clone()
+        let out_path = item.1
+        let contents = item.2
         if check_only {
             checked_count += 1
             let disk: Option<str> = try { Option<str>.Some(std.sys.Fs.read_text(out_path)?) } catch {
@@ -198,12 +302,19 @@ pub fn build_project(
             match disk {
                 .None => {
                     drift_count += 1
-                    std.sys.Stdio.eprintln("MISSING $out_path")
+                    missing_count += 1
+                    file_statuses.push((rel_path, "missing"))
+                    if format_mode != "json" { std.sys.Stdio.eprintln("MISSING $out_path") }
                 },
                 .Some(existing) => {
                     if existing != contents {
                         drift_count += 1
-                        std.sys.Stdio.eprintln("DRIFT $out_path")
+                        stale_count += 1
+                        file_statuses.push((rel_path, "stale"))
+                        if format_mode != "json" { std.sys.Stdio.eprintln("DRIFT $out_path") }
+                    } else {
+                        up_to_date_count += 1
+                        file_statuses.push((rel_path, "up_to_date"))
                     }
                 },
             }
@@ -219,6 +330,29 @@ pub fn build_project(
         }
     }
     if check_only {
+        if format_mode == "json" {
+            let jb = std.bytes.Bytes.new()
+            jb.push_str("{\"ok\":")
+            jb.push_str(if drift_count == 0 { "true" } else { "false" })
+            jb.push_str(",\"checked\":")
+            jb.push_u64(checked_count)
+            jb.push_str(",\"up_to_date\":")
+            jb.push_u64(up_to_date_count)
+            jb.push_str(",\"stale\":")
+            jb.push_u64(stale_count)
+            jb.push_str(",\"missing\":")
+            jb.push_u64(missing_count)
+            jb.push_str(",\"files\":[")
+            for fi in 0..file_statuses.len() {
+                if fi > 0 { jb.push_byte(',') }
+                jb.push_str("{\"path\":")
+                std.json.push_str(mut jb, file_statuses[fi].0)
+                jb.push_str(",\"status\":\"${file_statuses[fi].1}\"}")
+            }
+            jb.push_str("]}\n")
+            let _ = try { std.sys.Stdio.write_out(jb.to_str() ?? "{}\n")? } catch { std.sys.IoError { .. } => () }
+            return if drift_count > 0 { 1 } else { 0 }
+        }
         if drift_count > 0 {
             std.sys.Stdio.eprintln("build --check failed: ${std.text.show(drift_count)}/${std.text.show(checked_count)} files out of date")
             return 1
@@ -382,6 +516,14 @@ fn run_cli() -> u8 needs {
         return 2
     }
     let cmd = args[0]
+    if cmd == "--help" || cmd == "-h" || cmd == "help" {
+        print_usage()
+        return 0
+    }
+    if cmd == "--version" || cmd == "-V" || cmd == "version" {
+        let _ = try { std.sys.Stdio.write_out("kento 0.7.0 (blood)\n")? } catch { std.sys.IoError { .. } => () }
+        return 0
+    }
     let manifest_opt: Option<str> = .None
     let ctx_overrides: Map<str, str> = Map.new()
     let base_ctx_overrides: Map<str, str> = Map.new()
@@ -574,15 +716,35 @@ fn run_cli() -> u8 needs {
                 std.Malformed { .. } => { std.sys.Stdio.eprintln("error: invalid UTF-8"); return 1 },
             }
         }
-        let imported: Result<str, str> = match fmt_kind {
-            "figma" => kento.import_figma_variables(raw),
-            "tokens-studio" => kento.import_tokens_studio_with_root_key(raw, root_key),
-            "css" => kento.import_css_variables(raw),
-            "style-dictionary" => kento.import_style_dictionary(raw),
+        let imported_files: Result<Vec<(str, str)>, str> = match fmt_kind {
+            "figma" => kento.import_figma_project(raw, roles_flag),
+            "tokens-studio" => kento.import_tokens_studio_project(raw, root_key),
+            "css" => kento.import_css_project(raw, roles_flag),
+            "style-dictionary" => match kento.import_style_dictionary(raw) {
+                .Ok(s) => .Ok([("tokens/tokens.tokens.json", s)]),
+                .Err(e) => .Err(e),
+            },
             _ => .Err("unknown import format '$fmt_kind'"),
         }
-        match imported {
-            .Ok(out_json) => return write_or_stdout(out_path, out_json),
+        match imported_files {
+            .Ok(files) => {
+                if out_path is .Some(dest) {
+                    if files.len() == 1 && dest.ends_with(".json") {
+                        return write_or_stdout(.Some(dest), files[0].1)
+                    }
+                    for pair in files {
+                        let fpath = std.path.join(dest, pair.0)
+                        try { write_output_file(fpath, pair.1)? } catch {
+                            std.sys.IoError { .. } => { std.sys.Stdio.eprintln("error: failed to write '$fpath'"); return 1 },
+                        }
+                    }
+                    return 0
+                }
+                if !files.is_empty() {
+                    return write_or_stdout(.None, files[0].1)
+                }
+                return 0
+            },
             .Err(e) => { std.sys.Stdio.eprintln("error: $e"); return 1 },
         }
     }
@@ -692,7 +854,7 @@ fn run_cli() -> u8 needs {
             }
             write_or_stdout(out_path, kento.render_json(out.resolved))
         },
-        "build" => build_project(cfg, base_dir, ctx_overrides, check_only),
+        "build" => build_project_fmt(cfg, base_dir, ctx_overrides, check_only, format_mode),
         "test" => {
             let eff_cfg = if lenient_mode { kento.Config { strict: false, ..cfg.clone() } } else { cfg.clone() }
             let out = kento.check_project(eff_cfg, base_dir, ctx_overrides)
@@ -705,23 +867,32 @@ fn run_cli() -> u8 needs {
                 return 1
             }
             let results: Vec<kento.TestCaseResult> = []
-            let multi_ctx_needed = eff_cfg.project.resolver.is_some() && (eff_cfg.tests.all_contexts || !eff_cfg.tests.contrast.is_empty())
-            if multi_ctx_needed && ctx_overrides.is_empty() {
+            let multi_ctx_needed = eff_cfg.project.resolver.is_some() && eff_cfg.tests.all_contexts && ctx_overrides.is_empty()
+            if multi_ctx_needed {
                 if eff_cfg.project.resolver is .Some(rel) {
                     let axes = kento.discover_resolver_axes(std.path.join(base_dir, rel))
                     if !axes.is_empty() {
                         let assignments: Vec<Vec<(str, str)>> = [[]]
+                        let truncated = false
                         for ax in axes {
                             let next_a: Vec<Vec<(str, str)>> = []
                             for a in assignments {
                                 for val in ax.values {
-                                    if next_a.len() >= 64 { break }
+                                    if next_a.len() >= 512 { truncated = true; break }
                                     let ext = a.clone()
                                     ext.push((ax.name.clone(), val.clone()))
                                     next_a.push(ext)
                                 }
+                                if truncated { break }
                             }
                             assignments = next_a
+                        }
+                        if truncated {
+                            results.push(kento.TestCaseResult {
+                                name: "context matrix limit",
+                                passed: false,
+                                detail: "context matrix exceeds 512 combinations",
+                            })
                         }
                         for assign in assignments {
                             let ov: Map<str, str> = Map.new()
@@ -738,6 +909,18 @@ fn run_cli() -> u8 needs {
                                 passed: ok_res,
                                 detail: if ok_res { "${std.text.show(run.resolved.len())} tokens" } else { "${std.text.show(run.error_count())} error(s)" },
                             })
+                            let missing_base: Vec<str> = []
+                            for bk in out.resolved.keys_view() {
+                                if !run.resolved.contains(bk) { missing_base.push(bk.clone()) }
+                            }
+                            missing_base.sort()
+                            if !missing_base.is_empty() {
+                                results.push(kento.TestCaseResult {
+                                    name: "context parity ($ctx_lbl)",
+                                    passed: false,
+                                    detail: "missing ${std.text.show(missing_base.len())} baseline token(s): ${std.text.join(missing_base, ", ")}",
+                                })
+                            }
                             let matching_c: Vec<kento.ContrastAssertion> = []
                             for ca in eff_cfg.tests.contrast {
                                 if kento.context_matches_filters(ov, ca.contexts.view_of()) {
@@ -747,9 +930,15 @@ fn run_cli() -> u8 needs {
                             for cr in kento.evaluate_contrast_assertions(run.resolved, matching_c.view_of()) {
                                 results.push(kento.TestCaseResult { name: "${cr.name} ($ctx_lbl)", passed: cr.passed, detail: cr.detail.clone() })
                             }
+                            let matching_r: Vec<kento.RequireAssertion> = []
+                            for rq in eff_cfg.tests.require {
+                                if kento.context_matches_filters(ov, rq.contexts.view_of()) {
+                                    matching_r.push(rq.clone())
+                                }
+                            }
                             let req_only = kento.TestsConfig {
                                 no_deprecated_refs: eff_cfg.tests.no_deprecated_refs,
-                                require: eff_cfg.tests.require.clone(),
+                                require: matching_r,
                                 contrast: [],
                             }
                             for r in kento.evaluate_tests(run.resolved, req_only) {
@@ -767,7 +956,13 @@ fn run_cli() -> u8 needs {
                         matching_c.push(ca.clone())
                     }
                 }
-                let filt_tests = kento.TestsConfig { contrast: matching_c, ..eff_cfg.tests.clone() }
+                let matching_r: Vec<kento.RequireAssertion> = []
+                for rq in eff_cfg.tests.require {
+                    if kento.context_matches_filters(out.active_contexts, rq.contexts.view_of()) {
+                        matching_r.push(rq.clone())
+                    }
+                }
+                let filt_tests = kento.TestsConfig { contrast: matching_c, require: matching_r, ..eff_cfg.tests.clone() }
                 results = kento.evaluate_tests(out.resolved, filt_tests)
             }
             let failed: u64 = 0
@@ -989,6 +1184,12 @@ fn run_cli() -> u8 needs {
                 }
                 return 1
             }
+            if cfg.project.resolver is .Some(rel) {
+                if kento.build_multi_axis_ir_with_ctx(std.path.join(base_dir, rel), ctx_overrides, cfg.strict) is .Err(e) {
+                    std.sys.Stdio.eprintln("error: $e")
+                    return 1
+                }
+            }
             let bl_path: Option<str> = match baseline_opt {
                 .Some(p) => .Some(p.clone()),
                 .None => match cfg.audit.baseline {
@@ -1050,6 +1251,39 @@ fn run_cli() -> u8 needs {
             let inspect_target = if !pos_args.is_empty() { pos_args[0].clone() } else { "" }
             let out = kento.check_project(cfg, base_dir, ctx_overrides)
             if out.resolved.get_view(inspect_target) is .Some(tok) {
+                if format_mode == "json" {
+                    let direct_deps: Vec<str> = []
+                    if out.graph.nodes.get_view(inspect_target) is .Some(node) {
+                        if node.value is .Alias { target } { direct_deps.push(target.clone()) }
+                    }
+                    let trans_deps = kento.compute_transitive_dependents(out.resolved, inspect_target)
+                    let jb = std.bytes.Bytes.new()
+                    jb.push_str("{\"ok\":true,\"path\":")
+                    std.json.push_str(mut jb, tok.path)
+                    jb.push_str(",\"resolved\":{\"path\":")
+                    std.json.push_str(mut jb, tok.path)
+                    jb.push_str(",\"token_type\":")
+                    match tok.token_type { .Some(tt) => std.json.push_str(mut jb, tt.as_dtcg_str()), .None => jb.push_str("null") }
+                    jb.push_str(",\"value\":")
+                    jb.push_str(tok.value.encode())
+                    jb.push_str(",\"alias_chain\":[")
+                    for ai in 0..tok.alias_chain.len() {
+                        if ai > 0 { jb.push_byte(',') }
+                        std.json.push_str(mut jb, tok.alias_chain[ai])
+                    }
+                    jb.push_str("]},\"direct_dependencies\":[")
+                    for di in 0..direct_deps.len() {
+                        if di > 0 { jb.push_byte(',') }
+                        std.json.push_str(mut jb, direct_deps[di])
+                    }
+                    jb.push_str("],\"transitive_dependents\":[")
+                    for ti in 0..trans_deps.len() {
+                        if ti > 0 { jb.push_byte(',') }
+                        std.json.push_str(mut jb, trans_deps[ti])
+                    }
+                    jb.push_str("]}\n")
+                    return write_or_stdout(out_path, jb.to_str() ?? "{}\n")
+                }
                 let css = kento.format_css_value(tok)
                 let _ = try { std.sys.Stdio.write_out("${tok.path} = $css\n")? } catch { std.sys.IoError { .. } => () }
                 0

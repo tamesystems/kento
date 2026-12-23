@@ -495,19 +495,60 @@ fn convert_sd_leaf_value(path: str, raw_val: std.json.Value, type_hint: Option<s
     leaf.to_str() ?? "{}"
 }
 
+fn parse_duration_str_to_json(s: str) -> Option<std.json.Value> {
+    let t = s.trim()
+    if t.ends_with("ms") && t.len() > 2 {
+        let nv: view str = t[0..t.len() - 2]
+        let num = try { std.num.parse_f64(nv.to_owned().trim())? } catch { std.Malformed { .. } => return .None }
+        if num >= 0.0 {
+            let ob = std.json.object()
+            ob.push("value", std.json.Value.from_f64(num))
+            ob.push("unit", .Str { value: "ms" })
+            return .Some(ob.finish())
+        }
+    }
+    if t.ends_with("s") && t.len() > 1 {
+        let nv: view str = t[0..t.len() - 1]
+        let num = try { std.num.parse_f64(nv.to_owned().trim())? } catch { std.Malformed { .. } => return .None }
+        if num >= 0.0 {
+            let ob = std.json.object()
+            ob.push("value", std.json.Value.from_f64(num))
+            ob.push("unit", .Str { value: "s" })
+            return .Some(ob.finish())
+        }
+    }
+    .None
+}
+
+fn convert_legacy_font_weight(val: std.json.Value) -> std.json.Value {
+    if val.as_str() is .Some(s) {
+        let st = s.trim()
+        if st.starts_with("{") && st.ends_with("}") { return val.clone() }
+        let n = try { std.num.parse_u64(st)? } catch { std.Malformed { .. } => 0, std.Overflow { .. } => 0 }
+        if n >= 1 && n <= 1000 {
+            return std.json.Value.from_f64(n.to_f64())
+        }
+    }
+    val.clone()
+}
+
 fn convert_legacy_scalar(val: std.json.Value) -> std.json.Value {
     if val.as_str() is .Some(s) {
-        if s.starts_with("{") && s.ends_with("}") {
+        let st = s.trim()
+        if st.starts_with("{") && st.ends_with("}") {
             return val.clone()
         }
-        if parse_hex_to_color_json(s) is .Some(cv) {
+        if parse_css_color_to_json(st) is .Some(cv) {
             return cv
         }
-        if parse_dim_str_to_json(s) is .Some(dv) {
+        if parse_dim_str_to_json(st) is .Some(dv) {
             return dv
         }
-        if s.ends_with("%") && s.len() > 1 {
-            let nv: view str = s[0..s.len() - 1]
+        if parse_duration_str_to_json(st) is .Some(durv) {
+            return durv
+        }
+        if st.ends_with("%") && st.len() > 1 {
+            let nv: view str = st[0..st.len() - 1]
             let pct = try { std.num.parse_f64(nv.to_owned())? } catch { std.Malformed { .. } => -1.0 }
             if pct >= 0.0 {
                 return std.json.Value.from_f64(pct / 100.0)
@@ -530,14 +571,115 @@ fn parse_px_opt(val: std.json.Value) -> Option<f64> {
     .None
 }
 
+fn convert_single_shadow(val: std.json.Value) -> std.json.Value {
+    if !val.is_object() { return convert_legacy_scalar(val) }
+    let ob = std.json.object()
+    if val.get_view("color") is .Some(v) { ob.push("color", convert_legacy_scalar(v.to_owned())) }
+    if val.get_view("x") is .Some(v) { ob.push("offsetX", convert_legacy_scalar(v.to_owned())) }
+    else if val.get_view("offsetX") is .Some(v) { ob.push("offsetX", convert_legacy_scalar(v.to_owned())) }
+    if val.get_view("y") is .Some(v) { ob.push("offsetY", convert_legacy_scalar(v.to_owned())) }
+    else if val.get_view("offsetY") is .Some(v) { ob.push("offsetY", convert_legacy_scalar(v.to_owned())) }
+    if val.get_view("blur") is .Some(v) { ob.push("blur", convert_legacy_scalar(v.to_owned())) }
+    if val.get_view("spread") is .Some(v) { ob.push("spread", convert_legacy_scalar(v.to_owned())) }
+    if val.get_view("type") is .Some(tv) {
+        if tv.as_str() == .Some("innerShadow") { ob.push("inset", .Bool { value: true }) }
+    } else if val.get_view("inset") is .Some(iv) {
+        ob.push("inset", iv.to_owned())
+    }
+    ob.finish()
+}
+
+fn convert_legacy_stroke_style(val: std.json.Value) -> std.json.Value {
+    if val.is_object() {
+        let ob = std.json.object()
+        if val.get_view("dashArray") is .Some(.List { items }) {
+            let arr: buf<std.json.Value> = std.buf.new()
+            for i in 0..items.len() {
+                std.buf.push(mut arr, convert_legacy_scalar(items.get(i)))
+            }
+            ob.push("dashArray", .List { items: arr })
+        }
+        if val.get_view("lineCap") is .Some(lc) {
+            ob.push("lineCap", lc.to_owned())
+        }
+        return ob.finish()
+    }
+    val.clone()
+}
+
+fn convert_legacy_gradient(val: std.json.Value) -> std.json.Value {
+    if val.as_str() is .Some(s) {
+        let st = s.trim()
+        if st.starts_with("linear-gradient(") && st.ends_with(")") {
+            let inner_v: view str = st[16..st.len() - 1]
+            let inner = inner_v.to_owned()
+            let parts = inner.split(",")
+            let stops: buf<std.json.Value> = std.buf.new()
+            let raw_stops: Vec<str> = []
+            for p in parts {
+                let pt = p.trim()
+                if pt.is_empty() || pt.ends_with("deg") || pt.starts_with("to ") { continue }
+                raw_stops.push(pt)
+            }
+            let count = raw_stops.len()
+            for si in 0..count {
+                let stp = raw_stops[si]
+                let last_sp: Option<u64> = .None
+                for bi in 0..stp.len() { if stp.byte(bi) == ' ' { last_sp = .Some(bi) } }
+                let col_str = stp.clone()
+                let pos = if count > 1 { si.to_f64() / (count - 1).to_f64() } else { 0.0 }
+                if last_sp is .Some(sp) {
+                    let tail_v: view str = stp[sp + 1..stp.len()]
+                    let tail = tail_v.to_owned().trim()
+                    if tail.ends_with("%") && tail.len() > 1 {
+                        let pv: view str = tail[0..tail.len() - 1]
+                        let parsed_p = try { std.num.parse_f64(pv.to_owned())? } catch { std.Malformed { .. } => -1.0 }
+                        if parsed_p >= 0.0 {
+                            pos = std.f64.clamp(parsed_p / 100.0, 0.0, 1.0)
+                            let head_v: view str = stp[0..sp]
+                            col_str = head_v.to_owned().trim()
+                        }
+                    }
+                }
+                if parse_css_color_to_json(col_str) is .Some(cjson) {
+                    let sob = std.json.object()
+                    sob.push("color", cjson)
+                    sob.push("position", std.json.Value.from_f64(pos))
+                    std.buf.push(mut stops, sob.finish())
+                }
+            }
+            if stops.len() > 0 {
+                return .List { items: stops }
+            }
+        }
+    }
+    val.clone()
+}
+
 fn convert_legacy_composite(dtcg_type: str, val: std.json.Value) -> std.json.Value {
+    if dtcg_type == "gradient" {
+        return convert_legacy_gradient(val)
+    }
+    if dtcg_type == "strokeStyle" {
+        return convert_legacy_stroke_style(val)
+    }
+    if dtcg_type == "shadow" {
+        if val is .List { items } {
+            let out: buf<std.json.Value> = std.buf.new()
+            for i in 0..items.len() {
+                std.buf.push(mut out, convert_single_shadow(items.get(i)))
+            }
+            return .List { items: out }
+        }
+        return convert_single_shadow(val)
+    }
     if !val.is_object() { return convert_legacy_scalar(val) }
     if dtcg_type == "typography" {
         let ob = std.json.object()
         let fs_px: Option<f64> = match val.get_view("fontSize") { .Some(x) => parse_px_opt(x.to_owned()), .None => .None }
         if val.get_view("fontFamily") is .Some(v) { ob.push("fontFamily", v.to_owned()) }
         if val.get_view("fontSize") is .Some(v) { ob.push("fontSize", convert_legacy_scalar(v.to_owned())) }
-        if val.get_view("fontWeight") is .Some(v) { ob.push("fontWeight", v.to_owned()) }
+        if val.get_view("fontWeight") is .Some(v) { ob.push("fontWeight", convert_legacy_font_weight(v.to_owned())) }
         if val.get_view("letterSpacing") is .Some(v) { ob.push("letterSpacing", convert_legacy_scalar(v.to_owned())) }
         if val.get_view("lineHeight") is .Some(lhv) {
             let lh_own = lhv.to_owned()
@@ -563,25 +705,18 @@ fn convert_legacy_composite(dtcg_type: str, val: std.json.Value) -> std.json.Val
         }
         return ob.finish()
     }
-    if dtcg_type == "shadow" {
-        let ob = std.json.object()
-        if val.get_view("color") is .Some(v) { ob.push("color", convert_legacy_scalar(v.to_owned())) }
-        if val.get_view("x") is .Some(v) { ob.push("offsetX", convert_legacy_scalar(v.to_owned())) }
-        else if val.get_view("offsetX") is .Some(v) { ob.push("offsetX", convert_legacy_scalar(v.to_owned())) }
-        if val.get_view("y") is .Some(v) { ob.push("offsetY", convert_legacy_scalar(v.to_owned())) }
-        else if val.get_view("offsetY") is .Some(v) { ob.push("offsetY", convert_legacy_scalar(v.to_owned())) }
-        if val.get_view("blur") is .Some(v) { ob.push("blur", convert_legacy_scalar(v.to_owned())) }
-        if val.get_view("spread") is .Some(v) { ob.push("spread", convert_legacy_scalar(v.to_owned())) }
-        if val.get_view("type") is .Some(tv) {
-            if tv.as_str() == .Some("innerShadow") { ob.push("inset", .Bool { value: true }) }
-        }
-        return ob.finish()
-    }
     if dtcg_type == "border" {
         let ob = std.json.object()
         if val.get_view("color") is .Some(v) { ob.push("color", convert_legacy_scalar(v.to_owned())) }
         if val.get_view("width") is .Some(v) { ob.push("width", convert_legacy_scalar(v.to_owned())) }
-        if val.get_view("style") is .Some(v) { ob.push("style", v.to_owned()) }
+        if val.get_view("style") is .Some(v) { ob.push("style", convert_legacy_stroke_style(v.to_owned())) }
+        return ob.finish()
+    }
+    if dtcg_type == "transition" {
+        let ob = std.json.object()
+        if val.get_view("duration") is .Some(v) { ob.push("duration", convert_legacy_scalar(v.to_owned())) }
+        if val.get_view("delay") is .Some(v) { ob.push("delay", convert_legacy_scalar(v.to_owned())) }
+        if val.get_view("timingFunction") is .Some(v) { ob.push("timingFunction", v.to_owned()) }
         return ob.finish()
     }
     convert_legacy_scalar(val)
@@ -624,8 +759,9 @@ fn convert_legacy_node(v: std.json.Value, root_key: Option<str>) -> std.json.Val
         }
         if v.get_view("value") is .Some(vv) {
             let val_out = match dtcg_type {
-                .Some(dt) if dt == "typography" || dt == "shadow" || dt == "border" =>
+                .Some(dt) if dt == "typography" || dt == "shadow" || dt == "border" || dt == "transition" || dt == "strokeStyle" || dt == "gradient" =>
                     convert_legacy_composite(dt, vv.to_owned()),
+                .Some("fontWeight") => convert_legacy_font_weight(vv.to_owned()),
                 _ => convert_legacy_scalar(vv.to_owned()),
             }
             ob.push("$$value", val_out)
@@ -654,30 +790,359 @@ fn convert_legacy_node(v: std.json.Value, root_key: Option<str>) -> std.json.Val
 
 /// Imports CSS custom properties (`--foo-bar: #2563eb; --btn: var(--foo-bar);`) into DTCG 2025.10.
 pub fn import_css_variables(raw: str) -> Result<str, str> {
-    let entries: Vec<(str, str)> = []
-    let decl_re = try { regex.Matcher.compile("--([a-zA-Z0-9_-]+)\\s*:\\s*([^;\\n}]+)", regex.CompileOptions {})? } catch {
-        regex.Refused { .. } => return .Err("failed to compile CSS regex"),
+    let proj = import_css_project(raw, false)?
+    if !proj.is_empty() {
+        return .Ok(proj[0].1.clone())
     }
-    let caps = decl_re.captures_all(raw)
-    for c in caps {
-        let .Some(name_s) = c.text(raw, 1) else { continue }
-        let .Some(val_s) = c.text(raw, 2) else { continue }
-        let token_path = name_s.replace("-", ".")
-        let val_str = val_s.trim()
-        if val_str.starts_with("var(--") && val_str.ends_with(")") {
-            let inner_v: view str = val_str[6..val_str.len() - 1]
-            let target = inner_v.to_owned().trim().replace("-", ".")
-            entries.push((token_path, "{ \"$$value\": \"{$target}\" }"))
-        } else if parse_css_color_to_json(val_str) is .Some(cv) {
-            entries.push((token_path, "{ \"$$type\": \"color\", \"$$value\": ${cv.encode()} }"))
-        } else if parse_dim_str_to_json(val_str) is .Some(dv) {
-            entries.push((token_path, "{ \"$$type\": \"dimension\", \"$$value\": ${dv.encode()} }"))
-        } else {
-            entries.push((token_path, "{ \"$$value\": ${json_quote(val_str)} }"))
+    .Ok("{}\n")
+}
+
+fn sanitize_import_seg(name: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(name.len())
+    let prev_dash = true
+    for i in 0..name.len() {
+        let b = name.byte(i)
+        if (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' {
+            out.push_byte(if b >= 'A' && b <= 'Z' { b + 32 } else { b })
+            prev_dash = false
+        } else if !prev_dash {
+            out.push_byte('-')
+            prev_dash = true
         }
     }
-    entries.sort_by { a, b => std.text.cmp(a.0, b.0) }
-    .Ok(emit_nested_json_tree(entries.view_of()))
+    let s = out.to_str() ?? ""
+    if s.ends_with("-") && s.len() > 1 {
+        let v: view str = s[0..s.len() - 1]
+        return v.to_owned()
+    }
+    if s.is_empty() { "set" } else { s }
+}
+
+fn split_words_import(name: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let cur = std.bytes.Bytes.new()
+    for i in 0..name.len() {
+        let b = name.byte(i)
+        let is_alnum = (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')
+        if !is_alnum {
+            if cur.len() > 0 {
+                out.push(cur.to_str() ?? "")
+                cur.clear()
+            }
+            continue
+        }
+        if b >= 'A' && b <= 'Z' && cur.len() > 0 {
+            out.push(cur.to_str() ?? "")
+            cur.clear()
+        }
+        cur.push_byte(if b >= 'A' && b <= 'Z' { b + 32 } else { b })
+    }
+    if cur.len() > 0 { out.push(cur.to_str() ?? "") }
+    out
+}
+
+fn classify_css_decl_leaf(prop_name: str, val_str: str, roles: bool) -> str {
+    if val_str.starts_with("var(--") && val_str.ends_with(")") {
+        let inner_v: view str = val_str[6..val_str.len() - 1]
+        let target = inner_v.to_owned().trim().replace("-", ".")
+        return "{ \"$$value\": \"{$target}\" }"
+    }
+    if parse_css_color_to_json(val_str) is .Some(cv) {
+        return "{ \"$$type\": \"color\", \"$$value\": ${cv.encode()} }"
+    }
+    if parse_dim_str_to_json(val_str) is .Some(dv) {
+        return "{ \"$$type\": \"dimension\", \"$$value\": ${dv.encode()} }"
+    }
+    if parse_duration_str_to_json(val_str) is .Some(durv) {
+        return "{ \"$$type\": \"duration\", \"$$value\": ${durv.encode()} }"
+    }
+    let num_opt: Option<f64> = try { Option<f64>.Some(std.num.parse_f64(val_str)?) } catch { std.Malformed { .. } => .None }
+    if num_opt is .Some(n) {
+        if roles {
+            let words = split_words_import(prop_name)
+            let is_fw = words.contains("fontweight") || (words.contains("font") && words.contains("weight"))
+            if is_fw && n >= 1.0 && n <= 1000.0 {
+                return "{ \"$$type\": \"fontWeight\", \"$$value\": ${fmt_f64(n)} }"
+            }
+            return "{ \"$$type\": \"number\", \"$$value\": ${fmt_f64(n)} }"
+        } else {
+            let low = ascii_lower_imp(prop_name)
+            if low.contains("weight") && n >= 1.0 && n <= 1000.0 {
+                return "{ \"$$type\": \"fontWeight\", \"$$value\": ${fmt_f64(n)} }"
+            }
+            if low.contains("size") || low.contains("space") || low.contains("radius") || low.contains("width") || low.contains("height") {
+                return "{ \"$$type\": \"dimension\", \"$$value\": { \"value\": ${fmt_f64(n)}, \"unit\": \"px\" } }"
+            }
+            return "{ \"$$type\": \"number\", \"$$value\": ${fmt_f64(n)} }"
+        }
+    }
+    if roles {
+        let words = split_words_import(prop_name)
+        if words.contains("fontfamily") || (words.contains("font") && words.contains("family")) {
+            return "{ \"$$type\": \"fontFamily\", \"$$value\": ${json_quote(val_str)} }"
+        }
+    }
+    "{ \"$$value\": ${json_quote(val_str)} }"
+}
+
+/// Multi-selector CSS importer returning `(rel_path, contents)` pairs (with `system.resolver.json` when multiple selectors exist).
+pub fn import_css_project(raw: str, roles: bool) -> Result<Vec<(str, str)>, str> {
+    let block_re = try { regex.Matcher.compile("([^{}]+)\\{([^{}]*)\\}", regex.CompileOptions {})? } catch {
+        regex.Refused { .. } => return .Err("failed to compile CSS block regex"),
+    }
+    let decl_re = try { regex.Matcher.compile("--([a-zA-Z0-9_-]+)\\s*:\\s*([^;\\n}]+)", regex.CompileOptions {})? } catch {
+        regex.Refused { .. } => return .Err("failed to compile CSS decl regex"),
+    }
+    let blocks = block_re.captures_all(raw)
+    let files: Vec<(str, str)> = []
+    let mode_names: Vec<str> = []
+    let mode_files: Vec<str> = []
+    let used_fnames: Set<str> = Set.new()
+
+    let b_idx: u64 = 0
+    for blk in blocks {
+        let .Some(sel_raw) = blk.text(raw, 1) else { continue }
+        let .Some(body) = blk.text(raw, 2) else { continue }
+        let sel = sel_raw.trim()
+        let decls = decl_re.captures_all(body)
+        if decls.is_empty() { continue }
+        let dedup: Map<str, str> = Map.new()
+        for c in decls {
+            let .Some(name_s) = c.text(body, 1) else { continue }
+            let .Some(val_s) = c.text(body, 2) else { continue }
+            let token_path = name_s.replace("-", ".")
+            dedup.insert(token_path, classify_css_decl_leaf(name_s, val_s.trim(), roles))
+        }
+        let entries: Vec<(str, str)> = []
+        for k in dedup.keys_view() {
+            if dedup.get_view(k) is .Some(v) { entries.push((k.clone(), v.to_owned())) }
+        }
+        entries.sort_by { a, b => std.text.cmp(a.0, b.0) }
+        let mname = if b_idx == 0 && sel.contains(":root") { "light" } else { sanitize_import_seg(sel) }
+        let fname = if b_idx == 0 { "tokens/primitives.tokens.json" } else { "tokens/$mname.tokens.json" }
+        if !used_fnames.insert(fname.clone()) {
+            fname = "tokens/$mname-${std.text.show(b_idx)}.tokens.json"
+            let _ = used_fnames.insert(fname.clone())
+        }
+        files.push((fname.clone(), emit_nested_json_tree(entries.view_of())))
+        mode_names.push(mname)
+        mode_files.push(fname)
+        b_idx += 1
+    }
+
+    if files.is_empty() {
+        // Fallback: bare `--var: val;` declarations without braces
+        let decls = decl_re.captures_all(raw)
+        let dedup: Map<str, str> = Map.new()
+        for c in decls {
+            let .Some(name_s) = c.text(raw, 1) else { continue }
+            let .Some(val_s) = c.text(raw, 2) else { continue }
+            dedup.insert(name_s.replace("-", "."), classify_css_decl_leaf(name_s, val_s.trim(), roles))
+        }
+        let entries: Vec<(str, str)> = []
+        for k in dedup.keys_view() {
+            if dedup.get_view(k) is .Some(v) { entries.push((k.clone(), v.to_owned())) }
+        }
+        entries.sort_by { a, b => std.text.cmp(a.0, b.0) }
+        files.push(("tokens/primitives.tokens.json", emit_nested_json_tree(entries.view_of())))
+        return .Ok(files)
+    }
+
+    if mode_names.len() > 1 {
+        let rb = std.bytes.Bytes.new()
+        rb.push_str("{\n  \"version\": \"2025.10\",\n  \"sets\": { \"base\": { \"sources\": [{ \"$$ref\": \"tokens/primitives.tokens.json\" }] } },\n  \"modifiers\": { \"theme\": { \"default\": ")
+        std.json.push_str(mut rb, mode_names[0])
+        rb.push_str(", \"contexts\": { ")
+        for mi in 0..mode_names.len() {
+            if mi > 0 { rb.push_str(", ") }
+            std.json.push_str(mut rb, mode_names[mi])
+            if mi == 0 {
+                rb.push_str(": []")
+            } else {
+                rb.push_str(": [{ \"$$ref\": ")
+                std.json.push_str(mut rb, mode_files[mi])
+                rb.push_str(" }]")
+            }
+        }
+        rb.push_str(" } } },\n  \"resolutionOrder\": [{ \"$$ref\": \"#/sets/base\" }, { \"$$ref\": \"#/modifiers/theme\" }]\n}\n")
+        files.push(("system.resolver.json", rb.to_str() ?? "{}\n"))
+    }
+    .Ok(files)
+}
+
+/// Multi-mode Figma Variables importer returning `(rel_path, contents)` pairs (with `system.resolver.json` for multi-mode collections).
+pub fn import_figma_project(raw: str, roles: bool) -> Result<Vec<(str, str)>, str> {
+    let doc = try { std.json.Value.parse(raw)? } catch { std.json.Bad { .. } => return .Err("invalid Figma JSON") }
+    let _ = roles
+    if doc.get_view("meta") is .Some(meta) {
+        if meta.get_view("variableCollections") is .Some(.Object { values: cvals, .. }) {
+            let multi_col_ids: Set<str> = Set.new()
+            for ci in 0..cvals.len() {
+                let col = cvals.get(ci)
+                if col.get_view("modes") is .Some(.List { items: modes }) {
+                    if modes.len() > 1 {
+                        if col.get_view("id") is .Some(idv) {
+                            if idv.as_str() is .Some(cid) { let _ = multi_col_ids.insert(cid) }
+                        }
+                    }
+                }
+            }
+            if !multi_col_ids.is_empty() {
+                if meta.get_view("variables") is .Some(.Object { values: vvals, .. }) {
+                    let id_to_path: Map<str, str> = Map.new()
+                    for i in 0..vvals.len() {
+                        let v = vvals.get(i)
+                        let id_s = match v.get_view("id") { .Some(iv) => iv.as_str() ?? "", .None => "" }
+                        let name_s = match v.get_view("name") { .Some(nv) => nv.as_str() ?? "", .None => "" }
+                        if !id_s.is_empty() && !name_s.is_empty() {
+                            id_to_path.insert(id_s, name_s.replace("/", ".").replace(" ", "-"))
+                        }
+                    }
+                    let files: Vec<(str, str)> = []
+                    let base_entries: Vec<(str, str)> = []
+                    for i in 0..vvals.len() {
+                        let v = vvals.get(i)
+                        let vcid = match v.get_view("variableCollectionId") { .Some(x) => x.as_str() ?? "", .None => "" }
+                        if multi_col_ids.contains(vcid) { continue }
+                        let .Some(nv) = v.get_view("name") else { continue }
+                        let .Some(name) = nv.as_str() else { continue }
+                        let .Some(tv) = v.get_view("resolvedType") else { continue }
+                        let .Some(vtype) = tv.as_str() else { continue }
+                        let .Some(vbm) = v.get_view("valuesByMode") else { continue }
+                        let .Object { values: mode_vals, .. } = vbm else { continue }
+                        if mode_vals.len() == 0 { continue }
+                        let scopes_ext = extract_figma_scopes_ext(v)
+                        let desc_opt: Option<str> = match v.get_view("description") {
+                            .Some(dv) => match dv.as_str() { .Some(s) if !s.trim().is_empty() => .Some(s), _ => .None },
+                            .None => .None,
+                        }
+                        let tp = name.replace("/", ".").replace(" ", "-")
+                        if figma_var_to_dtcg_leaf_ex(vtype, tp, mode_vals.get(0), scopes_ext, desc_opt, id_to_path) is .Some(leaf) {
+                            base_entries.push((tp, leaf))
+                        }
+                    }
+                    base_entries.sort_by { a, b => std.text.cmp(a.0, b.0) }
+                    files.push(("tokens/primitives.tokens.json", emit_nested_json_tree(base_entries.view_of())))
+
+                    let mod_json_parts: Vec<str> = []
+                    let order_refs: Vec<str> = ["{ \"$$ref\": \"#/sets/primitives\" }"]
+                    for ci in 0..cvals.len() {
+                        let col = cvals.get(ci)
+                        let cid = match col.get_view("id") { .Some(x) => x.as_str() ?? "", .None => "" }
+                        if !multi_col_ids.contains(cid) { continue }
+                        let cname = sanitize_import_seg(match col.get_view("name") { .Some(x) => x.as_str() ?? "theme", .None => "theme" })
+                        let def_mid = match col.get_view("defaultModeId") { .Some(x) => x.as_str() ?? "", .None => "" }
+                        let def_mname = ""
+                        let ctx_parts: Vec<str> = []
+                        if col.get_view("modes") is .Some(.List { items: modes }) {
+                            for mi in 0..modes.len() {
+                                let mobj = modes.get(mi)
+                                let mid = match mobj.get_view("modeId") { .Some(x) => x.as_str() ?? "", .None => "" }
+                                let mname = sanitize_import_seg(match mobj.get_view("name") { .Some(x) => x.as_str() ?? mid.clone(), .None => mid.clone() })
+                                if mid == def_mid || def_mname.is_empty() { def_mname = mname.clone() }
+                                let m_entries: Vec<(str, str)> = []
+                                for vi in 0..vvals.len() {
+                                    let v = vvals.get(vi)
+                                    let vcid = match v.get_view("variableCollectionId") { .Some(x) => x.as_str() ?? "", .None => "" }
+                                    if vcid != cid { continue }
+                                    let .Some(nv) = v.get_view("name") else { continue }
+                                    let .Some(name) = nv.as_str() else { continue }
+                                    let .Some(tv) = v.get_view("resolvedType") else { continue }
+                                    let .Some(vtype) = tv.as_str() else { continue }
+                                    let .Some(vbm) = v.get_view("valuesByMode") else { continue }
+                                    let .Some(mval) = vbm.get_view(mid) else { continue }
+                                    let scopes_ext = extract_figma_scopes_ext(v)
+                                    let desc_opt: Option<str> = match v.get_view("description") {
+                                        .Some(dv) => match dv.as_str() { .Some(s) if !s.trim().is_empty() => .Some(s), _ => .None },
+                                        .None => .None,
+                                    }
+                                    let tp = name.replace("/", ".").replace(" ", "-")
+                                    if figma_var_to_dtcg_leaf_ex(vtype, tp, mval.to_owned(), scopes_ext, desc_opt, id_to_path) is .Some(leaf) {
+                                        m_entries.push((tp, leaf))
+                                    }
+                                }
+                                m_entries.sort_by { a, b => std.text.cmp(a.0, b.0) }
+                                let mpath = "tokens/$cname/$mname.tokens.json"
+                                files.push((mpath.clone(), emit_nested_json_tree(m_entries.view_of())))
+                                ctx_parts.push("${json_quote(mname)}: [{ \"$$ref\": ${json_quote(mpath)} }]")
+                            }
+                        }
+                        mod_json_parts.push("${json_quote(cname)}: { \"default\": ${json_quote(def_mname)}, \"contexts\": { ${std.text.join(ctx_parts, ", ")} } }")
+                        order_refs.push("{ \"$$ref\": \"#/modifiers/$cname\" }")
+                    }
+                    let res_str = "{\n  \"version\": \"2025.10\",\n  \"sets\": { \"primitives\": { \"sources\": [{ \"$$ref\": \"tokens/primitives.tokens.json\" }] } },\n  \"modifiers\": { ${std.text.join(mod_json_parts, ", ")} },\n  \"resolutionOrder\": [${std.text.join(order_refs, ", ")}]\n}\n"
+                    files.push(("system.resolver.json", res_str))
+                    return .Ok(files)
+                }
+            }
+        }
+    }
+    let single = import_figma_variables(raw)?
+    .Ok([("tokens/tokens.tokens.json", single)])
+}
+
+/// Multi-set Tokens Studio importer returning `(rel_path, contents)` pairs (with `system.resolver.json` for `$themes`).
+pub fn import_tokens_studio_project(raw: str, root_key: Option<str>) -> Result<Vec<(str, str)>, str> {
+    let doc = try { std.json.Value.parse(raw)? } catch { std.json.Bad { .. } => return .Err("invalid Tokens Studio JSON") }
+    let .Object { keys, values } = doc else { return .Err("expected JSON object for Tokens Studio") }
+    let n = std.num.min<u64>(keys.len(), values.len())
+    let has_meta = doc.get_view("$$metadata").is_some() || doc.get_view("$$themes").is_some()
+    let top_sets: Vec<(str, std.json.Value)> = []
+    for i in 0..n {
+        let k = keys.get(i)
+        let v = values.get(i)
+        if !k.starts_with("$$") && v.is_object() && v.get_view("value").is_none() && v.get_view("$$value").is_none() {
+            top_sets.push((k.clone(), v.clone()))
+        }
+    }
+    if has_meta && !top_sets.is_empty() {
+        let files: Vec<(str, str)> = []
+        let set_files: Map<str, str> = Map.new()
+        let used_fnames: Set<str> = Set.new()
+        for pair in top_sets {
+            let sname = pair.0
+            let conv = convert_legacy_node(pair.1, root_key)
+            let pretty = try { std.json.format_pretty(conv.encode())? } catch { std.json.Bad { .. } => conv.encode() }
+            let safe = sanitize_import_seg(sname)
+            let fname = "tokens/$safe.tokens.json"
+            if !used_fnames.insert(fname.clone()) {
+                let idx: u64 = 2
+                while !used_fnames.insert("tokens/$safe-${std.text.show(idx)}.tokens.json") { idx += 1 }
+                fname = "tokens/$safe-${std.text.show(idx)}.tokens.json"
+            }
+            set_files.insert(sname.clone(), fname.clone())
+            files.push((fname, "$pretty\n"))
+        }
+        if doc.get_view("$$themes") is .Some(.List { items: themes }) {
+            if themes.len() > 0 {
+                let ctx_parts: Vec<str> = []
+                let def_tname = ""
+                for ti in 0..themes.len() {
+                    let th = themes.get(ti)
+                    let tname = sanitize_import_seg(match th.get_view("name") { .Some(nv) => nv.as_str() ?? "theme", .None => "theme" })
+                    if def_tname.is_empty() { def_tname = tname.clone() }
+                    let ref_items: Vec<str> = []
+                    if th.get_view("selectedTokenSets") is .Some(.Object { keys: sks, values: svs }) {
+                        let sn = std.num.min<u64>(sks.len(), svs.len())
+                        for si in 0..sn {
+                            let st_s = svs.get(si).as_str() ?? ""
+                            if st_s == "enabled" || st_s == "source" {
+                                if set_files.get_view(sks.get(si)) is .Some(fp) {
+                                    ref_items.push("{ \"$$ref\": ${json_quote(fp.to_owned())} }")
+                                }
+                            }
+                        }
+                    }
+                    ctx_parts.push("${json_quote(tname)}: [${std.text.join(ref_items, ", ")}]")
+                }
+                let res_str = "{\n  \"version\": \"2025.10\",\n  \"modifiers\": { \"theme\": { \"default\": ${json_quote(def_tname)}, \"contexts\": { ${std.text.join(ctx_parts, ", ")} } } },\n  \"resolutionOrder\": [{ \"$$ref\": \"#/modifiers/theme\" }]\n}\n"
+                files.push(("system.resolver.json", res_str))
+            }
+        }
+        return .Ok(files)
+    }
+    let single = import_tokens_studio_with_root_key(raw, root_key)?
+    .Ok([("tokens/tokens.tokens.json", single)])
 }
 
 test "interop edge cases: Tokens Studio root_key, composite typography lineHeight ratio, and Figma scopes" {

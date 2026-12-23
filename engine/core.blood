@@ -384,6 +384,7 @@ pub struct RequireAssertion {
     pub path: str,
     pub expected_type: Option<str> = .None,
     pub not_deprecated: bool = false,
+    pub contexts: Vec<str> = [],
 }
 
 pub struct TestsConfig {
@@ -590,7 +591,8 @@ pub fn Config.parse_toml(raw: str) -> Config fails { ConfigError } {
                             let rpath = match toml_get(rqe.view_of(), "path") { .Some(x) => toml_as_str(x) ?? "", .None => "" }
                             let rty: Option<str> = match toml_get(rqe.view_of(), "type") { .Some(x) => toml_as_str(x), .None => .None }
                             let nd = match toml_get(rqe.view_of(), "not_deprecated") { .Some(x) => toml_as_bool(x) ?? false, .None => false }
-                            require_list.push(RequireAssertion { path: rpath, expected_type: rty, not_deprecated: nd })
+                            let rctx: Vec<str> = match toml_get(rqe.view_of(), "contexts") { .Some(x) => toml_as_str_vec(x), .None => [] }
+                            require_list.push(RequireAssertion { path: rpath, expected_type: rty, not_deprecated: nd, contexts: rctx })
                         }
                     }
                 }
@@ -831,16 +833,7 @@ pub fn Config.discover(dir: str) -> (Config, str) needs { std.sys.Fs } fails { C
     }
 
     let sources: Vec<str> = []
-    for e in entries {
-        if e.name.ends_with(".tokens.json") || e.name == "tokens.json" {
-            sources.push(e.name.clone())
-        }
-    }
-    let tok_sub = std.path.join(dir, "tokens")
-    let has_tok_sub = try { std.sys.Fs.exists(tok_sub)? } catch { std.sys.IoError { .. } => false }
-    if has_tok_sub {
-        collect_tokens_recursive(dir, "tokens", 0, mut sources)
-    }
+    collect_tokens_recursive(dir, "", 0, mut sources)
     sources.sort()
     if !sources.is_empty() {
         return (Config.zero_config("design-system", .None, sources), dir.clone())
@@ -850,17 +843,18 @@ pub fn Config.discover(dir: str) -> (Config, str) needs { std.sys.Fs } fails { C
 
 fn collect_tokens_recursive(root_dir: str, rel_dir: str, depth: u64, mut sources: Vec<str>) needs { std.sys.Fs } {
     if depth >= 8 { return }
-    let full = std.path.join(root_dir, rel_dir)
+    let full = if rel_dir.is_empty() { root_dir.clone() } else { std.path.join(root_dir, rel_dir) }
     let entries = try { std.sys.Fs.list(full)? } catch { std.sys.IoError { .. } => return }
     for e in entries {
-        let child_rel = "$rel_dir/${e.name}"
+        if e.name.starts_with(".") || e.name == "node_modules" || e.name == "dist" || e.name == "target" || e.name == "build" || e.name == "coverage" {
+            continue
+        }
+        let child_rel = if rel_dir.is_empty() { e.name.clone() } else { "$rel_dir/${e.name}" }
         let child_full = std.path.join(root_dir, child_rel)
         let st_kind = try { std.sys.Fs.stat(child_full)?.kind } catch { std.sys.IoError { .. } => std.sys.FileKind.File }
         if st_kind == .Dir {
-            if !e.name.starts_with(".") {
-                collect_tokens_recursive(root_dir, child_rel, depth + 1, mut sources)
-            }
-        } else if e.name.ends_with(".tokens.json") || e.name == "tokens.json" {
+            collect_tokens_recursive(root_dir, child_rel, depth + 1, mut sources)
+        } else if st_kind == .File && (e.name.ends_with(".tokens.json") || e.name == "tokens.json") {
             sources.push(child_rel)
         }
     }

@@ -90,6 +90,33 @@ pub fn resolve_graph(graph: TokenGraph, strict_types: bool) -> ResolutionResult 
             })
         }
 
+        if node.extensions.get_view("org.kento.role") is .Some(rv) {
+            match rv.as_str_view() {
+                .Some(rs) => {
+                    if TokenRole.from_name(rs.to_owned()).is_none() {
+                        diagnostics.push(Diagnostic {
+                            severity: .Error,
+                            code: "K202",
+                            message: "unknown org.kento.role '$rs' on token '$path'",
+                            token_path: .Some(path.clone()),
+                            source: node.source.clone(),
+                            span: node.span,
+                        })
+                    }
+                },
+                .None => {
+                    diagnostics.push(Diagnostic {
+                        severity: .Error,
+                        code: "K202",
+                        message: "org.kento.role on token '$path' must be a string",
+                        token_path: .Some(path.clone()),
+                        source: node.source.clone(),
+                        span: node.span,
+                    })
+                },
+            }
+        }
+
         let typed: Option<TypedValue> = match effective_type {
             .Some(ty) => match validate_typed_value(ty, resolved_val) {
                 .Ok(tv) => .Some(tv),
@@ -257,18 +284,14 @@ fn resolve_nested_value(
     mut diagnostics: Vec<Diagnostic>,
 ) -> Option<std.json.Value> {
     if parse_property_ref(val) is .Some(pref) {
-        if !alias_chain.contains(pref.0) {
-            alias_chain.push(pref.0.clone())
-        }
+        alias_chain.push(pref.0.clone())
         let .Some(pair) = resolve_target(graph, root, pref.0, pref.1, depth + 1, mut visiting, mut alias_chain, mut diagnostics) else {
             return .None
         }
         return .Some(pair.0)
     }
     if parse_inline_ref(val) is .Some(.Ok(target)) {
-        if !alias_chain.contains(target) {
-            alias_chain.push(target.clone())
-        }
+        alias_chain.push(target.clone())
         let .Some(pair) = resolve_target(graph, root, target, "", depth + 1, mut visiting, mut alias_chain, mut diagnostics) else {
             return .None
         }
@@ -324,25 +347,37 @@ pub fn discover_resolver_axes(resolver_path: str) -> Vec<ModifierAxis> needs { s
 
     for i in 0..items.len() {
         let item = items.get(i)
-        let .Some(ref_v) = item.get_view("$$ref") else { continue }
-        let .Some(ref_s) = ref_v.as_str_view() else { continue }
-        if !ref_s.starts_with("#/modifiers/") { continue }
-        let mod_name_v: view str = ref_s[12..ref_s.len()]
-        let mod_name = mod_name_v.to_owned()
-        let .Some(mods_obj) = mods_opt else { continue }
-        let .Some(mod_def) = mods_obj.get_view(mod_name) else { continue }
-        let .Some(ctx_obj) = mod_def.get_view("contexts") else { continue }
-        let .Object { keys: ctx_keys, .. } = ctx_obj else { continue }
-        let vals: Vec<str> = []
-        for j in 0..ctx_keys.len() {
-            vals.push(ctx_keys.get(j).clone())
+        if item.get_view("$$ref") is .Some(ref_v) {
+            let .Some(ref_s) = ref_v.as_str_view() else { continue }
+            if !ref_s.starts_with("#/modifiers/") { continue }
+            let mod_name_v: view str = ref_s[12..ref_s.len()]
+            let mod_name = mod_name_v.to_owned()
+            let .Some(mods_obj) = mods_opt else { continue }
+            let .Some(mod_def) = mods_obj.get_view(mod_name) else { continue }
+            let .Some(ctx_obj) = mod_def.get_view("contexts") else { continue }
+            let .Object { keys: ctx_keys, .. } = ctx_obj else { continue }
+            let vals: Vec<str> = []
+            for j in 0..ctx_keys.len() { vals.push(ctx_keys.get(j).clone()) }
+            vals.sort()
+            let default_val = match mod_def.get_view("default") {
+                .Some(dv) => dv.as_str() ?? (if !vals.is_empty() { vals[0].clone() } else { "" }),
+                .None => if !vals.is_empty() { vals[0].clone() } else { "" },
+            }
+            axes.push(ModifierAxis { name: mod_name, default_value: default_val, values: vals })
+        } else if item.get_view("type") is .Some(tv) {
+            if tv.as_str_view() != .Some("modifier") { continue }
+            let mod_name = match item.get_view("name") { .Some(nv) => nv.as_str() ?? "modifier", .None => "modifier" }
+            let .Some(ctx_obj) = item.get_view("contexts") else { continue }
+            let .Object { keys: ctx_keys, .. } = ctx_obj else { continue }
+            let vals: Vec<str> = []
+            for j in 0..ctx_keys.len() { vals.push(ctx_keys.get(j).clone()) }
+            vals.sort()
+            let default_val = match item.get_view("default") {
+                .Some(dv) => dv.as_str() ?? (if !vals.is_empty() { vals[0].clone() } else { "" }),
+                .None => if !vals.is_empty() { vals[0].clone() } else { "" },
+            }
+            axes.push(ModifierAxis { name: mod_name, default_value: default_val, values: vals })
         }
-        vals.sort()
-        let default_val = match mod_def.get_view("default") {
-            .Some(dv) => dv.as_str() ?? (if !vals.is_empty() { vals[0].clone() } else { "" }),
-            .None => if !vals.is_empty() { vals[0].clone() } else { "" },
-        }
-        axes.push(ModifierAxis { name: mod_name, default_value: default_val, values: vals })
     }
     axes
 }
@@ -510,21 +545,42 @@ fn apply_internal_source_ref(
         })
         return merged
     }
-    if target.get_view("sources") is .Some(.List { items: srcs }) {
-        for j in 0..srcs.len() {
-            let src = srcs.get(j)
-            if src.get_view("$$ref") is .Some(rv) {
-                if rv.as_str_view() is .Some(rs) {
-                    if rs.starts_with("#") {
-                        merged = apply_internal_source_ref(doc, rs.to_owned(), move merged, mut seen_refs, mut diagnostics)
+    if target.get_view("$$ref") is .Some(rv) {
+        let .Some(rs) = rv.as_str_view() else {
+            diagnostics.push(Diagnostic { severity: .Error, code: "K301", message: "internal $$ref must be a string" })
+            return merged
+        }
+        if rs.starts_with("#") {
+            return apply_internal_source_ref(doc, rs.to_owned(), move merged, mut seen_refs, mut diagnostics)
+        }
+        diagnostics.push(Diagnostic { severity: .Error, code: "K302", message: "unsupported chained external $$ref '$rs' inside internal reference '$sref'" })
+        return merged
+    }
+    if target.get_view("sources") is .Some(sv) {
+        if sv is .List { items: srcs } {
+            for j in 0..srcs.len() {
+                let src = srcs.get(j)
+                if src.get_view("$$ref") is .Some(rv) {
+                    if rv.as_str_view() is .Some(rs) {
+                        if rs.starts_with("#") {
+                            merged = apply_internal_source_ref(doc, rs.to_owned(), move merged, mut seen_refs, mut diagnostics)
+                        }
+                    } else {
+                        diagnostics.push(Diagnostic { severity: .Error, code: "K301", message: "source $$ref must be a string" })
                     }
+                } else if src.is_object() {
+                    merged = deep_merge_json(move merged, src)
+                } else {
+                    diagnostics.push(Diagnostic { severity: .Error, code: "K301", message: "invalid source entry in '$sref'" })
                 }
-            } else if src.is_object() {
-                merged = deep_merge_json(move merged, src)
             }
+        } else {
+            diagnostics.push(Diagnostic { severity: .Error, code: "K301", message: "'sources' in '$sref' must be an array" })
         }
     } else if target.is_object() {
         merged = deep_merge_json(move merged, target)
+    } else {
+        diagnostics.push(Diagnostic { severity: .Error, code: "K301", message: "internal source reference '$sref' must resolve to a JSON object" })
     }
     merged
 }
@@ -651,43 +707,47 @@ pub fn resolve_document_parsed(
                 continue
             }
 
-            if sources_opt is .Some(.List { items: srcs }) {
-                for j in 0..srcs.len() {
-                    let src = srcs.get(j)
-                    if src.get_view("$$ref") is .Some(sref_v) {
-                        let .Some(sref_view) = sref_v.as_str_view() else {
-                            diagnostics.push(Diagnostic { severity: .Error, code: "K301", message: "source $$ref must be a string" })
-                            continue
-                        }
-                        let sref = sref_view.to_owned()
-                        if sref.starts_with("#") {
-                            let seen_refs: Set<str> = Set.new()
-                            merged = apply_internal_source_ref(doc, sref, move merged, mut seen_refs, mut diagnostics)
-                        } else {
-                            let split = split_ref_fragment(sref)
-                            let full = std.path.join(base_dir, split.0)
-                            let layer_opt = load_cached_json(full.clone(), mut file_cache, mut diagnostics)
-                            if layer_opt is .Some(layer) {
-                                loaded_files += 1
-                                match split.1 {
-                                    .Some(frag) => match resolve_json_pointer(layer, frag.clone()) {
-                                        .Some(sub) => merged = deep_merge_json(move merged, sub),
-                                        .None => diagnostics.push(Diagnostic {
-                                            severity: .Error,
-                                            code: "K302",
-                                            message: "unresolved JSON fragment '$frag' in '$full'",
-                                            source: .Some(full),
-                                        }),
-                                    },
-                                    .None => merged = deep_merge_json(move merged, layer),
+            if sources_opt is .Some(sv) {
+                if sv is .List { items: srcs } {
+                    for j in 0..srcs.len() {
+                        let src = srcs.get(j)
+                        if src.get_view("$$ref") is .Some(sref_v) {
+                            let .Some(sref_view) = sref_v.as_str_view() else {
+                                diagnostics.push(Diagnostic { severity: .Error, code: "K301", message: "source $$ref must be a string" })
+                                continue
+                            }
+                            let sref = sref_view.to_owned()
+                            if sref.starts_with("#") {
+                                let seen_refs: Set<str> = Set.new()
+                                merged = apply_internal_source_ref(doc, sref, move merged, mut seen_refs, mut diagnostics)
+                            } else {
+                                let split = split_ref_fragment(sref)
+                                let full = std.path.join(base_dir, split.0)
+                                let layer_opt = load_cached_json(full.clone(), mut file_cache, mut diagnostics)
+                                if layer_opt is .Some(layer) {
+                                    loaded_files += 1
+                                    match split.1 {
+                                        .Some(frag) => match resolve_json_pointer(layer, frag.clone()) {
+                                            .Some(sub) => merged = deep_merge_json(move merged, sub),
+                                            .None => diagnostics.push(Diagnostic {
+                                                severity: .Error,
+                                                code: "K302",
+                                                message: "unresolved JSON fragment '$frag' in '$full'",
+                                                source: .Some(full),
+                                            }),
+                                        },
+                                        .None => merged = deep_merge_json(move merged, layer),
+                                    }
                                 }
                             }
+                        } else if src.is_object() {
+                            merged = deep_merge_json(move merged, src)
+                        } else {
+                            diagnostics.push(Diagnostic { severity: .Error, code: "K301", message: "invalid source entry in resolver" })
                         }
-                    } else if src.is_object() {
-                        merged = deep_merge_json(move merged, src)
-                    } else {
-                        diagnostics.push(Diagnostic { severity: .Error, code: "K301", message: "invalid source entry in resolver" })
                     }
+                } else {
+                    diagnostics.push(Diagnostic { severity: .Error, code: "K301", message: "resolver 'sources' must be a JSON array" })
                 }
             }
         }

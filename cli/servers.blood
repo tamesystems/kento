@@ -12,6 +12,7 @@ pub struct McpHandler {
     pub graph: kento.TokenGraph = kento.TokenGraph.new(),
     pub cfg: Option<kento.Config> = .None,
     pub base_dir: str = ".",
+    pub resolve_error: Option<str> = .None,
 }
 
 impl jsonrpc.Handler for McpHandler {
@@ -22,15 +23,7 @@ impl jsonrpc.Handler for McpHandler {
             return
         }
         if req.method_eq("tools/list") {
-            let payload = """
-{"tools":[
-  {"name":"list_tokens","description":"List all resolved design tokens","inputSchema":{"type":"object","properties":{"prefix":{"type":"string","description":"Optional token path prefix filter"}}}},
-  {"name":"inspect_token","description":"Inspect resolved value, type, role, dependencies, and dependents for a token path","inputSchema":{"type":"object","properties":{"path":{"type":"string","description":"Dot-separated token path"}},"required":["path"]}},
-  {"name":"search_tokens","description":"Search design tokens by substring","inputSchema":{"type":"object","properties":{"query":{"type":"string","description":"Case-insensitive substring query"}},"required":["query"]}},
-  {"name":"check_contrast","description":"Compute WCAG contrast ratio between two color tokens, optionally compositing over an opaque backdrop","inputSchema":{"type":"object","properties":{"foreground":{"type":"string"},"background":{"type":"string"},"over":{"type":"string","description":"Optional opaque backdrop token path"}},"required":["foreground","background"]}},
-  {"name":"resolve_context","description":"Resolve the token graph under explicit resolver modifier context overrides","inputSchema":{"type":"object","properties":{"contexts":{"type":"object","additionalProperties":{"type":"string"}}}}}
-]}
-"""
+            let payload = "{\"tools\":[{\"name\":\"list_tokens\",\"description\":\"List all resolved design tokens\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"prefix\":{\"type\":\"string\",\"description\":\"Optional token path prefix filter\"}}}},{\"name\":\"inspect_token\",\"description\":\"Inspect resolved value, type, role, dependencies, and dependents for a token path\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\",\"description\":\"Dot-separated token path\"}},\"required\":[\"path\"]}},{\"name\":\"search_tokens\",\"description\":\"Search design tokens by substring\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"query\":{\"type\":\"string\",\"description\":\"Case-insensitive substring query\"}},\"required\":[\"query\"]}},{\"name\":\"check_contrast\",\"description\":\"Compute WCAG contrast ratio between two color tokens, optionally compositing over an opaque backdrop\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"foreground\":{\"type\":\"string\"},\"background\":{\"type\":\"string\"},\"over\":{\"type\":\"string\",\"description\":\"Optional opaque backdrop token path\"}},\"required\":[\"foreground\",\"background\"]}},{\"name\":\"resolve_context\",\"description\":\"Resolve the token graph under explicit resolver modifier context overrides\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"contexts\":{\"type\":\"object\",\"additionalProperties\":{\"type\":\"string\"}}}}}]}"
             try { out.raw(payload)? } catch { jsonrpc.Error { .. } => fail jsonrpc.RpcError { code: -32603, message: "internal encode error" } }
             return
         }
@@ -144,6 +137,9 @@ fn McpHandler.dispatch_tool(h: McpHandler, name: str, args: Option<view std.json
             } else { .Err("invalid contrast request") }
         },
         "resolve_context" => {
+            if h.resolve_error is .Some(err_msg) {
+                return .Err(err_msg.clone())
+            }
             let b = std.bytes.Bytes.new()
             b.push_str("{\"tokens\":${std.text.show(h.resolved.len())},\"values\":{")
             let keys: Vec<str> = []
@@ -235,12 +231,20 @@ pub fn run_mcp_stdio_live(
                 }
             }
             let fresh = kento.check_project(cfg, base_dir, call_ctx)
+            let res_err: Option<str> = if fresh.error_count() > 0 {
+                let first_msg = "context resolution failed"
+                for d in fresh.diagnostics {
+                    if d.severity == .Error { first_msg = "${d.code}: ${d.message}"; break }
+                }
+                .Some(first_msg)
+            } else { .None }
             let server = jsonrpc.Server.new(McpHandler {
                 project_name: cfg.project.name.clone(),
                 resolved: fresh.resolved,
                 graph: fresh.graph,
                 cfg: .Some(cfg.clone()),
                 base_dir: base_dir.clone(),
+                resolve_error: res_err,
             })
             if server.handle_str(line) is .Some(resp) {
                 let _ = try { std.sys.Stdio.write_out("$resp\n")? } catch { std.sys.IoError { .. } => () }
@@ -314,22 +318,34 @@ pub struct LspHandler {
     pub base_resolved: Map<str, kento.ResolvedToken> = Map.new(),
     pub resolved: Map<str, kento.ResolvedToken>,
     pub docs: Map<str, str> = Map.new(),
+    pub doc_resolved: Map<str, Map<str, kento.ResolvedToken>> = Map.new(),
     pub pending_notifications: Vec<str> = [],
     pub shutdown_requested: bool = false,
+}
+
+fn LspHandler.rebuild_merged_resolved(mut h: LspHandler) {
+    let merged = h.base_resolved.clone()
+    let uris: Vec<str> = []
+    for u in h.doc_resolved.keys_view() { uris.push(u.clone()) }
+    uris.sort()
+    for u in uris {
+        if h.doc_resolved.get_view(u) is .Some(dmap) {
+            for k in dmap.keys_view() {
+                if dmap.get_view(k) is .Some(t) {
+                    merged.insert(k.clone(), t.to_owned())
+                }
+            }
+        }
+    }
+    h.resolved = merged
 }
 
 fn LspHandler.recompute_doc(mut h: LspHandler, uri: str, text: str) {
     h.docs.insert(uri.clone(), text.clone())
     let parsed = kento.parse_str(text, .Some(uri.clone()))
     let res = kento.resolve_graph(parsed.graph, true)
-    // Merge live resolved tokens into h.resolved (preserving baseline project tokens for cross-file refs)
-    let merged = h.base_resolved.clone()
-    for k in res.tokens.keys_view() {
-        if res.tokens.get_view(k) is .Some(t) {
-            merged.insert(k.clone(), t.to_owned())
-        }
-    }
-    h.resolved = merged
+    h.doc_resolved.insert(uri.clone(), res.tokens.clone())
+    h.rebuild_merged_resolved()
     let all_diags: Vec<kento.Diagnostic> = []
     for d in parsed.diagnostics { all_diags.push(d.clone()) }
     for d in res.diagnostics { all_diags.push(d.clone()) }
@@ -430,6 +446,8 @@ impl jsonrpc.Handler for LspHandler {
                 }
                 if !matched_alias {
                     let target_line = line0 + 1
+                    let target_col = col0 + 1
+                    let exact_col_hit = false
                     for k in h.resolved.keys_view() {
                         if h.resolved.get_view(k) is .Some(tok) {
                             let same_uri = match tok.source {
@@ -438,12 +456,34 @@ impl jsonrpc.Handler for LspHandler {
                             }
                             if same_uri {
                                 if tok.span is .Some(sp) {
-                                    if sp.line == target_line {
+                                    if sp.line == target_line && target_col >= sp.col && target_col <= sp.end_col {
                                         let tok_own = tok.to_owned()
                                         let val = kento.format_css_value(tok_own)
                                         let role = kento.classify_token_role(tok_own, h.resolved).0.as_str()
                                         hover_text = "**`$k`** (`$role`) = `$val` (line ${std.text.show(sp.line)}:${std.text.show(sp.col)})"
+                                        exact_col_hit = true
                                         break
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if !exact_col_hit {
+                        for k in h.resolved.keys_view() {
+                            if h.resolved.get_view(k) is .Some(tok) {
+                                let same_uri = match tok.source {
+                                    .Some(src) => uri.is_empty() || uri == src || uri.ends_with(src),
+                                    .None => true,
+                                }
+                                if same_uri {
+                                    if tok.span is .Some(sp) {
+                                        if sp.line == target_line {
+                                            let tok_own = tok.to_owned()
+                                            let val = kento.format_css_value(tok_own)
+                                            let role = kento.classify_token_role(tok_own, h.resolved).0.as_str()
+                                            hover_text = "**`$k`** (`$role`) = `$val` (line ${std.text.show(sp.line)}:${std.text.show(sp.col)})"
+                                            break
+                                        }
                                     }
                                 }
                             }
@@ -495,7 +535,9 @@ impl jsonrpc.Handler for LspHandler {
                 .None => "",
             }
             if !uri.is_empty() {
-                let _ = h.docs.remove(uri)
+                let _ = h.docs.remove(uri.clone())
+                let _ = h.doc_resolved.remove(uri.clone())
+                h.rebuild_merged_resolved()
                 h.pending_notifications.push(format_publish_diagnostics(uri, []))
             }
         }
@@ -522,32 +564,52 @@ fn write_lsp_frame(payload: str) needs { std.sys.Stdio } {
     let _ = try { std.sys.Stdio.write_out(header)? } catch { std.sys.IoError { .. } => () }
 }
 
+fn find_crlfcrlf_bytes(buf: std.bytes.Bytes) -> Option<u64> {
+    let s = buf.view_of()
+    let n = s.len()
+    if n < 4 { return .None }
+    let i: u64 = 0
+    while i + 3 < n {
+        if s[i] == 13 && s[i + 1] == 10 && s[i + 2] == 13 && s[i + 3] == 10 {
+            return .Some(i)
+        }
+        i += 1
+    }
+    .None
+}
+
+fn slice_bytes_range(buf: std.bytes.Bytes, start: u64, end: u64) -> std.bytes.Bytes {
+    let s = buf.view_of()
+    let out = std.bytes.Bytes.with_capacity(if end > start { end - start } else { 0 })
+    let i = start
+    while i < end && i < s.len() {
+        out.push_byte(s[i])
+        i += 1
+    }
+    out
+}
+
 pub fn run_lsp_stdio(resolved: Map<str, kento.ResolvedToken>) -> u8 needs { std.sys.Stdio } {
     let server = jsonrpc.Server.new(LspHandler { base_resolved: resolved.clone(), resolved: resolved.clone() })
-    let chunk = std.bytes.Bytes.new()
-    let pending = ""
+    let pending = std.bytes.Bytes.new()
     let sent_notifs: u64 = 0
     loop {
-        chunk.clear()
-        let n = try { std.sys.Stdio.read_in(mut chunk)? } catch { std.sys.IoError { .. } => break }
+        let n = try { std.sys.Stdio.read_in(mut pending)? } catch { std.sys.IoError { .. } => break }
         if n == 0 { break }
-        pending = "$pending${chunk.to_str() ?? ""}"
         loop {
-            let sep_pos = try { pending.find("\r\n\r\n")? } catch { NotFound => break }
-            let hdr_v: view str = pending[0..sep_pos]
-            let .Some(clen) = parse_content_length_header(hdr_v.to_owned()) else {
-                // Malformed header — drop up to separator to avoid infinite loop
-                let drop_v: view str = pending[sep_pos + 4..pending.len()]
-                pending = drop_v.to_owned()
+            let .Some(sep_pos) = find_crlfcrlf_bytes(pending) else { break }
+            let hdr_bytes = slice_bytes_range(pending, 0, sep_pos)
+            let hdr_str = hdr_bytes.to_str() ?? ""
+            let .Some(clen) = parse_content_length_header(hdr_str) else {
+                pending = slice_bytes_range(pending, sep_pos + 4, pending.len())
                 continue
             }
             let body_start = sep_pos + 4
             let frame_end = body_start + clen
             if pending.len() < frame_end { break }
-            let body_v: view str = pending[body_start..frame_end]
-            let rest_v: view str = pending[frame_end..pending.len()]
-            let body = body_v.to_owned()
-            pending = rest_v.to_owned()
+            let body_bytes = slice_bytes_range(pending, body_start, frame_end)
+            pending = slice_bytes_range(pending, frame_end, pending.len())
+            let body = try { std.text.from_utf8_slice(body_bytes.view_of())? } catch { std.Malformed { .. } => continue }
 
             if server.handle_str(body) is .Some(resp) {
                 write_lsp_frame(resp)

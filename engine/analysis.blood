@@ -120,8 +120,8 @@ pub fn diff_snapshots(
                         dependents: deps,
                     })
                 } else {
-                    let b_enc = bt.value.encode()
-                    let h_enc = ht.value.encode()
+                    let b_enc = canonicalize_json_value(bt.value).encode()
+                    let h_enc = canonicalize_json_value(ht.value).encode()
                     if b_enc != h_enc {
                         value_changed += 1
                         let bv = format_css_value(bt)
@@ -863,7 +863,7 @@ fn fix_composite_value(val: std.json.Value, mut fixed_count: u64) -> std.json.Va
     }
 }
 
-fn fix_json_node(v: std.json.Value, inherited_ty: Option<str>, mut fixed_count: u64) -> std.json.Value {
+fn fix_json_node_at(v: std.json.Value, cur_path: str, inherited_ty: Option<str>, mut changes: Vec<(str, str, str)>) -> std.json.Value {
     let .Object { keys, values } = v else { return v.clone() }
     let own_ty: Option<str> = match v.get_view("$$type") {
         .Some(tv) => tv.as_str(),
@@ -880,7 +880,7 @@ fn fix_json_node(v: std.json.Value, inherited_ty: Option<str>, mut fixed_count: 
                 if !s.starts_with("{") {
                     if own_ty == .Some("color") || s.starts_with("#") {
                         if parse_hex_to_color_json(s) is .Some(cval) {
-                            fixed_count += 1
+                            changes.push((cur_path.clone(), "color-hex-to-dtcg", "converted hex '$s' to DTCG color object"))
                             if own_ty.is_none() { inferred_ty = .Some("color") }
                             ob.push(k.clone(), cval)
                             continue
@@ -888,7 +888,7 @@ fn fix_json_node(v: std.json.Value, inherited_ty: Option<str>, mut fixed_count: 
                     }
                     if own_ty == .Some("dimension") || s.ends_with("px") || s.ends_with("rem") {
                         if parse_dim_str_to_json(s) is .Some(dval) {
-                            fixed_count += 1
+                            changes.push((cur_path.clone(), "dimension-string-to-dtcg", "converted dimension '$s' to DTCG object"))
                             if own_ty.is_none() { inferred_ty = .Some("dimension") }
                             ob.push(k.clone(), dval)
                             continue
@@ -897,15 +897,22 @@ fn fix_json_node(v: std.json.Value, inherited_ty: Option<str>, mut fixed_count: 
                 }
                 ob.push(k.clone(), val.clone())
             } else {
-                ob.push(k.clone(), fix_composite_value(val, mut fixed_count))
+                let comp_count: u64 = 0
+                let fixed_c = fix_composite_value(val, mut comp_count)
+                if comp_count > 0 {
+                    changes.push((cur_path.clone(), "composite-normalize", "normalized composite fields to DTCG 2025.10"))
+                }
+                ob.push(k.clone(), fixed_c)
             }
         } else if k == "$$root" {
-            let child = fix_json_node(val, own_ty, mut fixed_count)
+            let child_path = if cur_path.is_empty() { "$$root" } else { "$cur_path.$$root" }
+            let child = fix_json_node_at(val, child_path, own_ty, mut changes)
             ob.push(k.clone(), child)
         } else if k.starts_with("$$") {
             ob.push(k.clone(), val.clone())
         } else {
-            let child = fix_json_node(val, own_ty, mut fixed_count)
+            let child_path = if cur_path.is_empty() { k.clone() } else { "$cur_path.$k" }
+            let child = fix_json_node_at(val, child_path, own_ty, mut changes)
             ob.push(k.clone(), child)
         }
     }
@@ -961,12 +968,17 @@ fn canonicalize_json_value(v: std.json.Value) -> std.json.Value {
     }
 }
 
-pub fn fix_dtcg_str(raw: str) -> Result<(str, u64), str> {
+pub fn fix_dtcg_detailed(raw: str) -> Result<(str, Vec<(str, str, str)>), str> {
     let parsed = try { std.json.Value.parse(raw)? } catch { std.json.Bad { .. } => return .Err("invalid JSON") }
-    let count: u64 = 0
-    let fixed = canonicalize_json_value(fix_json_node(parsed, .None, mut count))
+    let changes: Vec<(str, str, str)> = []
+    let fixed = canonicalize_json_value(fix_json_node_at(parsed, "", .None, mut changes))
     let pretty = try { std.json.format_pretty(fixed.encode())? } catch { std.json.Bad { .. } => fixed.encode() }
-    .Ok(("$pretty\n", count))
+    .Ok(("$pretty\n", changes))
+}
+
+pub fn fix_dtcg_str(raw: str) -> Result<(str, u64), str> {
+    let res = fix_dtcg_detailed(raw)?
+    .Ok((res.0, res.1.len()))
 }
 
 pub fn format_dtcg_str(raw: str) -> Result<str, str> {
@@ -1259,23 +1271,37 @@ fn discover_virtual_axes(doc: std.json.Value) -> Vec<ModifierAxis> {
     let mods_opt = doc.get_view("modifiers")
     for i in 0..items.len() {
         let item = items.get(i)
-        let .Some(ref_v) = item.get_view("$$ref") else { continue }
-        let .Some(ref_s) = ref_v.as_str_view() else { continue }
-        if !ref_s.starts_with("#/modifiers/") { continue }
-        let mod_name_v: view str = ref_s[12..ref_s.len()]
-        let mod_name = mod_name_v.to_owned()
-        let .Some(mods_obj) = mods_opt else { continue }
-        let .Some(mod_def) = mods_obj.get_view(mod_name) else { continue }
-        let .Some(ctx_obj) = mod_def.get_view("contexts") else { continue }
-        let .Object { keys: ctx_keys, .. } = ctx_obj else { continue }
-        let vals: Vec<str> = []
-        for j in 0..ctx_keys.len() { vals.push(ctx_keys.get(j).clone()) }
-        vals.sort()
-        let default_val = match mod_def.get_view("default") {
-            .Some(dv) => dv.as_str() ?? (if !vals.is_empty() { vals[0].clone() } else { "" }),
-            .None => if !vals.is_empty() { vals[0].clone() } else { "" },
+        if item.get_view("$$ref") is .Some(ref_v) {
+            let .Some(ref_s) = ref_v.as_str_view() else { continue }
+            if !ref_s.starts_with("#/modifiers/") { continue }
+            let mod_name_v: view str = ref_s[12..ref_s.len()]
+            let mod_name = mod_name_v.to_owned()
+            let .Some(mods_obj) = mods_opt else { continue }
+            let .Some(mod_def) = mods_obj.get_view(mod_name) else { continue }
+            let .Some(ctx_obj) = mod_def.get_view("contexts") else { continue }
+            let .Object { keys: ctx_keys, .. } = ctx_obj else { continue }
+            let vals: Vec<str> = []
+            for j in 0..ctx_keys.len() { vals.push(ctx_keys.get(j).clone()) }
+            vals.sort()
+            let default_val = match mod_def.get_view("default") {
+                .Some(dv) => dv.as_str() ?? (if !vals.is_empty() { vals[0].clone() } else { "" }),
+                .None => if !vals.is_empty() { vals[0].clone() } else { "" },
+            }
+            axes.push(ModifierAxis { name: mod_name, default_value: default_val, values: vals })
+        } else if item.get_view("type") is .Some(tv) {
+            if tv.as_str_view() != .Some("modifier") { continue }
+            let mod_name = match item.get_view("name") { .Some(nv) => nv.as_str() ?? "modifier", .None => "modifier" }
+            let .Some(ctx_obj) = item.get_view("contexts") else { continue }
+            let .Object { keys: ctx_keys, .. } = ctx_obj else { continue }
+            let vals: Vec<str> = []
+            for j in 0..ctx_keys.len() { vals.push(ctx_keys.get(j).clone()) }
+            vals.sort()
+            let default_val = match item.get_view("default") {
+                .Some(dv) => dv.as_str() ?? (if !vals.is_empty() { vals[0].clone() } else { "" }),
+                .None => if !vals.is_empty() { vals[0].clone() } else { "" },
+            }
+            axes.push(ModifierAxis { name: mod_name, default_value: default_val, values: vals })
         }
-        axes.push(ModifierAxis { name: mod_name, default_value: default_val, values: vals })
     }
     axes
 }
@@ -1388,46 +1414,50 @@ pub fn resolve_virtual_document(
                 continue
             }
 
-            if sources_opt is .Some(.List { items: srcs }) {
-                for j in 0..srcs.len() {
-                    let src = srcs.get(j)
-                    if src.get_view("$$ref") is .Some(sref_v) {
-                        let .Some(sref_view) = sref_v.as_str_view() else {
-                            diagnostics.push(Diagnostic { severity: .Error, code: "K301", message: "source $$ref must be a string" })
-                            continue
-                        }
-                        let sref = sref_view.to_owned()
-                        if sref.starts_with("#") {
-                            let seen_refs: Set<str> = Set.new()
-                            merged = apply_internal_source_ref(doc, sref, move merged, mut seen_refs, mut diagnostics)
-                        } else {
-                            let split = split_ref_fragment(sref)
-                            let full = join_vfs_path(base_dir, split.0)
-                            match lookup_vfs_text(files, full.clone()) {
-                                .Some(raw) => {
-                                    let parsed_layer = try { std.json.Value.parse(raw)? } catch {
-                                        std.json.Bad { .. } => {
-                                            diagnostics.push(Diagnostic { severity: .Error, code: "K001", message: "invalid JSON in '$full'", source: .Some(full) })
-                                            continue
-                                        },
-                                    }
-                                    loaded_files += 1
-                                    match split.1 {
-                                        .Some(frag) => match resolve_json_pointer(parsed_layer, frag.clone()) {
-                                            .Some(sub) => merged = deep_merge_json(move merged, sub),
-                                            .None => diagnostics.push(Diagnostic { severity: .Error, code: "K302", message: "unresolved JSON fragment '$frag' in '$full'", source: .Some(full) }),
-                                        },
-                                        .None => merged = deep_merge_json(move merged, parsed_layer),
-                                    }
-                                },
-                                .None => diagnostics.push(Diagnostic { severity: .Error, code: "K001", message: "missing virtual file '$full'", source: .Some(full) }),
+            if sources_opt is .Some(sv) {
+                if sv is .List { items: srcs } {
+                    for j in 0..srcs.len() {
+                        let src = srcs.get(j)
+                        if src.get_view("$$ref") is .Some(sref_v) {
+                            let .Some(sref_view) = sref_v.as_str_view() else {
+                                diagnostics.push(Diagnostic { severity: .Error, code: "K301", message: "source $$ref must be a string" })
+                                continue
                             }
+                            let sref = sref_view.to_owned()
+                            if sref.starts_with("#") {
+                                let seen_refs: Set<str> = Set.new()
+                                merged = apply_internal_source_ref(doc, sref, move merged, mut seen_refs, mut diagnostics)
+                            } else {
+                                let split = split_ref_fragment(sref)
+                                let full = join_vfs_path(base_dir, split.0)
+                                match lookup_vfs_text(files, full.clone()) {
+                                    .Some(raw) => {
+                                        let parsed_layer = try { std.json.Value.parse(raw)? } catch {
+                                            std.json.Bad { .. } => {
+                                                diagnostics.push(Diagnostic { severity: .Error, code: "K001", message: "invalid JSON in '$full'", source: .Some(full) })
+                                                continue
+                                            },
+                                        }
+                                        loaded_files += 1
+                                        match split.1 {
+                                            .Some(frag) => match resolve_json_pointer(parsed_layer, frag.clone()) {
+                                                .Some(sub) => merged = deep_merge_json(move merged, sub),
+                                                .None => diagnostics.push(Diagnostic { severity: .Error, code: "K302", message: "unresolved JSON fragment '$frag' in '$full'", source: .Some(full) }),
+                                            },
+                                            .None => merged = deep_merge_json(move merged, parsed_layer),
+                                        }
+                                    },
+                                    .None => diagnostics.push(Diagnostic { severity: .Error, code: "K001", message: "missing virtual file '$full'", source: .Some(full) }),
+                                }
+                            }
+                        } else if src.is_object() {
+                            merged = deep_merge_json(move merged, src)
+                        } else {
+                            diagnostics.push(Diagnostic { severity: .Error, code: "K301", message: "invalid source entry in resolver" })
                         }
-                    } else if src.is_object() {
-                        merged = deep_merge_json(move merged, src)
-                    } else {
-                        diagnostics.push(Diagnostic { severity: .Error, code: "K301", message: "invalid source entry in resolver" })
                     }
+                } else {
+                    diagnostics.push(Diagnostic { severity: .Error, code: "K301", message: "resolver 'sources' must be a JSON array" })
                 }
             }
         }
@@ -1590,7 +1620,9 @@ pub fn build_virtual_multi_axis_ir(
                 key_parts.push("${p.0}=${p.1}")
             }
             let run = resolve_virtual_document(doc, base_dir, files, ov, strict)
-            if run.error_count() > 0 { continue }
+            if run.error_count() > 0 {
+                return .Err("compound context '${std.text.join(key_parts, ",")}' failed to resolve with ${std.text.show(run.error_count())} error(s)")
+            }
 
             let diff_toks: Map<str, ResolvedToken> = Map.new()
             for path in run.resolved.keys_view() {

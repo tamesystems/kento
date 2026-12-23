@@ -284,7 +284,119 @@ test("native CLI end-to-end parity: diff manifests, format --check, audit exit 1
 
     const badFlag = spawnSync(NATIVE_BIN, ["check", "--bogus-flag"]);
     assert.equal(badFlag.status, 2);
+
+    // Codex re-audit blockers: --version, recursive discovery, normalized/symlinked outputs, FIFO safety, MCP single-line, LSP multi-doc + UTF-8
+    assert.ok(execFileSync(NATIVE_BIN, ["--version"], { encoding: "utf8" }).includes("0.7.0"));
+
+    mkdirSync(join(tmp, "rec/design/sub"), { recursive: true });
+    writeFileSync(join(tmp, "rec/design/sub/t.tokens.json"), JSON.stringify({ color: { $type: "color", red: { $value: { colorSpace: "srgb", components: [1, 0, 0], alpha: 1 } } } }));
+    assert.equal(spawnSync(NATIVE_BIN, ["check", "--manifest", join(tmp, "rec")]).status, 0);
+
+    const mcpList = spawnSync(NATIVE_BIN, ["mcp", "--manifest", join(tmp, "rec")], {
+      input: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) + "\n",
+      encoding: "utf8",
+    });
+    assert.equal(mcpList.stdout.trim().split("\n").length, 1);
+
+    const docA = JSON.stringify({ color: { $type: "color", alpha: { $value: { colorSpace: "srgb", components: [1, 0, 0], alpha: 1 }, $description: "日本語" } } });
+    const docB = JSON.stringify({ color: { $type: "color", beta: { $value: { colorSpace: "srgb", components: [0, 1, 0], alpha: 1 } } } });
+    const lspMsgs = [
+      JSON.stringify({ jsonrpc: "2.0", method: "textDocument/didOpen", params: { textDocument: { uri: "file:///a.json", languageId: "json", version: 1, text: docA } } }),
+      JSON.stringify({ jsonrpc: "2.0", method: "textDocument/didOpen", params: { textDocument: { uri: "file:///b.json", languageId: "json", version: 1, text: docB } } }),
+      JSON.stringify({ jsonrpc: "2.0", id: 1, method: "textDocument/completion", params: {} }),
+      JSON.stringify({ jsonrpc: "2.0", method: "textDocument/didClose", params: { textDocument: { uri: "file:///b.json" } } }),
+      JSON.stringify({ jsonrpc: "2.0", id: 2, method: "textDocument/completion", params: {} }),
+    ];
+    const lspStream = Buffer.concat(lspMsgs.map((m) => Buffer.from(`Content-Length: ${Buffer.byteLength(m, "utf8")}\r\n\r\n${m}`, "utf8")));
+    const lspRes = spawnSync(NATIVE_BIN, ["lsp", "--manifest", join(tmp, "rec")], { input: lspStream, encoding: "utf8" });
+    assert.equal(lspRes.status, 0);
+    assert.ok(lspRes.stdout.includes("{color.alpha}") && lspRes.stdout.includes("{color.beta}"));
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
+});
+
+test("codex_reaudit_hardening: internal ref cycles, 400-group $extends depth, RFC 6901 00, compound K103, parity, composite round-trip", () => {
+  // Internal ref cycle K303 & chained ref & malformed sources: 4
+  const cycRes = kento.checkProject('[project]\nname = "c"\nresolver = "r.json"\n', {
+    "r.json": JSON.stringify({
+      version: "2025.10",
+      data: { a: { $ref: "#/data/b" }, b: { $ref: "#/data/a" } },
+      sets: { s: { sources: [{ $ref: "#/data/a" }] } },
+      resolutionOrder: [{ $ref: "#/sets/s" }],
+    }),
+  });
+  assert.equal(cycRes.ok, false);
+  assert.ok(cycRes.diagnostics.some((d) => d.code === "K303"));
+
+  const badSrc = kento.checkProject('[project]\nname = "b"\nresolver = "r.json"\n', {
+    "r.json": JSON.stringify({ version: "2025.10", sets: { s: { sources: 4 } }, resolutionOrder: [{ $ref: "#/sets/s" }] }),
+  });
+  assert.equal(badSrc.ok, false);
+
+  // 400-group $extends chain bounded at 64 in WASM without crashing
+  const deep = { g0: { $type: "number", v: { $value: 1 } } };
+  for (let i = 1; i <= 400; i++) deep[`g${i}`] = { $extends: `{g${i - 1}}` };
+  const deepRes = kento.parseAndResolve(JSON.stringify(deep));
+  assert.equal(deepRes.ok, false);
+  assert.ok(deepRes.diagnostics.some((d) => d.code === "K007"));
+
+  // RFC 6901 leading-zero array index rejected
+  const lz = kento.parseAndResolve(JSON.stringify({
+    a: { $type: "color", $value: { colorSpace: "srgb", components: [0.5, 0.2, 0.1], alpha: 1 } },
+    b: { $type: "number", $value: { $ref: "#/a/$value/components/00" } },
+  }));
+  assert.equal(lz.ok, false);
+
+  // Android XML typography suffix collision + SCSS reserved $kento-tokens collision
+  assert.equal(kento.compileAndroidXml(JSON.stringify({
+    text: {
+      body: { $type: "typography", $value: { fontFamily: "Inter", fontSize: { value: 16, unit: "px" }, fontWeight: 400, letterSpacing: { value: 0, unit: "px" }, lineHeight: 1.5 } },
+      body_font_size: { $type: "dimension", $value: { value: 16, unit: "px" } },
+    },
+  })).ok, false);
+  assert.equal(kento.compileScss(JSON.stringify({ kento: { tokens: { $type: "number", $value: 1 } } })).ok, false);
+
+  // Compound K103 fails build (never skipped)
+  const compFail = kento.buildProject('[project]\nname = "cf"\nresolver = "r.json"\n[targets.css]\nplugin = "css"\noutput = "out.css"\ncontexts = true\n', {
+    "r.json": JSON.stringify({
+      version: "2025.10",
+      sets: { base: { sources: [{ $ref: "base.json" }] } },
+      modifiers: {
+        theme: { default: "light", contexts: { light: [], dark: [{ $ref: "dark.json" }] } },
+        density: { default: "regular", contexts: { regular: [], compact: [{ $ref: "compact.json" }] } },
+      },
+      resolutionOrder: [{ $ref: "#/sets/base" }, { $ref: "#/modifiers/theme" }, { $ref: "#/modifiers/density" }],
+    }),
+    "base.json": JSON.stringify({ color: { $type: "color", a: { $value: { colorSpace: "srgb", components: [1, 0, 0], alpha: 1 } }, b: { $value: "{color.a}" } } }),
+    "dark.json": JSON.stringify({ color: { $type: "color", a: { $value: "{color.b}" } } }),
+    "compact.json": JSON.stringify({ color: { $type: "color", b: { $value: "{color.a}" } } }),
+  });
+  assert.equal(compFail.ok, false);
+  assert.ok(Array.isArray(compFail.diagnostics));
+
+  // 7-token composite Tokens Studio export -> import -> check has 0 K202 errors
+  const compDoc = JSON.stringify({
+    col: { $type: "color", $value: { colorSpace: "srgb", components: [0.1, 0.2, 0.9], alpha: 0.5 } },
+    typo: { $type: "typography", $value: { fontFamily: "Inter", fontSize: { value: 16, unit: "px" }, fontWeight: 500, letterSpacing: { value: 0.5, unit: "px" }, lineHeight: 1.5 } },
+    sh: { $type: "shadow", $value: [{ color: { colorSpace: "srgb", components: [0, 0, 0], alpha: 0.2 }, offsetX: { value: 0, unit: "px" }, offsetY: { value: 2, unit: "px" }, blur: { value: 4, unit: "px" }, spread: { value: 0, unit: "px" } }] },
+    bd: { $type: "border", $value: { color: { colorSpace: "srgb", components: [0, 0, 0], alpha: 1 }, width: { value: 1, unit: "px" }, style: { dashArray: [{ value: 4, unit: "px" }], lineCap: "round" } } },
+    tr: { $type: "transition", $value: { duration: { value: 200, unit: "ms" }, delay: { value: 0, unit: "ms" }, timingFunction: [0.4, 0, 0.2, 1] } },
+    ss: { $type: "strokeStyle", $value: { dashArray: [{ value: 2, unit: "px" }], lineCap: "butt" } },
+    gr: { $type: "gradient", $value: [{ color: { colorSpace: "srgb", components: [1, 0, 0], alpha: 1 }, position: 0 }, { color: { colorSpace: "srgb", components: [0, 0, 1], alpha: 1 }, position: 1 }] },
+  });
+  const tsExp = kento.exportTokensStudio(compDoc);
+  assert.equal(tsExp.ok, true);
+  const tsBack = kento.importTokensStudio(tsExp.output);
+  assert.equal(tsBack.ok, true);
+  assert.equal(kento.parseAndResolve(Object.values(tsBack.files)[0], true).ok, true);
+
+  // diffProjects preserves dependents and ignores JSON key reordering
+  const dp = kento.diffProjects(
+    { manifestToml: '[project]\nname = "a"\nsources = ["t.json"]\n', files: { "t.json": JSON.stringify({ color: { $type: "color", a: { $value: { colorSpace: "srgb", components: [1, 0, 0], alpha: 1 } }, b: { $value: "{color.a}" } }, sp: { $type: "dimension", $value: { value: 16, unit: "px" } } }) } },
+    { manifestToml: '[project]\nname = "b"\nsources = ["t.json"]\n', files: { "t.json": JSON.stringify({ color: { $type: "color", a: { $value: { colorSpace: "srgb", components: [0, 0, 1], alpha: 1 } }, b: { $value: "{color.a}" } }, sp: { $type: "dimension", $value: { unit: "px", value: 16 } } }) } },
+  );
+  assert.equal(dp.ok, true);
+  assert.ok(dp.diff.changes.find((c) => c.path === "color.a").dependents.includes("color.b"));
+  assert.equal(dp.diff.changes.find((c) => c.path === "sp"), undefined);
 });

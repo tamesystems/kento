@@ -129,8 +129,10 @@ fn err_json(msg: str) -> str {
     let out = std.bytes.Bytes.new()
     out.push_str("{\"ok\":false,\"error\":")
     std.json.push_str(mut out, msg)
-    out.push_byte('}')
-    out.to_str() ?? "{\"ok\":false}"
+    out.push_str(",\"files\":[],\"diagnostics\":[{\"severity\":\"error\",\"code\":\"K400\",\"message\":")
+    std.json.push_str(mut out, msg)
+    out.push_str(",\"token_path\":null,\"source\":null}]}")
+    out.to_str() ?? "{\"ok\":false,\"files\":[],\"diagnostics\":[]}"
 }
 
 fn handle_parse_and_resolve(req: std.json.Value) -> str {
@@ -663,7 +665,7 @@ fn handle_project_op(op: str, req: std.json.Value) -> str {
                 let cb = std.bytes.Bytes.new()
                 cb.push_str("{\"kind\":\"resolution\",\"context\":\"default\",\"name\":\"resolve (default)\",\"passed\":false,\"message\":\"project failed to resolve with ${std.text.show(check.error_count())} error(s)\",\"detail\":\"project failed to resolve with ${std.text.show(check.error_count())} error(s)\"}")
                 case_jsons.push(cb.to_str() ?? "{}")
-            } else if cfg.project.resolver is .Some(rel) {
+            } else if cfg.tests.all_contexts && ctx_map.is_empty() && cfg.project.resolver is .Some(rel) {
                 match kento.build_virtual_multi_axis_ir(rel, files_map, ctx_map, cfg.strict) {
                     .Err(e) => {
                         failed += 1
@@ -677,17 +679,23 @@ fn handle_project_op(op: str, req: std.json.Value) -> str {
                     },
                     .Ok(ir) => {
                         let assignments: Vec<Vec<(str, str)>> = [[]]
+                        let truncated = false
                         for axis in ir.axes {
                             let next_a: Vec<Vec<(str, str)>> = []
                             for a in assignments {
                                 for val in axis.values {
-                                    if next_a.len() >= 64 { break }
+                                    if next_a.len() >= 512 { truncated = true; break }
                                     let ext = a.clone()
                                     ext.push((axis.name.clone(), val.clone()))
                                     next_a.push(ext)
                                 }
+                                if truncated { break }
                             }
                             assignments = next_a
+                        }
+                        if truncated {
+                            failed += 1
+                            case_jsons.push("{\"kind\":\"resolution\",\"context\":\"all\",\"name\":\"context matrix limit\",\"passed\":false,\"message\":\"context matrix exceeds 512 combinations\",\"detail\":\"context matrix exceeds 512 combinations\"}")
                         }
                         for assign in assignments {
                             let ov: Map<str, str> = Map.new()
@@ -715,6 +723,28 @@ fn handle_project_op(op: str, req: std.json.Value) -> str {
                             cb.push_byte('}')
                             case_jsons.push(cb.to_str() ?? "{}")
 
+                            // Context parity: every baseline token must exist in every context
+                            let missing_base: Vec<str> = []
+                            for bk in ir.base_resolved.keys_view() {
+                                if !run.resolved.contains(bk) { missing_base.push(bk.clone()) }
+                            }
+                            missing_base.sort()
+                            if !missing_base.is_empty() {
+                                failed += 1
+                                let pmsg = "missing ${std.text.show(missing_base.len())} baseline token(s): ${std.text.join(missing_base, ", ")}"
+                                let pcb = std.bytes.Bytes.new()
+                                pcb.push_str("{\"kind\":\"parity\",\"context\":")
+                                std.json.push_str(mut pcb, ctx_lbl)
+                                pcb.push_str(",\"name\":")
+                                std.json.push_str(mut pcb, "context parity ($ctx_lbl)")
+                                pcb.push_str(",\"passed\":false,\"message\":")
+                                std.json.push_str(mut pcb, pmsg)
+                                pcb.push_str(",\"detail\":")
+                                std.json.push_str(mut pcb, pmsg)
+                                pcb.push_byte('}')
+                                case_jsons.push(pcb.to_str() ?? "{}")
+                            }
+
                             let matching: Vec<kento.ContrastAssertion> = []
                             for ca in cfg.tests.contrast {
                                 if kento.context_matches_filters(ov, ca.contexts.view_of()) {
@@ -740,7 +770,9 @@ fn handle_project_op(op: str, req: std.json.Value) -> str {
                             }
                             let matching_req: Vec<kento.RequireAssertion> = []
                             for rq in cfg.tests.require {
-                                matching_req.push(rq.clone())
+                                if kento.context_matches_filters(ov, rq.contexts.view_of()) {
+                                    matching_req.push(rq.clone())
+                                }
                             }
                             let req_only = kento.TestsConfig {
                                 no_deprecated_refs: cfg.tests.no_deprecated_refs,
@@ -767,7 +799,25 @@ fn handle_project_op(op: str, req: std.json.Value) -> str {
                     },
                 }
             } else {
-                for r in kento.evaluate_tests(check.resolved, cfg.tests) {
+                let matching_c: Vec<kento.ContrastAssertion> = []
+                for ca in cfg.tests.contrast {
+                    if kento.context_matches_filters(check.active_contexts, ca.contexts.view_of()) {
+                        matching_c.push(ca.clone())
+                    }
+                }
+                let matching_r: Vec<kento.RequireAssertion> = []
+                for rq in cfg.tests.require {
+                    if kento.context_matches_filters(check.active_contexts, rq.contexts.view_of()) {
+                        matching_r.push(rq.clone())
+                    }
+                }
+                let filt_tests = kento.TestsConfig {
+                    all_contexts: false,
+                    no_deprecated_refs: cfg.tests.no_deprecated_refs,
+                    contrast: matching_c,
+                    require: matching_r,
+                }
+                for r in kento.evaluate_tests(check.resolved, filt_tests) {
                     if r.passed { passed += 1 } else { failed += 1 }
                     let cb = std.bytes.Bytes.new()
                     cb.push_str("{\"kind\":\"contract\",\"context\":\"default\",\"name\":")
@@ -859,6 +909,18 @@ fn handle_project_op(op: str, req: std.json.Value) -> str {
             }
         },
         "exportAuditManifest" => {
+            if check.error_count() > 0 {
+                let out = std.bytes.Bytes.new()
+                out.push_str("{\"ok\":false,\"diagnostics\":")
+                push_diags_array(mut out, check.diagnostics.view_of())
+                out.push_byte('}')
+                return out.to_str() ?? "{\"ok\":false,\"diagnostics\":[]}"
+            }
+            if cfg.project.resolver is .Some(rel) {
+                if kento.build_virtual_multi_axis_ir(rel, files_map, ctx_map, cfg.strict) is .Err(e) {
+                    return err_json(e)
+                }
+            }
             let css_target = kento.TargetConfig { name: "css", plugin: "css", output: "tokens.css" }
             for t in cfg.targets {
                 if t.plugin == "css" || t.plugin == "tailwind" || t.plugin == "lit" {
@@ -1052,19 +1114,29 @@ pub fn handle_wasm_json(req_str: str) -> str {
         },
         "fix" => {
             let tokens = json_str_field(req, "tokens", "{}")
-            match kento.fix_dtcg_str(tokens) {
+            match kento.fix_dtcg_detailed(tokens) {
                 .Ok(pair) => {
-                    let out = std.bytes.Bytes.with_capacity(pair.0.len() + 128)
+                    let changes = pair.1
+                    let out = std.bytes.Bytes.with_capacity(pair.0.len() + 256)
                     out.push_str("{\"ok\":true,\"changed\":")
-                    out.push_str(if pair.1 > 0 { "true" } else { "false" })
+                    out.push_str(if !changes.is_empty() { "true" } else { "false" })
                     out.push_str(",\"fixedCount\":")
-                    out.push_u64(pair.1)
+                    out.push_u64(changes.len())
                     out.push_str(",\"formatted\":")
                     std.json.push_str(mut out, pair.0)
                     out.push_str(",\"changes\":[")
-                    for ci in 0..pair.1 {
+                    for ci in 0..changes.len() {
                         if ci > 0 { out.push_byte(',') }
-                        out.push_str("{\"rule\":\"dtcg-fix\",\"kind\":\"dtcg-fix\",\"token_path\":\"\",\"description\":\"normalized to DTCG 2025.10\"}")
+                        let ch = changes[ci]
+                        out.push_str("{\"rule\":")
+                        std.json.push_str(mut out, ch.1)
+                        out.push_str(",\"kind\":")
+                        std.json.push_str(mut out, ch.1)
+                        out.push_str(",\"token_path\":")
+                        std.json.push_str(mut out, ch.0)
+                        out.push_str(",\"description\":")
+                        std.json.push_str(mut out, ch.2)
+                        out.push_byte('}')
                     }
                     out.push_str("]}")
                     out.to_str() ?? "{\"ok\":false}"
@@ -1079,6 +1151,34 @@ pub fn handle_wasm_json(req_str: str) -> str {
             let r2 = kento.resolve_graph(kento.parse_str(head_s, .None).graph, false)
             let d = kento.diff_snapshots(r1.tokens, r2.tokens)
             render_diff_obj(d)
+        },
+        "diffProjects" => {
+            let bm = json_str_field(req, "baseManifest", "")
+            let bf = json_str_map(json_str_field(req, "baseFiles", "{}"))
+            let bc = json_str_map(json_str_field(req, "baseContexts", "{}"))
+            let hm = json_str_field(req, "headManifest", "")
+            let hf = json_str_map(json_str_field(req, "headFiles", "{}"))
+            let hc = json_str_map(json_str_field(req, "headContexts", "{}"))
+            let bcfg = try { kento.Config.parse_toml(bm)? } catch { kento.ConfigError { message } => return err_json(message) }
+            let hcfg = try { kento.Config.parse_toml(hm)? } catch { kento.ConfigError { message } => return err_json(message) }
+            let bchk = kento.check_virtual_project(bcfg, bf, bc)
+            let hchk = kento.check_virtual_project(hcfg, hf, hc)
+            if bchk.error_count() > 0 || hchk.error_count() > 0 {
+                let all_d: Vec<kento.Diagnostic> = []
+                for d in bchk.diagnostics { all_d.push(d.clone()) }
+                for d in hchk.diagnostics { all_d.push(d.clone()) }
+                let out = std.bytes.Bytes.new()
+                out.push_str("{\"ok\":false,\"diagnostics\":")
+                push_diags_array(mut out, all_d.view_of())
+                out.push_byte('}')
+                return out.to_str() ?? "{\"ok\":false,\"diagnostics\":[]}"
+            }
+            let diff = kento.diff_snapshots(bchk.resolved, hchk.resolved)
+            let out = std.bytes.Bytes.new()
+            out.push_str("{\"ok\":true,\"diff\":")
+            out.push_str(render_diff_obj(diff))
+            out.push_str(",\"diagnostics\":[]}")
+            out.to_str() ?? "{\"ok\":false}"
         },
         "checkColorContrast" => handle_color_contrast(req),
         "compositeColor" => handle_composite_color(req),

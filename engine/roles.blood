@@ -461,20 +461,45 @@ pub fn check_target_collisions(target: TargetConfig, resolved: Map<str, Resolved
 
     for path in sorted {
         let .Some(tok_v) = filtered.get_view(path) else { continue }
-        let info = emitted_name_for_target(target.plugin, path, tok_v.to_owned(), filtered, target)
+        let tok_own = tok_v.to_owned()
+        let info = emitted_name_for_target(target.plugin, path, tok_own.clone(), filtered, target)
         scope_label = info.0
         let raw_name = info.1
         rule = info.2
-        let norm = normalize_by_rule(raw_name, rule)
-        if seen.get_view(norm) is .Some(prev) {
-            let list = prev.to_owned()
-            if !list.contains(path) {
-                list.push(path.clone())
-                seen.insert(norm.clone(), list)
-            }
+        // Record every actual emitted declaration name for this token:
+        let emitted_names: Vec<str> = []
+        if (target.plugin == "android-xml" || target.plugin == "android_xml" || target.plugin == "xml") && tok_own.typed is .Some(.Typography { .. }) {
+            emitted_names.push("${raw_name}_font_size")
+            emitted_names.push("${raw_name}_line_height")
+            emitted_names.push("${raw_name}_font_family")
+            emitted_names.push("${raw_name}_font_weight")
         } else {
-            seen.insert(norm.clone(), [path.clone()])
-            raw_names.insert(norm, raw_name)
+            emitted_names.push(raw_name.clone())
+        }
+        // Check SCSS reserved map name `$kento-tokens`
+        if target.plugin == "scss" || target.plugin == "sass" {
+            let norm_scss = normalize_by_rule(raw_name, .Sass)
+            if norm_scss == "$$kento-tokens" || norm_scss == "kento-tokens" || norm_scss == "$$kento_tokens" || norm_scss == "kento_tokens" {
+                collisions.push(Collision {
+                    target: target.name.clone(),
+                    scope: "SCSS reserved map name '$$kento-tokens'",
+                    name: raw_name.clone(),
+                    paths: [path.clone()],
+                })
+            }
+        }
+        for ename in emitted_names {
+            let norm = normalize_by_rule(ename, rule)
+            if seen.get_view(norm) is .Some(prev) {
+                let list = prev.to_owned()
+                if !list.contains(path) {
+                    list.push(path.clone())
+                    seen.insert(norm.clone(), list)
+                }
+            } else {
+                seen.insert(norm.clone(), [path.clone()])
+                raw_names.insert(norm, ename.clone())
+            }
         }
     }
 
