@@ -393,6 +393,142 @@ pub fn resolve_document_file(
     resolve_document_parsed(doc, base_dir, ctx_overrides, strict, mut cache)
 }
 
+fn split_ref_fragment(sref: str) -> (str, Option<str>) {
+    let hash = try { sref.find("#")? } catch { NotFound => return (sref.clone(), .None) }
+    let file_v: view str = sref[0..hash]
+    let frag_v: view str = sref[hash..sref.len()]
+    (file_v.to_owned(), .Some(frag_v.to_owned()))
+}
+
+pub fn validate_resolver_header(
+    doc: std.json.Value,
+    ctx_overrides: Map<str, str>,
+    mut diagnostics: Vec<Diagnostic>,
+) -> bool {
+    match doc.get_view("version") {
+        .Some(v) => match v.as_str_view() {
+            .Some("2025.10") => (),
+            .Some(other) => {
+                diagnostics.push(Diagnostic {
+                    severity: .Error,
+                    code: "K301",
+                    message: "unsupported resolver version '$other' (expected '2025.10')",
+                })
+                return false
+            },
+            .None => {
+                diagnostics.push(Diagnostic {
+                    severity: .Error,
+                    code: "K301",
+                    message: "resolver 'version' must be a string ('2025.10')",
+                })
+                return false
+            },
+        },
+        .None => {
+            diagnostics.push(Diagnostic {
+                severity: .Error,
+                code: "K301",
+                message: "resolver document is missing required 'version' field ('2025.10')",
+            })
+            return false
+        },
+    }
+
+    match doc.get_view("resolutionOrder") {
+        .Some(.List { items }) => {
+            if items.len() == 0 {
+                diagnostics.push(Diagnostic {
+                    severity: .Error,
+                    code: "K301",
+                    message: "resolver 'resolutionOrder' must not be empty",
+                })
+                return false
+            }
+        },
+        _ => {
+            diagnostics.push(Diagnostic {
+                severity: .Error,
+                code: "K301",
+                message: "resolver document is missing a valid 'resolutionOrder' array",
+            })
+            return false
+        },
+    }
+
+    // Collect known modifier names (top-level + inline in resolutionOrder)
+    let known_mods: Set<str> = Set.new()
+    if doc.get_view("modifiers") is .Some(.Object { keys, .. }) {
+        for i in 0..keys.len() { let _ = known_mods.insert(keys.get(i).clone()) }
+    }
+    if doc.get_view("resolutionOrder") is .Some(.List { items }) {
+        for i in 0..items.len() {
+            let item = items.get(i)
+            if item.get_view("type") is .Some(tv) {
+                if tv.as_str_view() == .Some("modifier") {
+                    if item.get_view("name") is .Some(nv) {
+                        if nv.as_str_view() is .Some(ns) {
+                            let _ = known_mods.insert(ns.to_owned())
+                        }
+                    }
+                }
+            }
+        }
+    }
+    for k in ctx_overrides.keys_view() {
+        if !known_mods.contains(k) {
+            diagnostics.push(Diagnostic {
+                severity: .Error,
+                code: "K305",
+                message: "unknown modifier '$k' in context overrides",
+            })
+        }
+    }
+    true
+}
+
+fn apply_internal_source_ref(
+    doc: std.json.Value,
+    sref: str,
+    move merged: std.json.Value,
+    mut seen_refs: Set<str>,
+    mut diagnostics: Vec<Diagnostic>,
+) -> std.json.Value {
+    if !seen_refs.insert(sref.clone()) {
+        diagnostics.push(Diagnostic {
+            severity: .Error,
+            code: "K303",
+            message: "circular internal source reference '$sref'",
+        })
+        return merged
+    }
+    let .Some(target) = resolve_json_pointer(doc, sref) else {
+        diagnostics.push(Diagnostic {
+            severity: .Error,
+            code: "K302",
+            message: "unresolved internal source reference '$sref'",
+        })
+        return merged
+    }
+    if target.get_view("sources") is .Some(.List { items: srcs }) {
+        for j in 0..srcs.len() {
+            let src = srcs.get(j)
+            if src.get_view("$$ref") is .Some(rv) {
+                if rv.as_str_view() is .Some(rs) {
+                    if rs.starts_with("#") {
+                        merged = apply_internal_source_ref(doc, rs.to_owned(), move merged, mut seen_refs, mut diagnostics)
+                    }
+                }
+            } else if src.is_object() {
+                merged = deep_merge_json(move merged, src)
+            }
+        }
+    } else if target.is_object() {
+        merged = deep_merge_json(move merged, target)
+    }
+    merged
+}
+
 /// Resolves a pre-parsed resolver JSON document using a shared file cache (fast multi-context builds!).
 pub fn resolve_document_parsed(
     doc: std.json.Value,
@@ -405,29 +541,42 @@ pub fn resolve_document_parsed(
     let diagnostics: Vec<Diagnostic> = []
     let merged = std.json.object().finish()
     let loaded_files: u64 = 0
+    if !validate_resolver_header(doc, ctx_overrides, mut diagnostics) {
+        return CheckOutput { loaded_files: 0, active_contexts, graph: TokenGraph.new(), resolved: Map.new(), diagnostics }
+    }
     let sets_opt = doc.get_view("sets")
     let mods_opt = doc.get_view("modifiers")
 
-    if doc.get_view("resolutionOrder") is .Some(order_v) {
-        if order_v is .List { items } {
-            for i in 0..items.len() {
-                let item = items.get(i)
-                let .Some(ref_v) = item.get_view("$$ref") else { continue }
-                let .Some(ref_s) = ref_v.as_str_view() else { continue }
-
-                let sources_opt: Option<view std.json.Value> = .None
+    if doc.get_view("resolutionOrder") is .Some(.List { items }) {
+        for i in 0..items.len() {
+            let item = items.get(i)
+            let sources_opt: Option<view std.json.Value> = .None
+            if item.get_view("$$ref") is .Some(ref_v) {
+                let .Some(ref_s) = ref_v.as_str_view() else {
+                    diagnostics.push(Diagnostic { severity: .Error, code: "K301", message: "resolutionOrder $$ref must be a string" })
+                    continue
+                }
                 if ref_s.starts_with("#/sets/") {
                     let set_name_v: view str = ref_s[7..ref_s.len()]
+                    let set_name = set_name_v.to_owned()
+                    let found = false
                     if sets_opt is .Some(sets_obj) {
-                        if sets_obj.get_view(set_name_v.to_owned()) is .Some(set_def) {
+                        if sets_obj.get_view(set_name) is .Some(set_def) {
                             sources_opt = set_def.get_view("sources")
+                            found = true
                         }
+                    }
+                    if !found {
+                        diagnostics.push(Diagnostic { severity: .Error, code: "K302", message: "unresolved set reference '$ref_s'" })
+                        continue
                     }
                 } else if ref_s.starts_with("#/modifiers/") {
                     let mod_name_v: view str = ref_s[12..ref_s.len()]
                     let mod_name = mod_name_v.to_owned()
+                    let found = false
                     if mods_opt is .Some(mods_obj) {
                         if mods_obj.get_view(mod_name) is .Some(mod_def) {
+                            found = true
                             let ctx_name_opt: Option<str> = match ctx_overrides.get_view(mod_name) {
                                 .Some(ov) => .Some(ov.to_owned()),
                                 .None => match mod_def.get_view("default") {
@@ -445,31 +594,99 @@ pub fn resolve_document_parsed(
                             }
                             active_contexts.insert(mod_name.clone(), ctx_name.clone())
                             if mod_def.get_view("contexts") is .Some(ctx_obj) {
-                                sources_opt = ctx_obj.get_view(ctx_name)
+                                match ctx_obj.get_view(ctx_name) {
+                                    .Some(c_srcs) => sources_opt = .Some(c_srcs),
+                                    .None => {
+                                        diagnostics.push(Diagnostic {
+                                            severity: .Error,
+                                            code: "K305",
+                                            message: "unknown context '$ctx_name' for modifier '$mod_name'",
+                                        })
+                                        continue
+                                    },
+                                }
+                            } else {
+                                diagnostics.push(Diagnostic { severity: .Error, code: "K301", message: "modifier '$mod_name' is missing 'contexts'" })
+                                continue
                             }
                         }
                     }
+                    if !found {
+                        diagnostics.push(Diagnostic { severity: .Error, code: "K302", message: "unresolved modifier reference '$ref_s'" })
+                        continue
+                    }
+                } else {
+                    diagnostics.push(Diagnostic { severity: .Error, code: "K301", message: "invalid resolutionOrder $$ref '$ref_s'" })
+                    continue
                 }
+            } else if item.get_view("type") is .Some(tv) {
+                if tv.as_str_view() == .Some("set") {
+                    sources_opt = item.get_view("sources")
+                } else if tv.as_str_view() == .Some("modifier") {
+                    let mod_name = match item.get_view("name") { .Some(nv) => nv.as_str() ?? "modifier", .None => "modifier" }
+                    let ctx_name_opt: Option<str> = match ctx_overrides.get_view(mod_name) {
+                        .Some(ov) => .Some(ov.to_owned()),
+                        .None => match item.get_view("default") { .Some(dv) => dv.as_str(), .None => .None },
+                    }
+                    let .Some(ctx_name) = ctx_name_opt else {
+                        diagnostics.push(Diagnostic { severity: .Error, code: "K304", message: "inline modifier '$mod_name' requires an input context" })
+                        continue
+                    }
+                    active_contexts.insert(mod_name.clone(), ctx_name.clone())
+                    if item.get_view("contexts") is .Some(ctx_obj) {
+                        match ctx_obj.get_view(ctx_name) {
+                            .Some(c_srcs) => sources_opt = .Some(c_srcs),
+                            .None => {
+                                diagnostics.push(Diagnostic { severity: .Error, code: "K305", message: "unknown context '$ctx_name' for modifier '$mod_name'" })
+                                continue
+                            },
+                        }
+                    }
+                } else {
+                    diagnostics.push(Diagnostic { severity: .Error, code: "K301", message: "unknown inline resolutionOrder item type" })
+                    continue
+                }
+            } else {
+                diagnostics.push(Diagnostic { severity: .Error, code: "K301", message: "invalid resolutionOrder entry: expected $$ref or inline set/modifier" })
+                continue
+            }
 
-                if sources_opt is .Some(src_list) {
-                    if src_list is .List { items: srcs } {
-                        for j in 0..srcs.len() {
-                            let src = srcs.get(j)
-                            if src.get_view("$$ref") is .Some(sref_v) {
-                                if sref_v.as_str_view() is .Some(sref) {
-                                    if !sref.starts_with("#") {
-                                        let full = std.path.join(base_dir, sref.to_owned())
-                                        let layer_opt = load_cached_json(full, mut file_cache, mut diagnostics)
-                                        if layer_opt is .Some(layer) {
-                                            loaded_files += 1
-                                            merged = deep_merge_json(move merged, layer)
-                                        }
-                                    }
+            if sources_opt is .Some(.List { items: srcs }) {
+                for j in 0..srcs.len() {
+                    let src = srcs.get(j)
+                    if src.get_view("$$ref") is .Some(sref_v) {
+                        let .Some(sref_view) = sref_v.as_str_view() else {
+                            diagnostics.push(Diagnostic { severity: .Error, code: "K301", message: "source $$ref must be a string" })
+                            continue
+                        }
+                        let sref = sref_view.to_owned()
+                        if sref.starts_with("#") {
+                            let seen_refs: Set<str> = Set.new()
+                            merged = apply_internal_source_ref(doc, sref, move merged, mut seen_refs, mut diagnostics)
+                        } else {
+                            let split = split_ref_fragment(sref)
+                            let full = std.path.join(base_dir, split.0)
+                            let layer_opt = load_cached_json(full.clone(), mut file_cache, mut diagnostics)
+                            if layer_opt is .Some(layer) {
+                                loaded_files += 1
+                                match split.1 {
+                                    .Some(frag) => match resolve_json_pointer(layer, frag.clone()) {
+                                        .Some(sub) => merged = deep_merge_json(move merged, sub),
+                                        .None => diagnostics.push(Diagnostic {
+                                            severity: .Error,
+                                            code: "K302",
+                                            message: "unresolved JSON fragment '$frag' in '$full'",
+                                            source: .Some(full),
+                                        }),
+                                    },
+                                    .None => merged = deep_merge_json(move merged, layer),
                                 }
-                            } else if src.is_object() {
-                                merged = deep_merge_json(move merged, src)
                             }
                         }
+                    } else if src.is_object() {
+                        merged = deep_merge_json(move merged, src)
+                    } else {
+                        diagnostics.push(Diagnostic { severity: .Error, code: "K301", message: "invalid source entry in resolver" })
                     }
                 }
             }

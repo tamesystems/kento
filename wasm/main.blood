@@ -615,7 +615,9 @@ fn handle_project_op(op: str, req: std.json.Value) -> str {
             }
         },
         "lintProject" => {
-            let diags = kento.run_lints(check.graph, check.resolved, cfg.lint_rules)
+            let diags: Vec<kento.Diagnostic> = []
+            for d in check.diagnostics { diags.push(d.clone()) }
+            for d in kento.run_lints(check.graph, check.resolved, cfg.lint_rules) { diags.push(d.clone()) }
             let errs: u64 = 0
             let warns: u64 = 0
             for d in diags {
@@ -638,92 +640,113 @@ fn handle_project_op(op: str, req: std.json.Value) -> str {
             let passed: u64 = 0
             let failed: u64 = 0
 
-            if cfg.project.resolver is .Some(rel) {
-                if kento.build_virtual_multi_axis_ir(rel, files_map, ctx_map, cfg.strict) is .Ok(ir) {
-                    // Build all cartesian context assignments for resolution & multi-context contrast checks
-                    let assignments: Vec<Vec<(str, str)>> = [[]]
-                    for axis in ir.axes {
-                        let next_a: Vec<Vec<(str, str)>> = []
-                        for a in assignments {
-                            for val in axis.values {
-                                if next_a.len() >= 64 { break }
-                                let ext = a.clone()
-                                ext.push((axis.name.clone(), val.clone()))
-                                next_a.push(ext)
-                            }
-                        }
-                        assignments = next_a
-                    }
-                    for assign in assignments {
-                        let ov: Map<str, str> = Map.new()
-                        let lbl_parts: Vec<str> = []
-                        for p in assign {
-                            ov.insert(p.0.clone(), p.1.clone())
-                            lbl_parts.push("${p.0}=${p.1}")
-                        }
-                        let ctx_lbl = if lbl_parts.is_empty() { "default" } else { std.text.join(lbl_parts, ",") }
-                        let run = kento.check_virtual_project(cfg, files_map, ov)
-                        let res_ok = run.error_count() == 0
-                        if res_ok { passed += 1 } else { failed += 1 }
+            if check.error_count() > 0 {
+                failed += 1
+                let cb = std.bytes.Bytes.new()
+                cb.push_str("{\"kind\":\"resolution\",\"context\":\"default\",\"name\":\"resolve (default)\",\"passed\":false,\"message\":\"project failed to resolve with ${std.text.show(check.error_count())} error(s)\",\"detail\":\"project failed to resolve with ${std.text.show(check.error_count())} error(s)\"}")
+                case_jsons.push(cb.to_str() ?? "{}")
+            } else if cfg.project.resolver is .Some(rel) {
+                match kento.build_virtual_multi_axis_ir(rel, files_map, ctx_map, cfg.strict) {
+                    .Err(e) => {
+                        failed += 1
                         let cb = std.bytes.Bytes.new()
-                        cb.push_str("{\"kind\":\"resolution\",\"context\":")
-                        std.json.push_str(mut cb, ctx_lbl)
-                        cb.push_str(",\"name\":")
-                        std.json.push_str(mut cb, "resolve ($ctx_lbl)")
-                        cb.push_str(",\"passed\":")
-                        cb.push_str(if res_ok { "true" } else { "false" })
-                        cb.push_str(",\"detail\":\"${std.text.show(run.resolved.len())} tokens\"}")
+                        cb.push_str("{\"kind\":\"resolution\",\"context\":\"default\",\"name\":\"resolve\",\"passed\":false,\"message\":")
+                        std.json.push_str(mut cb, e)
+                        cb.push_str(",\"detail\":")
+                        std.json.push_str(mut cb, e)
+                        cb.push_byte('}')
                         case_jsons.push(cb.to_str() ?? "{}")
-
-                        // Evaluate contrast assertions matching this context
-                        let matching: Vec<kento.ContrastAssertion> = []
-                        for ca in cfg.tests.contrast {
-                            let applies = if ca.contexts.is_empty() {
-                                true
-                            } else {
-                                let hit = false
-                                for wanted in ca.contexts {
-                                    if ctx_lbl.contains(wanted) { hit = true }
+                    },
+                    .Ok(ir) => {
+                        let assignments: Vec<Vec<(str, str)>> = [[]]
+                        for axis in ir.axes {
+                            let next_a: Vec<Vec<(str, str)>> = []
+                            for a in assignments {
+                                for val in axis.values {
+                                    if next_a.len() >= 64 { break }
+                                    let ext = a.clone()
+                                    ext.push((axis.name.clone(), val.clone()))
+                                    next_a.push(ext)
                                 }
-                                hit
                             }
-                            if applies { matching.push(ca.clone()) }
+                            assignments = next_a
                         }
-                        let cr_list = kento.evaluate_contrast_assertions(run.resolved, matching.view_of())
-                        for cr in cr_list {
-                            if cr.passed { passed += 1 } else { failed += 1 }
-                            let cb2 = std.bytes.Bytes.new()
-                            cb2.push_str("{\"kind\":\"contrast\",\"context\":")
-                            std.json.push_str(mut cb2, ctx_lbl)
-                            cb2.push_str(",\"name\":")
-                            std.json.push_str(mut cb2, "${cr.name} ($ctx_lbl)")
-                            cb2.push_str(",\"passed\":")
-                            cb2.push_str(if cr.passed { "true" } else { "false" })
-                            cb2.push_str(",\"detail\":")
-                            std.json.push_str(mut cb2, cr.detail)
-                            cb2.push_byte('}')
-                            case_jsons.push(cb2.to_str() ?? "{}")
+                        for assign in assignments {
+                            let ov: Map<str, str> = Map.new()
+                            let lbl_parts: Vec<str> = []
+                            for p in assign {
+                                ov.insert(p.0.clone(), p.1.clone())
+                                lbl_parts.push("${p.0}=${p.1}")
+                            }
+                            let ctx_lbl = if lbl_parts.is_empty() { "default" } else { std.text.join(lbl_parts, ",") }
+                            let run = kento.check_virtual_project(cfg, files_map, ov)
+                            let res_ok = run.error_count() == 0
+                            if res_ok { passed += 1 } else { failed += 1 }
+                            let res_msg = if res_ok { "${std.text.show(run.resolved.len())} tokens" } else { "failed with ${std.text.show(run.error_count())} error(s)" }
+                            let cb = std.bytes.Bytes.new()
+                            cb.push_str("{\"kind\":\"resolution\",\"context\":")
+                            std.json.push_str(mut cb, ctx_lbl)
+                            cb.push_str(",\"name\":")
+                            std.json.push_str(mut cb, "resolve ($ctx_lbl)")
+                            cb.push_str(",\"passed\":")
+                            cb.push_str(if res_ok { "true" } else { "false" })
+                            cb.push_str(",\"message\":")
+                            std.json.push_str(mut cb, res_msg)
+                            cb.push_str(",\"detail\":")
+                            std.json.push_str(mut cb, res_msg)
+                            cb.push_byte('}')
+                            case_jsons.push(cb.to_str() ?? "{}")
+
+                            let matching: Vec<kento.ContrastAssertion> = []
+                            for ca in cfg.tests.contrast {
+                                if kento.context_matches_filters(ov, ca.contexts.view_of()) {
+                                    matching.push(ca.clone())
+                                }
+                            }
+                            let cr_list = kento.evaluate_contrast_assertions(run.resolved, matching.view_of())
+                            for cr in cr_list {
+                                if cr.passed { passed += 1 } else { failed += 1 }
+                                let cb2 = std.bytes.Bytes.new()
+                                cb2.push_str("{\"kind\":\"contrast\",\"context\":")
+                                std.json.push_str(mut cb2, ctx_lbl)
+                                cb2.push_str(",\"name\":")
+                                std.json.push_str(mut cb2, "${cr.name} ($ctx_lbl)")
+                                cb2.push_str(",\"passed\":")
+                                cb2.push_str(if cr.passed { "true" } else { "false" })
+                                cb2.push_str(",\"message\":")
+                                std.json.push_str(mut cb2, cr.detail)
+                                cb2.push_str(",\"detail\":")
+                                std.json.push_str(mut cb2, cr.detail)
+                                cb2.push_byte('}')
+                                case_jsons.push(cb2.to_str() ?? "{}")
+                            }
+                            let matching_req: Vec<kento.RequireAssertion> = []
+                            for rq in cfg.tests.require {
+                                matching_req.push(rq.clone())
+                            }
+                            let req_only = kento.TestsConfig {
+                                no_deprecated_refs: cfg.tests.no_deprecated_refs,
+                                require: matching_req,
+                                contrast: [],
+                            }
+                            for r in kento.evaluate_tests(run.resolved, req_only) {
+                                if r.passed { passed += 1 } else { failed += 1 }
+                                let cb3 = std.bytes.Bytes.new()
+                                cb3.push_str("{\"kind\":\"contract\",\"context\":")
+                                std.json.push_str(mut cb3, ctx_lbl)
+                                cb3.push_str(",\"name\":")
+                                std.json.push_str(mut cb3, "${r.name} ($ctx_lbl)")
+                                cb3.push_str(",\"passed\":")
+                                cb3.push_str(if r.passed { "true" } else { "false" })
+                                cb3.push_str(",\"message\":")
+                                std.json.push_str(mut cb3, r.detail)
+                                cb3.push_str(",\"detail\":")
+                                std.json.push_str(mut cb3, r.detail)
+                                cb3.push_byte('}')
+                                case_jsons.push(cb3.to_str() ?? "{}")
+                            }
                         }
-                        let req_only = kento.TestsConfig {
-                            no_deprecated_refs: cfg.tests.no_deprecated_refs,
-                            require: cfg.tests.require.clone(),
-                            contrast: [],
-                        }
-                        for r in kento.evaluate_tests(run.resolved, req_only) {
-                            if r.passed { passed += 1 } else { failed += 1 }
-                            let cb3 = std.bytes.Bytes.new()
-                            cb3.push_str("{\"kind\":\"contract\",\"context\":")
-                            std.json.push_str(mut cb3, ctx_lbl)
-                            cb3.push_str(",\"name\":")
-                            std.json.push_str(mut cb3, "${r.name} ($ctx_lbl)")
-                            cb3.push_str(",\"passed\":")
-                            cb3.push_str(if r.passed { "true" } else { "false" })
-                            cb3.push_str(",\"detail\":")
-                            std.json.push_str(mut cb3, r.detail)
-                            cb3.push_byte('}')
-                            case_jsons.push(cb3.to_str() ?? "{}")
-                        }
-                    }
+                    },
                 }
             } else {
                 for r in kento.evaluate_tests(check.resolved, cfg.tests) {
@@ -733,6 +756,8 @@ fn handle_project_op(op: str, req: std.json.Value) -> str {
                     std.json.push_str(mut cb, r.name)
                     cb.push_str(",\"passed\":")
                     cb.push_str(if r.passed { "true" } else { "false" })
+                    cb.push_str(",\"message\":")
+                    std.json.push_str(mut cb, r.detail)
                     cb.push_str(",\"detail\":")
                     std.json.push_str(mut cb, r.detail)
                     cb.push_byte('}')

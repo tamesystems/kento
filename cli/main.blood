@@ -234,17 +234,7 @@ fn write_or_stdout(out_path: Option<str>, contents: str) -> u8 needs { std.sys.F
 }
 
 fn effective_lint_rules(cfg: kento.Config) -> kento.LintRules {
-    let r = cfg.lint_rules
-    let any_configured = r.naming_case.is_some()
-        || !r.require_description.is_empty()
-        || !r.no_raw_values_in.is_empty()
-        || !r.allowed_color_spaces.is_empty()
-        || r.max_alias_depth.is_some()
-    if any_configured {
-        r.clone()
-    } else {
-        kento.LintRules { naming_case: .Some("kebab-case") }
-    }
+    cfg.lint_rules.clone()
 }
 
 fn print_usage() needs { std.sys.Stdio } {
@@ -265,6 +255,8 @@ fn run_cli() -> u8 needs {
     let ctx_overrides: Map<str, str> = Map.new()
     let pos_args: Vec<str> = []
     let fail_on_breaking = false
+    let deny_warnings = false
+    let lenient_mode = false
     let check_only = false
     let snapshot_mode = false
     let current_ver: Option<str> = .None
@@ -316,6 +308,12 @@ fn run_cli() -> u8 needs {
             i += 1
         } else if a == "--fail-on-breaking" {
             fail_on_breaking = true
+            i += 1
+        } else if a == "--deny-warnings" {
+            deny_warnings = true
+            i += 1
+        } else if a == "--lenient" {
+            lenient_mode = true
             i += 1
         } else if a == "--version" && i + 1 < args.len() {
             current_ver = .Some(args[i + 1].clone())
@@ -458,7 +456,8 @@ fn run_cli() -> u8 needs {
         },
         "build" => build_project(cfg, base_dir, ctx_overrides, check_only),
         "test" => {
-            let out = kento.check_project(cfg, base_dir, ctx_overrides)
+            let eff_cfg = if lenient_mode { kento.Config { strict: false, ..cfg.clone() } } else { cfg.clone() }
+            let out = kento.check_project(eff_cfg, base_dir, ctx_overrides)
             if out.error_count() > 0 {
                 for d in out.diagnostics {
                     if d.severity == .Error {
@@ -467,7 +466,72 @@ fn run_cli() -> u8 needs {
                 }
                 return 1
             }
-            let results = kento.evaluate_tests(out.resolved, cfg.tests)
+            let results: Vec<kento.TestCaseResult> = []
+            let multi_ctx_needed = eff_cfg.project.resolver.is_some() && (eff_cfg.tests.all_contexts || !eff_cfg.tests.contrast.is_empty())
+            if multi_ctx_needed && ctx_overrides.is_empty() {
+                if eff_cfg.project.resolver is .Some(rel) {
+                    let axes = kento.discover_resolver_axes(std.path.join(base_dir, rel))
+                    if !axes.is_empty() {
+                        let assignments: Vec<Vec<(str, str)>> = [[]]
+                        for ax in axes {
+                            let next_a: Vec<Vec<(str, str)>> = []
+                            for a in assignments {
+                                for val in ax.values {
+                                    if next_a.len() >= 64 { break }
+                                    let ext = a.clone()
+                                    ext.push((ax.name.clone(), val.clone()))
+                                    next_a.push(ext)
+                                }
+                            }
+                            assignments = next_a
+                        }
+                        for assign in assignments {
+                            let ov: Map<str, str> = Map.new()
+                            let lbl_parts: Vec<str> = []
+                            for p in assign {
+                                ov.insert(p.0.clone(), p.1.clone())
+                                lbl_parts.push("${p.0}=${p.1}")
+                            }
+                            let ctx_lbl = if lbl_parts.is_empty() { "default" } else { std.text.join(lbl_parts, ",") }
+                            let run = kento.check_project(eff_cfg, base_dir, ov)
+                            let ok_res = run.error_count() == 0
+                            results.push(kento.TestCaseResult {
+                                name: "resolve ($ctx_lbl)",
+                                passed: ok_res,
+                                detail: if ok_res { "${std.text.show(run.resolved.len())} tokens" } else { "${std.text.show(run.error_count())} error(s)" },
+                            })
+                            let matching_c: Vec<kento.ContrastAssertion> = []
+                            for ca in eff_cfg.tests.contrast {
+                                if kento.context_matches_filters(ov, ca.contexts.view_of()) {
+                                    matching_c.push(ca.clone())
+                                }
+                            }
+                            for cr in kento.evaluate_contrast_assertions(run.resolved, matching_c.view_of()) {
+                                results.push(kento.TestCaseResult { name: "${cr.name} ($ctx_lbl)", passed: cr.passed, detail: cr.detail.clone() })
+                            }
+                            let req_only = kento.TestsConfig {
+                                no_deprecated_refs: eff_cfg.tests.no_deprecated_refs,
+                                require: eff_cfg.tests.require.clone(),
+                                contrast: [],
+                            }
+                            for r in kento.evaluate_tests(run.resolved, req_only) {
+                                results.push(kento.TestCaseResult { name: "${r.name} ($ctx_lbl)", passed: r.passed, detail: r.detail.clone() })
+                            }
+                        }
+                    } else {
+                        results = kento.evaluate_tests(out.resolved, eff_cfg.tests)
+                    }
+                }
+            } else {
+                let matching_c: Vec<kento.ContrastAssertion> = []
+                for ca in eff_cfg.tests.contrast {
+                    if kento.context_matches_filters(out.active_contexts, ca.contexts.view_of()) {
+                        matching_c.push(ca.clone())
+                    }
+                }
+                let filt_tests = kento.TestsConfig { contrast: matching_c, ..eff_cfg.tests.clone() }
+                results = kento.evaluate_tests(out.resolved, filt_tests)
+            }
             let failed: u64 = 0
             for r in results { if !r.passed { failed += 1 } }
             if format_mode == "json" {
@@ -565,16 +629,39 @@ fn run_cli() -> u8 needs {
         },
         "watch" => run_watch_loop(manifest_opt, base_dir, ctx_overrides, 0),
         "lint" => {
-            let out = kento.check_project(cfg, base_dir, ctx_overrides)
-            let rules = effective_lint_rules(cfg)
-            let diags = kento.run_lints(out.graph, out.resolved, rules)
+            let eff_cfg = if lenient_mode { kento.Config { strict: false, ..cfg.clone() } } else { cfg.clone() }
+            let out = kento.check_project(eff_cfg, base_dir, ctx_overrides)
+            let rules = effective_lint_rules(eff_cfg)
+            let diags: Vec<kento.Diagnostic> = []
+            for d in out.diagnostics { diags.push(d.clone()) }
+            for d in kento.run_lints(out.graph, out.resolved, rules) { diags.push(d.clone()) }
+            let errs: u64 = 0
+            let warns: u64 = 0
+            for d in diags {
+                if d.severity == .Error { errs += 1 } else { warns += 1 }
+            }
             if format_mode == "json" {
                 let _ = write_or_stdout(out_path, kento.render_diagnostics_json(diags.view_of(), out.resolved.len()))
+            } else if format_mode == "markdown" || format_mode == "md" {
+                let md = std.bytes.Bytes.new()
+                if diags.is_empty() {
+                    md.push_str("### Kento Lint Report\n\n- **Status:** CLEAN (0 findings)\n")
+                } else {
+                    md.push_str("### Kento Lint Report\n\n| Severity | Code | Message |\n| --- | --- | --- |\n")
+                    for d in diags {
+                        let sv = if d.severity == .Error { "error" } else { "warning" }
+                        md.push_str("| $sv | ${d.code} | ${d.message} |\n")
+                    }
+                }
+                let _ = write_or_stdout(out_path, md.to_str() ?? "")
             } else {
-                for d in diags { std.sys.Stdio.eprintln("warning[${d.code}]: ${d.message}") }
-                let _ = try { std.sys.Stdio.write_out("lint complete: ${std.text.show(diags.len())} findings\n")? } catch { std.sys.IoError { .. } => () }
+                for d in diags {
+                    let sv = if d.severity == .Error { "error" } else { "warning" }
+                    std.sys.Stdio.eprintln("$sv[${d.code}]: ${d.message}")
+                }
+                let _ = try { std.sys.Stdio.write_out("lint complete: ${std.text.show(diags.len())} findings (${std.text.show(errs)} errors, ${std.text.show(warns)} warnings)\n")? } catch { std.sys.IoError { .. } => () }
             }
-            0
+            if errs > 0 || (deny_warnings && warns > 0) { 1 } else { 0 }
         },
         "audit" => {
             let scan_dir = if !pos_args.is_empty() { pos_args[0].clone() } else { base_dir.clone() }

@@ -206,20 +206,27 @@ fn check_naming_segment(seg: str, style: str) -> bool {
             }
             true
         },
-        "snake_case" => {
+        "snake_case" | "snake-case" => {
             for i in 0..seg.len() {
                 let b = seg.byte(i)
                 if !((b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '_') { return false }
             }
             true
         },
-        "camelCase" => {
+        "camelCase" | "camel-case" => {
             if seg.is_empty() { return false }
             let b0 = seg.byte(0)
             if b0 >= 'A' && b0 <= 'Z' { return false }
             for i in 0..seg.len() {
                 let b = seg.byte(i)
                 if b == '-' || b == '_' || b == ' ' { return false }
+            }
+            true
+        },
+        "lowercase" => {
+            for i in 0..seg.len() {
+                let b = seg.byte(i)
+                if b >= 'A' && b <= 'Z' { return false }
             }
             true
         },
@@ -482,6 +489,41 @@ pub fn fnv1a_64(s: str) -> u64 {
     h
 }
 
+pub fn context_matches_filters(active: Map<str, str>, filters: [str]) -> bool {
+    if filters.is_empty() { return true }
+    for f in filters {
+        let trimmed = f.trim()
+        if trimmed.is_empty() { continue }
+        // Support comma-separated compound filter like "theme=dark,density=compact"
+        let parts = trimmed.split(",")
+        let all_parts_match = true
+        for p in parts {
+            let pt = p.trim()
+            if pt.is_empty() { continue }
+            let eq = try { pt.find("=")? } catch { NotFound => pt.len() }
+            if eq < pt.len() {
+                let ak_v: view str = pt[0..eq]
+                let av_v: view str = pt[eq + 1..pt.len()]
+                let ak = ak_v.to_owned().trim()
+                let av = av_v.to_owned().trim()
+                match active.get_view(ak) {
+                    .Some(cur) => if cur != av { all_parts_match = false },
+                    .None => all_parts_match = false,
+                }
+            } else {
+                // Bare context value matches if any active axis equals pt
+                let any_val = false
+                for k in active.keys_view() {
+                    if active.get_view(k) == .Some(pt) { any_val = true }
+                }
+                if !any_val { all_parts_match = false }
+            }
+        }
+        if all_parts_match { return true }
+    }
+    false
+}
+
 pub fn evaluate_contrast_assertions(
     resolved: Map<str, ResolvedToken>,
     assertions: [ContrastAssertion],
@@ -514,9 +556,34 @@ pub fn evaluate_contrast_assertions(
                 out.push(TestCaseResult { name: a.name.clone(), passed: false, detail: "backdrop '$over_path' is not a valid color" })
                 continue
             }
-            effective_bg = try { bg_raw.composite_over(backdrop)? } catch { ColorError { .. } => bg_raw.clone() }
+            if !backdrop.is_opaque() {
+                out.push(TestCaseResult {
+                    name: a.name.clone(),
+                    passed: false,
+                    detail: "backdrop 'over' token '$over_path' is translucent (alpha=${fmt_f64(backdrop.alpha)}); WCAG contrast requires an opaque base surface",
+                })
+                continue
+            }
+            effective_bg = try { bg_raw.composite_over(backdrop)? } catch {
+                ColorError { message } => {
+                    out.push(TestCaseResult { name: a.name.clone(), passed: false, detail: "failed to composite background over '$over_path': $message" })
+                    continue
+                },
+            }
+        } else if !bg_raw.is_opaque() {
+            out.push(TestCaseResult {
+                name: a.name.clone(),
+                passed: false,
+                detail: "background token '${a.background}' is translucent (alpha=${fmt_f64(bg_raw.alpha)}); specify 'over = \"<surface.token>\"' to composite it onto an opaque backdrop",
+            })
+            continue
         }
-        let ratio = try { fg.contrast_ratio_over(effective_bg)? } catch { ColorError { .. } => 0.0 }
+        let ratio = try { fg.contrast_ratio_over(effective_bg)? } catch {
+            ColorError { message } => {
+                out.push(TestCaseResult { name: a.name.clone(), passed: false, detail: "contrast error: $message" })
+                continue
+            },
+        }
         let passed = ratio >= a.min_ratio
         out.push(TestCaseResult {
             name: a.name.clone(),
@@ -1055,29 +1122,42 @@ pub fn resolve_virtual_document(
     strict: bool,
 ) -> CheckOutput {
     let active_contexts: Map<str, str> = Map.new()
+    let active_contexts: Map<str, str> = Map.new()
     let diagnostics: Vec<Diagnostic> = []
     let merged = std.json.object().finish()
     let loaded_files: u64 = 0
+    if !validate_resolver_header(doc, ctx_overrides, mut diagnostics) {
+        return CheckOutput { loaded_files: 0, active_contexts, graph: TokenGraph.new(), resolved: Map.new(), diagnostics }
+    }
     let sets_opt = doc.get_view("sets")
     let mods_opt = doc.get_view("modifiers")
 
-    if doc.get_view("resolutionOrder") is .Some(order_v) {
-        if order_v is .List { items } {
-            for i in 0..items.len() {
-                let item = items.get(i)
-                let .Some(ref_v) = item.get_view("$$ref") else { continue }
-                let .Some(ref_s) = ref_v.as_str_view() else { continue }
-                let sources_opt: Option<view std.json.Value> = .None
+    if doc.get_view("resolutionOrder") is .Some(.List { items }) {
+        for i in 0..items.len() {
+            let item = items.get(i)
+            let sources_opt: Option<view std.json.Value> = .None
+            if item.get_view("$$ref") is .Some(ref_v) {
+                let .Some(ref_s) = ref_v.as_str_view() else {
+                    diagnostics.push(Diagnostic { severity: .Error, code: "K301", message: "resolutionOrder $$ref must be a string" })
+                    continue
+                }
                 if ref_s.starts_with("#/sets/") {
                     let sn: view str = ref_s[7..ref_s.len()]
+                    let found = false
                     if sets_opt is .Some(so) {
-                        if so.get_view(sn.to_owned()) is .Some(sd) { sources_opt = sd.get_view("sources") }
+                        if so.get_view(sn.to_owned()) is .Some(sd) { sources_opt = sd.get_view("sources"); found = true }
+                    }
+                    if !found {
+                        diagnostics.push(Diagnostic { severity: .Error, code: "K302", message: "unresolved set reference '$ref_s'" })
+                        continue
                     }
                 } else if ref_s.starts_with("#/modifiers/") {
                     let mn_v: view str = ref_s[12..ref_s.len()]
                     let mn = mn_v.to_owned()
+                    let found = false
                     if mods_opt is .Some(mo) {
                         if mo.get_view(mn) is .Some(md) {
+                            found = true
                             let ctx_opt: Option<str> = match ctx_overrides.get_view(mn) {
                                 .Some(ov) => .Some(ov.to_owned()),
                                 .None => match md.get_view("default") { .Some(dv) => dv.as_str(), .None => .None },
@@ -1087,37 +1167,99 @@ pub fn resolve_virtual_document(
                                 continue
                             }
                             active_contexts.insert(mn.clone(), ctx_name.clone())
-                            if md.get_view("contexts") is .Some(co) { sources_opt = co.get_view(ctx_name) }
-                        }
-                    }
-                }
-                if sources_opt is .Some(src_list) {
-                    if src_list is .List { items: srcs } {
-                        for j in 0..srcs.len() {
-                            let src = srcs.get(j)
-                            if src.get_view("$$ref") is .Some(sref_v) {
-                                if sref_v.as_str_view() is .Some(sref) {
-                                    if !sref.starts_with("#") {
-                                        let full = join_vfs_path(base_dir, sref.to_owned())
-                                        match lookup_vfs_text(files, full) {
-                                            .Some(raw) => {
-                                                let parsed_layer = try { std.json.Value.parse(raw)? } catch {
-                                                    std.json.Bad { .. } => {
-                                                        diagnostics.push(Diagnostic { severity: .Error, code: "K001", message: "invalid JSON in '$full'", source: .Some(full) })
-                                                        continue
-                                                    },
-                                                }
-                                                loaded_files += 1
-                                                merged = deep_merge_json(move merged, parsed_layer)
-                                            },
-                                            .None => diagnostics.push(Diagnostic { severity: .Error, code: "K001", message: "missing virtual file '$full'", source: .Some(full) }),
-                                        }
-                                    }
+                            if md.get_view("contexts") is .Some(co) {
+                                match co.get_view(ctx_name) {
+                                    .Some(cs) => sources_opt = .Some(cs),
+                                    .None => {
+                                        diagnostics.push(Diagnostic { severity: .Error, code: "K305", message: "unknown context '$ctx_name' for modifier '$mn'" })
+                                        continue
+                                    },
                                 }
-                            } else if src.is_object() {
-                                merged = deep_merge_json(move merged, src)
+                            } else {
+                                diagnostics.push(Diagnostic { severity: .Error, code: "K301", message: "modifier '$mn' is missing 'contexts'" })
+                                continue
                             }
                         }
+                    }
+                    if !found {
+                        diagnostics.push(Diagnostic { severity: .Error, code: "K302", message: "unresolved modifier reference '$ref_s'" })
+                        continue
+                    }
+                } else {
+                    diagnostics.push(Diagnostic { severity: .Error, code: "K301", message: "invalid resolutionOrder $$ref '$ref_s'" })
+                    continue
+                }
+            } else if item.get_view("type") is .Some(tv) {
+                if tv.as_str_view() == .Some("set") {
+                    sources_opt = item.get_view("sources")
+                } else if tv.as_str_view() == .Some("modifier") {
+                    let mn = match item.get_view("name") { .Some(nv) => nv.as_str() ?? "modifier", .None => "modifier" }
+                    let ctx_opt: Option<str> = match ctx_overrides.get_view(mn) {
+                        .Some(ov) => .Some(ov.to_owned()),
+                        .None => match item.get_view("default") { .Some(dv) => dv.as_str(), .None => .None },
+                    }
+                    let .Some(ctx_name) = ctx_opt else {
+                        diagnostics.push(Diagnostic { severity: .Error, code: "K304", message: "inline modifier '$mn' requires an input context" })
+                        continue
+                    }
+                    active_contexts.insert(mn.clone(), ctx_name.clone())
+                    if item.get_view("contexts") is .Some(co) {
+                        match co.get_view(ctx_name) {
+                            .Some(cs) => sources_opt = .Some(cs),
+                            .None => {
+                                diagnostics.push(Diagnostic { severity: .Error, code: "K305", message: "unknown context '$ctx_name' for modifier '$mn'" })
+                                continue
+                            },
+                        }
+                    }
+                } else {
+                    diagnostics.push(Diagnostic { severity: .Error, code: "K301", message: "unknown inline resolutionOrder item type" })
+                    continue
+                }
+            } else {
+                diagnostics.push(Diagnostic { severity: .Error, code: "K301", message: "invalid resolutionOrder entry" })
+                continue
+            }
+
+            if sources_opt is .Some(.List { items: srcs }) {
+                for j in 0..srcs.len() {
+                    let src = srcs.get(j)
+                    if src.get_view("$$ref") is .Some(sref_v) {
+                        let .Some(sref_view) = sref_v.as_str_view() else {
+                            diagnostics.push(Diagnostic { severity: .Error, code: "K301", message: "source $$ref must be a string" })
+                            continue
+                        }
+                        let sref = sref_view.to_owned()
+                        if sref.starts_with("#") {
+                            let seen_refs: Set<str> = Set.new()
+                            merged = apply_internal_source_ref(doc, sref, move merged, mut seen_refs, mut diagnostics)
+                        } else {
+                            let split = split_ref_fragment(sref)
+                            let full = join_vfs_path(base_dir, split.0)
+                            match lookup_vfs_text(files, full.clone()) {
+                                .Some(raw) => {
+                                    let parsed_layer = try { std.json.Value.parse(raw)? } catch {
+                                        std.json.Bad { .. } => {
+                                            diagnostics.push(Diagnostic { severity: .Error, code: "K001", message: "invalid JSON in '$full'", source: .Some(full) })
+                                            continue
+                                        },
+                                    }
+                                    loaded_files += 1
+                                    match split.1 {
+                                        .Some(frag) => match resolve_json_pointer(parsed_layer, frag.clone()) {
+                                            .Some(sub) => merged = deep_merge_json(move merged, sub),
+                                            .None => diagnostics.push(Diagnostic { severity: .Error, code: "K302", message: "unresolved JSON fragment '$frag' in '$full'", source: .Some(full) }),
+                                        },
+                                        .None => merged = deep_merge_json(move merged, parsed_layer),
+                                    }
+                                },
+                                .None => diagnostics.push(Diagnostic { severity: .Error, code: "K001", message: "missing virtual file '$full'", source: .Some(full) }),
+                            }
+                        }
+                    } else if src.is_object() {
+                        merged = deep_merge_json(move merged, src)
+                    } else {
+                        diagnostics.push(Diagnostic { severity: .Error, code: "K301", message: "invalid source entry in resolver" })
                     }
                 }
             }

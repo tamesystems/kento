@@ -5,6 +5,28 @@ pub struct ParseOutput {
     pub diagnostics: Vec<Diagnostic>,
 }
 
+fn validate_rfc6901_pointer(ptr: str) -> Result<(), str> {
+    if !ptr.starts_with("#/") {
+        return .Err("invalid $$ref pointer '$ptr': must start with '#/'")
+    }
+    let i: u64 = 2
+    while i < ptr.len() {
+        if ptr.byte(i) == '~' {
+            if i + 1 >= ptr.len() {
+                return .Err("invalid RFC 6901 escape in pointer '$ptr': trailing '~'")
+            }
+            let nx = ptr.byte(i + 1)
+            if nx != '0' && nx != '1' {
+                return .Err("invalid RFC 6901 escape in pointer '$ptr': '~' must be followed by '0' or '1'")
+            }
+            i += 2
+        } else {
+            i += 1
+        }
+    }
+    .Ok(())
+}
+
 /// Checks if a JSON value is a single DTCG token reference (`"{a.b}"` or `{"$ref": "#/a/b"}`).
 pub fn parse_inline_ref(val: std.json.Value) -> Option<Result<str, str>> {
     if val.as_str_view() is .Some(s) {
@@ -16,10 +38,13 @@ pub fn parse_inline_ref(val: std.json.Value) -> Option<Result<str, str>> {
     if val is .Object { keys, values } {
         if keys.len() == 1 && values.len() == 1 && keys.get(0) == "$$ref" {
             if values.get(0).as_str_view() is .Some(ref_str) {
-                if ref_str.starts_with("#/") {
-                    return .Some(token_path_from_json_pointer(ref_str.to_owned()))
+                let rs = ref_str.to_owned()
+                if validate_rfc6901_pointer(rs) is .Err(e) {
+                    return .Some(.Err(e))
                 }
+                return .Some(token_path_from_json_pointer(rs))
             }
+            return .Some(.Err("invalid $$ref value: expected JSON Pointer string"))
         }
     }
     .None
@@ -32,17 +57,18 @@ pub fn parse_property_ref(val: std.json.Value) -> Option<(str, str)> {
             return .None
         }
         let .Some(ref_str) = values.get(0).as_str_view() else { return .None }
-        if !ref_str.starts_with("#/") {
+        let rs = ref_str.to_owned()
+        if validate_rfc6901_pointer(rs) is .Err(_) {
             return .None
         }
         let needle = "/$$value/"
-        let pos = try { ref_str.find(needle)? } catch { NotFound => return .None }
+        let pos = try { rs.find(needle)? } catch { NotFound => return .None }
         if pos <= 2 {
             return .None
         }
-        let tok_ptr: view str = ref_str[0..pos]
+        let tok_ptr: view str = rs[0..pos]
         let prop_start = pos + needle.len() - 1
-        let prop_ptr: view str = ref_str[prop_start..ref_str.len()]
+        let prop_ptr: view str = rs[prop_start..rs.len()]
         if token_path_from_json_pointer(tok_ptr.to_owned()) is .Ok(tp) {
             return .Some((tp, prop_ptr.to_owned()))
         }
@@ -155,30 +181,109 @@ pub fn resolve_json_pointer(doc: std.json.Value, pointer: str) -> Option<std.jso
     .Some(cur)
 }
 
-/// Expands group-level `$extends` references up to a bounded number of passes.
-pub fn expand_extends(root: std.json.Value, source: Option<str>, mut diagnostics: Vec<Diagnostic>) -> std.json.Value {
+fn extends_target_to_segments(target_ref: str) -> Result<Vec<str>, str> {
+    if target_ref.starts_with("{") && target_ref.ends_with("}") && target_ref.len() > 2 {
+        let inner_v: view str = target_ref[1..target_ref.len() - 1]
+        let inner = inner_v.to_owned()
+        let parts = inner.split(".")
+        let out: Vec<str> = []
+        for p in parts {
+            if p.is_empty() { return .Err("empty segment in $$extends target '$target_ref'") }
+            out.push(p.clone())
+        }
+        return .Ok(out)
+    }
+    if target_ref.starts_with("#/") {
+        if validate_rfc6901_pointer(target_ref) is .Err(e) { return .Err(e) }
+        let rest_v: view str = target_ref[2..target_ref.len()]
+        let parts = rest_v.to_owned().split("/")
+        let out: Vec<str> = []
+        for p in parts {
+            let unesc = p.replace("~1", "/").replace("~0", "~")
+            if unesc.is_empty() { return .Err("empty segment in $$extends pointer '$target_ref'") }
+            out.push(unesc)
+        }
+        return .Ok(out)
+    }
+    .Err("invalid $$extends reference '$target_ref' (expected '{group.path}' or '#/group/path')")
+}
+
+fn segs_to_key(segs: [str]) -> str {
+    let b = std.bytes.Bytes.new()
+    for i in 0..segs.len() {
+        if i > 0 { b.push_byte('/') }
+        b.push_str(segs[i].replace("~", "~0").replace("/", "~1"))
+    }
+    b.to_str() ?? ""
+}
+
+fn effective_ancestor_type(root: std.json.Value, segs: [str]) -> Option<std.json.Value> {
     let cur = root.clone()
-    for _step in 0..64 {
-        let changed = false
-        let next = expand_extends_node(cur, cur, source, mut diagnostics, mut changed)
-        cur = next
-        if !changed {
+    let found: Option<std.json.Value> = .None
+    if cur.get_view("$$type") is .Some(t) { found = .Some(t.to_owned()) }
+    for seg in segs {
+        if cur.get_view(seg) is .Some(next) {
+            cur = next.to_owned()
+            if cur.get_view("$$type") is .Some(t) { found = .Some(t.to_owned()) }
+        } else {
             break
         }
     }
-    cur
+    found
 }
 
-fn expand_extends_node(
+fn lookup_by_segs(root: std.json.Value, segs: [str]) -> Option<std.json.Value> {
+    let cur = root.clone()
+    for seg in segs {
+        let .Some(next) = cur.get_view(seg) else { return .None }
+        cur = next.to_owned()
+    }
+    .Some(cur)
+}
+
+fn inject_type_if_missing(move obj: std.json.Value, ty_val: std.json.Value) -> std.json.Value {
+    if !obj.is_object() || obj.get_view("$$type").is_some() { return obj }
+    let .Object { keys, values } = move obj else { return std.json.object().finish() }
+    let out_k: buf<str> = std.buf.new()
+    let out_v: buf<std.json.Value> = std.buf.new()
+    std.buf.push(mut out_k, "$$type")
+    std.buf.push(mut out_v, ty_val.clone())
+    let n = std.num.min<u64>(keys.len(), values.len())
+    for i in 0..n {
+        std.buf.push(mut out_k, keys.get(i).clone())
+        std.buf.push(mut out_v, values.get(i).clone())
+    }
+    std.json.Value.Object { keys: out_k, values: out_v }
+}
+
+/// Recursively expands group-level `$extends` references with cycle detection,
+/// target validation, and inherited ancestor `$type` propagation.
+pub fn expand_extends(root: std.json.Value, source: Option<str>, mut diagnostics: Vec<Diagnostic>) -> std.json.Value {
+    let visiting: Set<str> = Set.new()
+    let cache: Map<str, std.json.Value> = Map.new()
+    let empty_segs: Vec<str> = []
+    expand_extends_at(root, root, empty_segs, source, mut visiting, mut cache, mut diagnostics)
+}
+
+fn expand_extends_at(
     root: std.json.Value,
     node: std.json.Value,
+    path_segs: Vec<str>,
     source: Option<str>,
+    mut visiting: Set<str>,
+    mut cache: Map<str, std.json.Value>,
     mut diagnostics: Vec<Diagnostic>,
-    mut changed: bool,
 ) -> std.json.Value {
     let .Object { keys, values } = node else { return node.clone() }
     if node.get_view("$$value").is_some() {
         return node.clone()
+    }
+
+    let cur_key = segs_to_key(path_segs.view_of())
+    if !cur_key.is_empty() {
+        if cache.get_view(cur_key) is .Some(cached) {
+            return cached.to_owned()
+        }
     }
 
     let n = std.num.min<u64>(keys.len(), values.len())
@@ -192,44 +297,116 @@ fn expand_extends_node(
         if k == "$$extends" {
             if v.as_str_view() is .Some(s) {
                 ext_target = .Some(s.to_owned())
+            } else {
+                diagnostics.push(Diagnostic {
+                    severity: .Error,
+                    code: "K006",
+                    message: "invalid $$extends value at '$cur_key': expected string reference",
+                    source: source.clone(),
+                })
             }
         } else {
-            let child = expand_extends_node(root, v, source, mut diagnostics, mut changed)
             std.buf.push(mut out_keys, k.clone())
-            std.buf.push(mut out_vals, move child)
+            std.buf.push(mut out_vals, v.clone())
         }
     }
 
-    let self_obj = std.json.Value.Object { keys: out_keys, values: out_vals }
-    let .Some(target_ref) = ext_target else { return self_obj }
+    let base_merged = std.json.Value.Object { keys: out_keys, values: out_vals }
+    let self_has_type = base_merged.get_view("$$type").is_some()
 
-    changed = true
-    let ptr = if target_ref.starts_with("{") && target_ref.ends_with("}") && target_ref.len() > 2 {
-        let inner_v: view str = target_ref[1..target_ref.len() - 1]
-        let inner = inner_v.to_owned()
-        let parts = inner.split(".")
-        let b = std.bytes.Bytes.new()
-        b.push_str("#")
-        for p in parts {
-            b.push_byte('/')
-            b.push_str(p.replace("~", "~0").replace("/", "~1"))
+    let merged_obj = if ext_target is .Some(target_ref) {
+        if !cur_key.is_empty() {
+            let _ = visiting.insert(cur_key.clone())
         }
-        b.to_str() ?? ""
+        let result_obj = match extends_target_to_segments(target_ref) {
+            .Err(msg) => {
+                diagnostics.push(Diagnostic {
+                    severity: .Error,
+                    code: "K006",
+                    message: msg,
+                    source: source.clone(),
+                })
+                base_merged
+            },
+            .Ok(t_segs) => {
+                let t_key = segs_to_key(t_segs.view_of())
+                if visiting.contains(t_key) || t_key == cur_key {
+                    diagnostics.push(Diagnostic {
+                        severity: .Error,
+                        code: "K007",
+                        message: "circular $$extends inheritance cycle involving '$target_ref'",
+                        source: source.clone(),
+                    })
+                    base_merged
+                } else {
+                    match lookup_by_segs(root, t_segs.view_of()) {
+                        .None => {
+                            diagnostics.push(Diagnostic {
+                                severity: .Error,
+                                code: "K006",
+                                message: "unresolved $$extends target '$target_ref'",
+                                source: source.clone(),
+                            })
+                            base_merged
+                        },
+                        .Some(raw_target) => {
+                            if !raw_target.is_object() || raw_target.get_view("$$value").is_some() {
+                                diagnostics.push(Diagnostic {
+                                    severity: .Error,
+                                    code: "K006",
+                                    message: "$$extends target '$target_ref' must reference a group, not a token",
+                                    source: source.clone(),
+                                })
+                                base_merged
+                            } else {
+                                let expanded_target = expand_extends_at(root, raw_target, t_segs.clone(), source, mut visiting, mut cache, mut diagnostics)
+                                let with_type = if !self_has_type && expanded_target.get_view("$$type").is_none() {
+                                    match effective_ancestor_type(root, t_segs.view_of()) {
+                                        .Some(at) => inject_type_if_missing(move expanded_target, at),
+                                        .None => expanded_target,
+                                    }
+                                } else {
+                                    expanded_target
+                                }
+                                deep_merge_json(move with_type, base_merged)
+                            }
+                        },
+                    }
+                }
+            },
+        }
+        if !cur_key.is_empty() {
+            let _ = visiting.remove(cur_key)
+        }
+        result_obj
     } else {
-        target_ref.clone()
+        base_merged
     }
 
-    let .Some(base_val) = resolve_json_pointer(root, ptr) else {
-        diagnostics.push(Diagnostic {
-            severity: .Error,
-            code: "K106",
-            message: "unresolved $$extends target '$target_ref'",
-            source: source.clone(),
-        })
-        return self_obj
+    // Recursively expand child groups inside the merged result
+    let .Object { keys: mkeys, values: mvals } = move merged_obj else { return std.json.object().finish() }
+    let mn = std.num.min<u64>(mkeys.len(), mvals.len())
+    let final_k: buf<str> = std.buf.new()
+    let final_v: buf<std.json.Value> = std.buf.new()
+    for i in 0..mn {
+        let ck = mkeys.get(i)
+        let cv = mvals.get(i)
+        if !ck.starts_with("$$") && cv.is_object() && cv.get_view("$$value").is_none() {
+            let child_segs = path_segs.clone()
+            child_segs.push(ck.clone())
+            let exp_child = expand_extends_at(root, cv, child_segs, source, mut visiting, mut cache, mut diagnostics)
+            std.buf.push(mut final_k, ck.clone())
+            std.buf.push(mut final_v, move exp_child)
+        } else {
+            std.buf.push(mut final_k, ck.clone())
+            std.buf.push(mut final_v, cv.clone())
+        }
     }
-
-    deep_merge_json(move base_val, self_obj)
+    let final_obj = std.json.Value.Object { keys: final_k, values: final_v }
+    if !cur_key.is_empty() {
+        cache.insert(cur_key, final_obj.clone())
+    }
+    final_obj
 }
 
 /// Parses a single DTCG 2025.10 JSON string into a TokenGraph + diagnostics.
@@ -668,20 +845,24 @@ fn parse_token(
         },
     }
     let .Some(val_view) = obj.get_view("$$value") else { return }
-    let value = match parse_inline_ref(val_view) {
-        .Some(.Ok(target)) => TokenValue.Alias { target },
-        .Some(.Err(msg)) => {
-            diagnostics.push(Diagnostic {
-                severity: .Error,
-                code: "K101",
-                message: msg,
-                token_path: .Some(path.clone()),
-                source: source.clone(),
-                span: tok_span,
-            })
-            TokenValue.Raw { value: val_view.to_owned() }
-        },
-        .None => TokenValue.Raw { value: val_view.to_owned() },
+    let value = if parse_property_ref(val_view).is_some() {
+        TokenValue.Raw { value: val_view.to_owned() }
+    } else {
+        match parse_inline_ref(val_view) {
+            .Some(.Ok(target)) => TokenValue.Alias { target },
+            .Some(.Err(msg)) => {
+                diagnostics.push(Diagnostic {
+                    severity: .Error,
+                    code: "K101",
+                    message: msg,
+                    token_path: .Some(path.clone()),
+                    source: source.clone(),
+                    span: tok_span,
+                })
+                TokenValue.Raw { value: val_view.to_owned() }
+            },
+            .None => TokenValue.Raw { value: val_view.to_owned() },
+        }
     }
     let description: Option<str> = match obj.get_view("$$description") {
         .Some(v) => v.as_str(),
