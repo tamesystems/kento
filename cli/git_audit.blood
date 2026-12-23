@@ -33,15 +33,26 @@ pub fn read_git_file_at_rev(start_dir: str, rev: str, rel_path: str) -> Result<s
 }
 
 pub struct AuditFinding {
+    pub rule: str = "raw-color",
     pub file: str,
     pub line: u64,
+    pub column: u64 = 1,
     pub raw_value: str,
     pub suggestion: Option<str> = .None,
+    pub fingerprint: str = "",
+}
+
+pub struct AuditReport {
+    pub findings: Vec<AuditFinding>,
+    pub files_scanned: u64 = 0,
+    pub suppressed_by_baseline: u64 = 0,
+    pub unused_tokens: Vec<str> = [],
 }
 
 fn is_auditable_ext(path: str) -> bool {
     path.ends_with(".css") || path.ends_with(".scss") || path.ends_with(".ts")
         || path.ends_with(".tsx") || path.ends_with(".js") || path.ends_with(".jsx")
+        || path.ends_with(".vue") || path.ends_with(".svelte")
         || path.ends_with(".swift") || path.ends_with(".kt") || path.ends_with(".dart")
 }
 
@@ -54,30 +65,187 @@ fn lower_ascii(s: str) -> str {
     out.to_str() ?? s.clone()
 }
 
-/// Scans a source directory using `.gitignore`-aware `pkg/walk` + SIMD `pkg/regex`.
+fn strip_line_comments(line: str, mut in_block_comment: bool) -> str {
+    let out = std.bytes.Bytes.with_capacity(line.len())
+    let i: u64 = 0
+    let n = line.len()
+    while i < n {
+        if in_block_comment {
+            if i + 1 < n && line.byte(i) == '*' && line.byte(i + 1) == '/' {
+                in_block_comment = false
+                out.push_byte(' ')
+                out.push_byte(' ')
+                i += 2
+            } else {
+                out.push_byte(' ')
+                i += 1
+            }
+        } else {
+            if i + 1 < n && line.byte(i) == '/' && line.byte(i + 1) == '*' {
+                in_block_comment = true
+                out.push_byte(' ')
+                out.push_byte(' ')
+                i += 2
+            } else if i + 1 < n && line.byte(i) == '/' && line.byte(i + 1) == '/' {
+                // Make sure it's not inside `https://` or `http://`
+                if i == 0 || line.byte(i - 1) != ':' {
+                    break
+                }
+                out.push_byte(line.byte(i))
+                i += 1
+            } else {
+                out.push_byte(line.byte(i))
+                i += 1
+            }
+        }
+    }
+    out.to_str() ?? ""
+}
+
+fn oklab_distance(a: (f64, f64, f64), b: (f64, f64, f64)) -> f64 {
+    let dl = a.0 - b.0
+    let da = a.1 - b.1
+    let db = a.2 - b.2
+    std.f64.sqrt(dl * dl + da * da + db * db)
+}
+
+fn find_closest_color_token(
+    raw_color: str,
+    palette: [(str, (f64, f64, f64), f64)],
+    max_dist: f64,
+) -> Option<str> {
+    let .Some(cjson) = kento.parse_css_color_to_json(raw_color) else { return .None }
+    let .Ok(cv) = kento.parse_color_value(cjson) else { return .None }
+    let rgb: (f64, f64, f64) = try { cv.to_srgb_gamut_mapped()? } catch { kento.ColorError { .. } => return .None }
+    let lab = kento.srgb_to_oklab_pub(rgb.0, rgb.1, rgb.2)
+    let best_path: Option<str> = .None
+    let best_d = max_dist + 0.0001
+    for entry in palette {
+        let d = oklab_distance(lab, entry.1) + std.f64.abs(cv.alpha - entry.2) * 0.5
+        if d < best_d {
+            best_d = d
+            best_path = .Some(entry.0.clone())
+        }
+    }
+    best_path
+}
+
+fn find_closest_f64_token(val: f64, items: [(str, f64)]) -> Option<str> {
+    let best: Option<str> = .None
+    let best_d = 1.0e9
+    for it in items {
+        let d = std.f64.abs(val - it.1)
+        if d < best_d {
+            best_d = d
+            best = .Some(it.0.clone())
+        }
+    }
+    best
+}
+
 pub fn audit_directory(
     root_dir: str,
     resolved: Map<str, kento.ResolvedToken>,
 ) -> Vec<AuditFinding> needs { std.sys.Fs } {
+    let default_cfg = kento.Config { project: kento.ProjectConfig { name: "audit" }, targets: [] }
+    audit_project_dir(root_dir, default_cfg, resolved, Set.new()).findings
+}
+
+/// Full codebase audit scanner using `.gitignore`-aware `pkg/walk`, OKLab perceptual matching,
+/// comment/ignore directives, generated-output exclusion, allowlists, baseline suppression, and unused-token tracking.
+pub fn audit_project_dir(
+    root_dir: str,
+    cfg: kento.Config,
+    resolved: Map<str, kento.ResolvedToken>,
+    baseline_set: Set<str>,
+) -> AuditReport needs { std.sys.Fs } {
     let findings: Vec<AuditFinding> = []
-    let hex_to_token: Map<str, str> = Map.new()
-    for path in resolved.keys_view() {
-        if resolved.get_view(path) is .Some(tok) {
-            if tok.typed is .Some(.Color { v }) {
-                let hx = try { v.to_hex()? } catch { kento.ColorError { .. } => "" }
-                if !hx.is_empty() {
-                    let lower = lower_ascii(hx)
-                    if !hex_to_token.contains(lower) {
-                        hex_to_token.insert(lower, path.clone())
-                    }
+    let css_target = kento.TargetConfig { name: "css", plugin: "css", output: "tokens.css" }
+    for t in cfg.targets {
+        if t.plugin == "css" || t.plugin == "tailwind" || t.plugin == "lit" {
+            css_target = t.clone()
+            break
+        }
+    }
+    let eff_rem = if cfg.audit.rem_base > 0.0 && cfg.audit.rem_base != 16.0 { cfg.audit.rem_base } else { css_target.rem_base }
+    let max_dist = if cfg.audit.max_color_distance > 0.0 { cfg.audit.max_color_distance } else { 0.08 }
+
+    // Build lookup tables for OKLab colors, font sizes, z-indices, and CSS vars
+    let color_palette: Vec<(str, (f64, f64, f64), f64)> = []
+    let fs_tokens: Vec<(str, f64)> = []
+    let z_tokens: Vec<(str, f64)> = []
+    let css_var_map: Map<str, (str, bool)> = Map.new()
+    let used_tokens: Set<str> = Set.new()
+
+    let sorted_paths: Vec<str> = []
+    for p in resolved.keys_view() { sorted_paths.push(p.clone()) }
+    sorted_paths.sort()
+    for path in sorted_paths {
+        let .Some(tok) = resolved.get_view(path) else { continue }
+        let tok_own = tok.to_owned()
+        let cvar = kento.to_css_var_for_target(path, css_target)
+        css_var_map.insert(cvar, (path.clone(), tok_own.deprecated.is_some()))
+        match tok_own.typed {
+            .Some(.Color { v }) => {
+                let rgb: (f64, f64, f64) = try { v.to_srgb_gamut_mapped()? } catch { kento.ColorError { .. } => (0.0, 0.0, 0.0) }
+                let lab = kento.srgb_to_oklab_pub(rgb.0, rgb.1, rgb.2)
+                color_palette.push((path.clone(), lab, v.alpha))
+            },
+            .Some(.Dimension { v }) => {
+                let role = kento.classify_token_role(tok_own, resolved).0
+                if role == .FontSize {
+                    let px = match v.unit { .Px => v.value, .Rem => v.value * eff_rem }
+                    fs_tokens.push((path.clone(), px))
                 }
-            }
+            },
+            .Some(.Number { v }) => {
+                let role = kento.classify_token_role(tok_own, resolved).0
+                if role == .ZIndex {
+                    z_tokens.push((path.clone(), v))
+                }
+            },
+            _ => {},
         }
     }
 
-    let hex_re = try { regex.Matcher.compile("#[0-9a-fA-F]{6}", regex.CompileOptions {})? } catch {
-        regex.Refused { .. } => return findings,
+    let allow_colors: Set<str> = Set.new()
+    for ac in cfg.audit.allow_colors { allow_colors.insert(lower_ascii(ac.trim())) }
+    let allow_fs: Set<str> = Set.new()
+    for af in cfg.audit.allow_font_sizes { allow_fs.insert(lower_ascii(af.trim())) }
+    let allow_z: Set<i64> = Set.new()
+    for az in cfg.audit.allow_z_index { allow_z.insert(az) }
+
+    let generated_outs: Set<str> = Set.new()
+    for t in cfg.targets {
+        generated_outs.insert(t.output.replace("\\", "/"))
     }
+    let prefix_norm: Option<str> = match cfg.audit.css_var_prefix {
+        .Some(p) => .Some("--${p.trim()}-"),
+        .None => match css_target.prefix {
+            .Some(p) => .Some("--${p.trim()}-"),
+            .None => .None,
+        },
+    }
+
+    let color_re = try { regex.Matcher.compile("(#[0-9a-fA-F]{8}\\b|#[0-9a-fA-F]{6}\\b|#[0-9a-fA-F]{3}\\b|(?:rgba?|hsla?|oklch|oklab)\\([^)]+\\))", regex.CompileOptions {})? } catch {
+        regex.Refused { .. } => return AuditReport { findings },
+    }
+    let var_re = try { regex.Matcher.compile("var\\(\\s*(--[a-zA-Z0-9_-]+)", regex.CompileOptions {})? } catch {
+        regex.Refused { .. } => return AuditReport { findings },
+    }
+    let fs_css_re = try { regex.Matcher.compile("font-size\\s*:\\s*([0-9]+(?:\\.[0-9]+)?(?:px|rem))", regex.CompileOptions {})? } catch {
+        regex.Refused { .. } => return AuditReport { findings },
+    }
+    let fs_js_re = try { regex.Matcher.compile("fontSize\\s*:\\s*([0-9]+(?:\\.[0-9]+)?)", regex.CompileOptions {})? } catch {
+        regex.Refused { .. } => return AuditReport { findings },
+    }
+    let z_css_re = try { regex.Matcher.compile("z-index\\s*:\\s*(-?[0-9]+)", regex.CompileOptions {})? } catch {
+        regex.Refused { .. } => return AuditReport { findings },
+    }
+    let z_js_re = try { regex.Matcher.compile("zIndex\\s*:\\s*(-?[0-9]+)", regex.CompileOptions {})? } catch {
+        regex.Refused { .. } => return AuditReport { findings },
+    }
+
     let opts = walk.Options {
         roots: [root_dir.clone()],
         hidden: false,
@@ -89,77 +257,266 @@ pub fn audit_directory(
     }
     let w = walk.Walk.new(opts)
     let spans: buf<regex.Span> = std.buf.new()
+    let files_scanned: u64 = 0
+    let suppressed: u64 = 0
+
     loop {
         let .Some(entry) = w.next() else { break }
         if entry.kind != .File { continue }
         if !is_auditable_ext(entry.path) { continue }
+        let rel_norm = entry.rel.replace("\\", "/")
+        if rel_norm.contains("node_modules/") || rel_norm.starts_with("dist/") || rel_norm.contains("/dist/") || rel_norm.starts_with("target/") || rel_norm.contains("/target/") { continue }
+        if generated_outs.contains(rel_norm) { continue }
         let text = try { std.sys.Fs.read_text(entry.path)? } catch {
             std.sys.IoError { .. } => continue,
             std.Malformed { .. } => continue,
         }
+        files_scanned += 1
         let lines = text.lines()
+        let in_block = false
+        let ignore_next = false
+
         for li in 0..lines.len() {
-            let line = lines[li]
-            let lbytes = std.bytes.of_str(line)
+            let orig_line = lines[li]
+            let ignore_this = ignore_next || orig_line.contains("kento-audit-ignore")
+            ignore_next = orig_line.contains("kento-audit-ignore-next-line")
+            let code_line = strip_line_comments(orig_line, mut in_block)
+            if ignore_this || code_line.trim().is_empty() { continue }
+            let ln = li + 1
+
+            // 1. CSS var references (used tracking + deprecated/unknown detection)
+            let vcaps = var_re.captures_all(code_line)
+            for vc in vcaps {
+                let .Some(vname) = vc.text(code_line, 1) else { continue }
+                match css_var_map.get_view(vname) {
+                    .Some(entry_v) => {
+                        used_tokens.insert(entry_v.0.clone())
+                        if entry_v.1 {
+                            let fp = "$rel_norm:${std.text.show(ln)}:dep:$vname"
+                            if baseline_set.contains(fp) { suppressed += 1 }
+                            else {
+                                findings.push(AuditFinding {
+                                    rule: "deprecated-css-var",
+                                    file: rel_norm.clone(),
+                                    line: ln,
+                                    column: 1,
+                                    raw_value: vname.clone(),
+                                    suggestion: .Some(entry_v.0.clone()),
+                                    fingerprint: fp,
+                                })
+                            }
+                        }
+                    },
+                    .None => {
+                        if prefix_norm is .Some(pn) {
+                            if vname.starts_with(pn) {
+                                let fp = "$rel_norm:${std.text.show(ln)}:var:$vname"
+                                if baseline_set.contains(fp) { suppressed += 1 }
+                                else {
+                                    findings.push(AuditFinding {
+                                        rule: "unknown-css-var",
+                                        file: rel_norm.clone(),
+                                        line: ln,
+                                        column: 1,
+                                        raw_value: vname.clone(),
+                                        suggestion: .None,
+                                        fingerprint: fp,
+                                    })
+                                }
+                            }
+                        }
+                    },
+                }
+            }
+
+            // 2. Raw colors (hex + rgb/rgba/hsl/hsla/oklch/oklab)
+            let lbytes = std.bytes.of_str(code_line)
             std.buf.clear(mut spans)
-            hex_re.find_all_bytes_into(lbytes.view_of(), mut spans)
+            color_re.find_all_bytes_into(lbytes.view_of(), mut spans)
             for si in 0..spans.len() {
                 let sp = spans.get(si)
-                if sp.hi <= line.len() {
-                    let found_v: view str = line[sp.lo..sp.hi]
+                if sp.hi <= code_line.len() {
+                    let found_v: view str = code_line[sp.lo..sp.hi]
                     let raw = found_v.to_owned()
                     let lower = lower_ascii(raw)
-                    let sug: Option<str> = match hex_to_token.get_view(lower) {
-                        .Some(tp) => .Some(tp.to_owned()),
-                        .None => .None,
+                    if allow_colors.contains(lower) { continue }
+                    let sug = find_closest_color_token(raw, color_palette.view_of(), max_dist)
+                    let fp = "$rel_norm:${std.text.show(ln)}:color:$lower"
+                    if baseline_set.contains(fp) { suppressed += 1 }
+                    else {
+                        findings.push(AuditFinding {
+                            rule: "raw-color",
+                            file: rel_norm.clone(),
+                            line: ln,
+                            column: sp.lo + 1,
+                            raw_value: raw,
+                            suggestion: sug,
+                            fingerprint: fp,
+                        })
                     }
+                }
+            }
+
+            // 3. Raw font sizes (CSS `font-size: 16px` & JS `fontSize: 16`)
+            for fc in fs_css_re.captures_all(code_line) {
+                let .Some(raw_fs) = fc.text(code_line, 1) else { continue }
+                let low = lower_ascii(raw_fs)
+                if allow_fs.contains(low) { continue }
+                let px_val = if low.ends_with("rem") {
+                    let nv: view str = low[0..low.len() - 3]
+                    (try { std.num.parse_f64(nv.to_owned())? } catch { std.Malformed { .. } => 0.0 }) * eff_rem
+                } else if low.ends_with("px") {
+                    let nv: view str = low[0..low.len() - 2]
+                    try { std.num.parse_f64(nv.to_owned())? } catch { std.Malformed { .. } => 0.0 }
+                } else { 0.0 }
+                let sug = find_closest_f64_token(px_val, fs_tokens.view_of())
+                let fp = "$rel_norm:${std.text.show(ln)}:fs:$low"
+                if baseline_set.contains(fp) { suppressed += 1 }
+                else {
                     findings.push(AuditFinding {
-                        file: entry.rel.clone(),
-                        line: li + 1,
-                        raw_value: raw,
+                        rule: "raw-font-size",
+                        file: rel_norm.clone(),
+                        line: ln,
+                        column: 1,
+                        raw_value: raw_fs,
                         suggestion: sug,
+                        fingerprint: fp,
+                    })
+                }
+            }
+            for fc in fs_js_re.captures_all(code_line) {
+                let .Some(raw_fs) = fc.text(code_line, 1) else { continue }
+                if allow_fs.contains(raw_fs) || allow_fs.contains("${raw_fs}px") { continue }
+                let px_val = try { std.num.parse_f64(raw_fs)? } catch { std.Malformed { .. } => 0.0 }
+                let sug = find_closest_f64_token(px_val, fs_tokens.view_of())
+                let fp = "$rel_norm:${std.text.show(ln)}:fs:$raw_fs"
+                if baseline_set.contains(fp) { suppressed += 1 }
+                else {
+                    findings.push(AuditFinding {
+                        rule: "raw-font-size",
+                        file: rel_norm.clone(),
+                        line: ln,
+                        column: 1,
+                        raw_value: raw_fs,
+                        suggestion: sug,
+                        fingerprint: fp,
+                    })
+                }
+            }
+
+            // 4. Raw z-index (CSS `z-index: 50` & JS `zIndex: 50`)
+            for zc in z_css_re.captures_all(code_line) {
+                let .Some(raw_z) = zc.text(code_line, 1) else { continue }
+                let zv = try { std.num.parse_i64(raw_z)? } catch { std.Malformed { .. } => 0, std.Overflow { .. } => 0 }
+                if allow_z.contains(zv) { continue }
+                let sug = find_closest_f64_token(zv.to_f64(), z_tokens.view_of())
+                let fp = "$rel_norm:${std.text.show(ln)}:z:$raw_z"
+                if baseline_set.contains(fp) { suppressed += 1 }
+                else {
+                    findings.push(AuditFinding {
+                        rule: "raw-z-index",
+                        file: rel_norm.clone(),
+                        line: ln,
+                        column: 1,
+                        raw_value: raw_z,
+                        suggestion: sug,
+                        fingerprint: fp,
+                    })
+                }
+            }
+            for zc in z_js_re.captures_all(code_line) {
+                let .Some(raw_z) = zc.text(code_line, 1) else { continue }
+                let zv = try { std.num.parse_i64(raw_z)? } catch { std.Malformed { .. } => 0, std.Overflow { .. } => 0 }
+                if allow_z.contains(zv) { continue }
+                let sug = find_closest_f64_token(zv.to_f64(), z_tokens.view_of())
+                let fp = "$rel_norm:${std.text.show(ln)}:z:$raw_z"
+                if baseline_set.contains(fp) { suppressed += 1 }
+                else {
+                    findings.push(AuditFinding {
+                        rule: "raw-z-index",
+                        file: rel_norm.clone(),
+                        line: ln,
+                        column: 1,
+                        raw_value: raw_z,
+                        suggestion: sug,
+                        fingerprint: fp,
                     })
                 }
             }
         }
     }
-    findings
+
+    let unused_tokens: Vec<str> = []
+    for path in sorted_paths {
+        if !used_tokens.contains(path) {
+            unused_tokens.push(path.clone())
+        }
+    }
+
+    AuditReport { findings, files_scanned, suppressed_by_baseline: suppressed, unused_tokens }
 }
 
-pub fn render_audit_json(findings: [AuditFinding]) -> str {
+pub fn render_audit_report_json(report: AuditReport) -> str {
     let out = std.bytes.Bytes.new()
-    out.push_str("{\"total\":")
-    out.push_u64(findings.len())
+    out.push_str("{\"ok\":")
+    out.push_str(if report.findings.is_empty() { "true" } else { "false" })
+    out.push_str(",\"files_scanned\":")
+    out.push_u64(report.files_scanned)
+    out.push_str(",\"total\":")
+    out.push_u64(report.findings.len())
+    out.push_str(",\"suppressed_by_baseline\":")
+    out.push_u64(report.suppressed_by_baseline)
     out.push_str(",\"findings\":[")
-    for i in 0..findings.len() {
-        let f = findings[i]
+    for i in 0..report.findings.len() {
+        let f = report.findings[i]
         if i > 0 { out.push_byte(',') }
-        out.push_str("{\"file\":")
+        out.push_str("{\"rule\":")
+        std.json.push_str(mut out, f.rule)
+        out.push_str(",\"file\":")
         std.json.push_str(mut out, f.file)
         out.push_str(",\"line\":")
         out.push_u64(f.line)
+        out.push_str(",\"column\":")
+        out.push_u64(f.column)
         out.push_str(",\"value\":")
         std.json.push_str(mut out, f.raw_value)
+        out.push_str(",\"raw_value\":")
+        std.json.push_str(mut out, f.raw_value)
+        out.push_str(",\"fingerprint\":")
+        std.json.push_str(mut out, f.fingerprint)
         if f.suggestion is .Some(s) {
             out.push_str(",\"suggestion\":")
             std.json.push_str(mut out, s)
         }
         out.push_byte('}')
     }
+    out.push_str("],\"unused_tokens\":[")
+    for ui in 0..report.unused_tokens.len() {
+        if ui > 0 { out.push_byte(',') }
+        std.json.push_str(mut out, report.unused_tokens[ui])
+    }
     out.push_str("]}\n")
     out.to_str() ?? "{}\n"
 }
 
+pub fn render_audit_json(findings: [AuditFinding]) -> str {
+    let fvec: Vec<AuditFinding> = []
+    for f in findings { fvec.push(f.clone()) }
+    render_audit_report_json(AuditReport { findings: fvec })
+}
+
 pub fn render_audit_markdown(findings: [AuditFinding]) -> str {
     let out = std.bytes.Bytes.new()
-    out.push_str("## Kento Audit Report\n\n- **Hardcoded color findings:** ")
+    out.push_str("## Kento Audit Report\n\n- **Findings:** ")
     out.push_u64(findings.len())
     out.push_str("\n\n")
     if !findings.is_empty() {
-        out.push_str("| File | Line | Value | Suggested Token |\n| --- | --- | --- | --- |\n")
+        out.push_str("| Rule | File | Line | Value | Suggested Token |\n| --- | --- | --- | --- | --- |\n")
         for f in findings {
             let sug = match f.suggestion { .Some(s) => "`{$s}`", .None => "—" }
             out.push_str("| `")
+            out.push_str(f.rule)
+            out.push_str("` | `")
             out.push_str(f.file)
             out.push_str("` | ")
             out.push_u64(f.line)
@@ -176,15 +533,25 @@ pub fn render_audit_markdown(findings: [AuditFinding]) -> str {
 /// Renders audit findings in SARIF 2.1.0 format for GitHub Code Scanning / CI annotations.
 pub fn render_audit_sarif(findings: [AuditFinding]) -> str {
     let out = std.bytes.Bytes.new()
-    out.push_str("{\"$$schema\":\"https://json.schemastore.org/sarif-2.1.0.json\",\"version\":\"2.1.0\",\"runs\":[{\"tool\":{\"driver\":{\"name\":\"kento\",\"version\":\"0.6.0\",\"rules\":[{\"id\":\"KENTO-AUDIT-COLOR\",\"name\":\"HardcodedColorValue\",\"shortDescription\":{\"text\":\"Hardcoded color value should use a design token\"}}]}},\"results\":[")
+    out.push_str("{\"$$schema\":\"https://json.schemastore.org/sarif-2.1.0.json\",\"version\":\"2.1.0\",\"runs\":[{\"tool\":{\"driver\":{\"name\":\"kento\",\"version\":\"0.7.0\",\"rules\":[{\"id\":\"KENTO-AUDIT\",\"name\":\"DesignTokenAudit\",\"shortDescription\":{\"text\":\"Design token audit violation\"}}]}},\"results\":[")
     for i in 0..findings.len() {
         let f = findings[i]
         if i > 0 { out.push_byte(',') }
         let msg = match f.suggestion {
-            .Some(s) => "Hardcoded color ${f.raw_value}; replace with design token {$s}",
-            .None => "Hardcoded color ${f.raw_value} is not backed by a design token",
+            .Some(s) => "Audit violation (${f.rule}) ${f.raw_value}; replace with design token {$s}",
+            .None => "Audit violation (${f.rule}) ${f.raw_value} is not backed by a design token",
         }
-        out.push_str("{\"ruleId\":\"KENTO-AUDIT-COLOR\",\"level\":\"warning\",\"message\":{\"text\":")
+        let rule_id = match f.rule {
+            "raw-color" => "KENTO-AUDIT-COLOR",
+            "raw-font-size" => "KENTO-AUDIT-FONT-SIZE",
+            "raw-z-index" => "KENTO-AUDIT-Z-INDEX",
+            "deprecated-css-var" => "KENTO-AUDIT-DEPRECATED-VAR",
+            "unknown-css-var" => "KENTO-AUDIT-UNKNOWN-VAR",
+            _ => "KENTO-AUDIT",
+        }
+        out.push_str("{\"ruleId\":\"")
+        out.push_str(rule_id)
+        out.push_str("\",\"level\":\"warning\",\"message\":{\"text\":")
         std.json.push_str(mut out, msg)
         out.push_str("},\"locations\":[{\"physicalLocation\":{\"artifactLocation\":{\"uri\":")
         std.json.push_str(mut out, f.file)

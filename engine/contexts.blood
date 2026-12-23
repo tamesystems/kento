@@ -1092,18 +1092,49 @@ pub fn render_multi_context_figma(ir: MultiAxisIR, target: TargetConfig) -> str 
 
 pub fn render_multi_context_tokens_studio(ir: MultiAxisIR, target: TargetConfig) -> str {
     let default_set = if !ir.axes.is_empty() { ir.axes[0].default_value.clone() } else { "global" }
+    let base_filt = filter_resolved(ir.base_resolved, target)
     let set_names: Vec<str> = [default_set.clone()]
     for sl in ir.slices {
         let lbl = slice_label(sl)
         if !set_names.contains(lbl) { set_names.push(lbl) }
     }
     let entries: Vec<(str, str)> = []
-    append_ts_set_entries(default_set, ir.base_graph, filter_resolved(ir.base_resolved, target), target, mut entries)
+    append_ts_set_entries(default_set, ir.base_graph, base_filt, .None, target, mut entries)
     for sl in ir.slices {
-        append_ts_set_entries(slice_label(sl), sl.graph, filter_resolved(sl.resolved, target), target, mut entries)
+        append_ts_set_entries(slice_label(sl), sl.graph, filter_resolved(sl.resolved, target), .Some(base_filt.clone()), target, mut entries)
     }
     let body = emit_nested_json_tree(entries.view_of())
     let trimmed = body.trim()
+
+    let themes = std.bytes.Bytes.new()
+    themes.push_str("\"$$themes\": [\n")
+    // Default theme entry
+    let def_group = if !ir.axes.is_empty() { ir.axes[0].name.clone() } else { "theme" }
+    themes.push_str("    { \"id\": ")
+    std.json.push_str(mut themes, "$def_group-$default_set")
+    themes.push_str(", \"name\": ")
+    std.json.push_str(mut themes, default_set)
+    themes.push_str(", \"group\": ")
+    std.json.push_str(mut themes, def_group)
+    themes.push_str(", \"selectedTokenSets\": { ")
+    std.json.push_str(mut themes, default_set)
+    themes.push_str(": \"enabled\" } }")
+    for sl in ir.slices {
+        let lbl = slice_label(sl)
+        themes.push_str(",\n    { \"id\": ")
+        std.json.push_str(mut themes, "${sl.axis}-${sl.value}")
+        themes.push_str(", \"name\": ")
+        std.json.push_str(mut themes, sl.value)
+        themes.push_str(", \"group\": ")
+        std.json.push_str(mut themes, sl.axis)
+        themes.push_str(", \"selectedTokenSets\": { ")
+        std.json.push_str(mut themes, default_set)
+        themes.push_str(": \"source\", ")
+        std.json.push_str(mut themes, lbl)
+        themes.push_str(": \"enabled\" } }")
+    }
+    themes.push_str("\n  ]")
+
     let meta = std.bytes.Bytes.new()
     meta.push_str("\"$$metadata\": { \"tokenSetOrder\": [")
     for i in 0..set_names.len() {
@@ -1111,10 +1142,11 @@ pub fn render_multi_context_tokens_studio(ir: MultiAxisIR, target: TargetConfig)
         std.json.push_str(mut meta, set_names[i])
     }
     meta.push_str("] }")
+
     if trimmed.starts_with("{") && trimmed.ends_with("}") && trimmed.len() >= 2 {
         let inner: view str = trimmed[1..trimmed.len() - 1]
         let inner_t = inner.to_owned().trim()
-        let out = std.bytes.Bytes.with_capacity(trimmed.len() + 128)
+        let out = std.bytes.Bytes.with_capacity(trimmed.len() + 256)
         out.push_str("{\n")
         if !inner_t.is_empty() {
             out.push_str("  ")
@@ -1122,6 +1154,8 @@ pub fn render_multi_context_tokens_studio(ir: MultiAxisIR, target: TargetConfig)
             out.push_str(",\n")
         }
         out.push_str("  ")
+        out.push_str(themes.to_str() ?? "")
+        out.push_str(",\n  ")
         out.push_str(meta.to_str() ?? "")
         out.push_str("\n}\n")
         return out.to_str() ?? body
@@ -1133,53 +1167,22 @@ fn append_ts_set_entries(
     set_name: str,
     graph: TokenGraph,
     resolved: Map<str, ResolvedToken>,
+    baseline: Option<Map<str, ResolvedToken>>,
     target: TargetConfig,
     mut entries: Vec<(str, str)>,
 ) {
     for path in sorted_keys(resolved) {
         let .Some(tok) = resolved.get_view(path) else { continue }
         let tok_own = tok.to_owned()
-        let leaf = std.bytes.Bytes.with_capacity(96)
-        leaf.push_str("{ \"value\": ")
-        let wrote_val = false
-        if target.preserve_references {
-            if graph.nodes.get_view(path) is .Some(node) {
-                if node.value is .Alias { target: at } {
-                    let at_own = at.clone()
-                    if resolved.contains(at_own) {
-                        let ref_out = if target.root_key is .Some(rk) {
-                            if at_own.ends_with(".$$root") {
-                                let h: view str = at_own[0..at_own.len() - 6]
-                                "${h.to_owned()}.$rk"
-                            } else if at_own == "$$root" {
-                                rk.clone()
-                            } else {
-                                at_own.clone()
-                            }
-                        } else {
-                            at_own.clone()
-                        }
-                        std.json.push_str(mut leaf, "{$ref_out}")
-                        wrote_val = true
-                    }
+        // For override sets, only emit tokens whose value/type differs from the baseline set.
+        if baseline is .Some(base_map) {
+            if base_map.get_view(path) is .Some(bt) {
+                if bt.value.encode() == tok_own.value.encode() && bt.token_type == tok_own.token_type {
+                    continue
                 }
             }
         }
-        if !wrote_val {
-            match tok_own.typed {
-                .Some(.Number { v }) => leaf.push_str(fmt_f64(v)),
-                .Some(.Color { v }) => {
-                    let s = try { v.to_hex()? } catch { ColorError { .. } => v.to_css() }
-                    std.json.push_str(mut leaf, s)
-                },
-                _ => std.json.push_str(mut leaf, format_css_value(tok_own)),
-            }
-        }
-        if tok_own.token_type is .Some(tt) {
-            leaf.push_str(", \"type\": ")
-            std.json.push_str(mut leaf, tt.as_dtcg_str())
-        }
-        leaf.push_str(" }")
+        let leaf = format_tokens_studio_leaf(graph, path, tok_own, resolved, target)
         let clean_path = if target.root_key is .Some(rk) {
             if path.ends_with(".$$root") {
                 let head: view str = path[0..path.len() - 6]
@@ -1192,7 +1195,7 @@ fn append_ts_set_entries(
         } else {
             transform_token_path(path, target)
         }
-        entries.push(("$set_name.$clean_path", leaf.to_str() ?? "{}"))
+        entries.push(("$set_name.$clean_path", leaf))
     }
 }
 

@@ -22,8 +22,12 @@ pub fn import_figma_variables(raw: str) -> Result<str, str> {
                     let .Object { values: mode_vals, .. } = vbm else { continue }
                     if mode_vals.len() == 0 { continue }
                     let scopes_ext = extract_figma_scopes_ext(v)
+                    let desc_opt: Option<str> = match v.get_view("description") {
+                        .Some(dv) => match dv.as_str() { .Some(s) if !s.trim().is_empty() => .Some(s), _ => .None },
+                        .None => .None,
+                    }
                     let token_path = name.replace("/", ".").replace(" ", "-")
-                    if figma_var_to_dtcg_leaf(vtype, mode_vals.get(0), scopes_ext) is .Some(leaf) {
+                    if figma_var_to_dtcg_leaf_ex(vtype, token_path, mode_vals.get(0), scopes_ext, desc_opt, Map.new()) is .Some(leaf) {
                         entries.push((token_path, leaf))
                     }
                 }
@@ -51,9 +55,13 @@ pub fn import_figma_variables(raw: str) -> Result<str, str> {
                     let .Object { values: mode_vals, .. } = vbm else { continue }
                     if mode_vals.len() == 0 { continue }
                     let scopes_ext = extract_figma_scopes_ext(v)
+                    let desc_opt: Option<str> = match v.get_view("description") {
+                        .Some(dv) => match dv.as_str() { .Some(s) if !s.trim().is_empty() => .Some(s), _ => .None },
+                        .None => .None,
+                    }
                     let token_path = name.replace("/", ".").replace(" ", "-")
                     let first_v = mode_vals.get(0)
-                    if figma_var_to_dtcg_leaf_ex(vtype, token_path, first_v, scopes_ext, id_to_path) is .Some(leaf) {
+                    if figma_var_to_dtcg_leaf_ex(vtype, token_path, first_v, scopes_ext, desc_opt, id_to_path) is .Some(leaf) {
                         entries.push((token_path, leaf))
                     }
                 }
@@ -67,7 +75,7 @@ pub fn import_figma_variables(raw: str) -> Result<str, str> {
 
 fn is_dimension_figma_var(path: str, scopes_json: Option<str>) -> bool {
     if scopes_json is .Some(sj) {
-        if sj.contains("GAP") || sj.contains("CORNER_RADIUS") || sj.contains("FONT_SIZE") || sj.contains("WIDTH_HEIGHT") || sj.contains("STROKE_FLOAT") || sj.contains("EFFECT_FLOAT") {
+        if sj.contains("GAP") || sj.contains("CORNER_RADIUS") || sj.contains("FONT_SIZE") || sj.contains("LINE_HEIGHT") || sj.contains("LETTER_SPACING") || sj.contains("WIDTH_HEIGHT") || sj.contains("STROKE_FLOAT") || sj.contains("EFFECT_FLOAT") || sj.contains("PARAGRAPH_INDENT") || sj.contains("PARAGRAPH_SPACING") {
             return true
         }
     }
@@ -86,18 +94,29 @@ fn is_dimension_figma_var(path: str, scopes_json: Option<str>) -> bool {
     false
 }
 
-fn figma_var_to_dtcg_leaf_ex(vtype: str, path: str, val: std.json.Value, scopes_json: Option<str>, id_to_path: Map<str, str>) -> Option<str> {
+fn figma_meta_suffix(scopes_json: Option<str>, desc: Option<str>) -> str {
+    let buf = std.bytes.Bytes.new()
+    if desc is .Some(ds) {
+        buf.push_str(", \"$$description\": ")
+        std.json.push_str(mut buf, ds)
+    }
+    if scopes_json is .Some(sj) {
+        buf.push_str(", \"$$extensions\": { \"org.kento.figmaScopes\": ")
+        buf.push_str(sj)
+        buf.push_str(" }")
+    }
+    buf.to_str() ?? ""
+}
+
+fn figma_var_to_dtcg_leaf_ex(vtype: str, path: str, val: std.json.Value, scopes_json: Option<str>, desc: Option<str>, id_to_path: Map<str, str>) -> Option<str> {
+    let meta_suffix = figma_meta_suffix(scopes_json, desc)
     if val.is_object() {
         if val.get_view("type") is .Some(tv) {
             if tv.as_str() == .Some("VARIABLE_ALIAS") {
                 if val.get_view("id") is .Some(iv) {
                     if iv.as_str() is .Some(target_id) {
                         if id_to_path.get_view(target_id) is .Some(tp) {
-                            let ext_suffix = match scopes_json {
-                                .Some(sj) => ", \"$$extensions\": { \"org.kento.figmaScopes\": $sj }",
-                                .None => "",
-                            }
-                            return .Some("{ \"$$value\": \"{${tp.to_owned()}}\"$ext_suffix }")
+                            return .Some("{ \"$$value\": \"{${tp.to_owned()}}\"$meta_suffix }")
                         }
                     }
                 }
@@ -106,13 +125,9 @@ fn figma_var_to_dtcg_leaf_ex(vtype: str, path: str, val: std.json.Value, scopes_
     }
     if vtype == "FLOAT" && is_dimension_figma_var(path, scopes_json) {
         let n = val.as_f64() ?? 0.0
-        let ext_suffix = match scopes_json {
-            .Some(sj) => ", \"$$extensions\": { \"org.kento.figmaScopes\": $sj }",
-            .None => "",
-        }
-        return .Some("{ \"$$type\": \"dimension\", \"$$value\": { \"value\": ${fmt_f64(n)}, \"unit\": \"px\" }$ext_suffix }")
+        return .Some("{ \"$$type\": \"dimension\", \"$$value\": { \"value\": ${fmt_f64(n)}, \"unit\": \"px\" }$meta_suffix }")
     }
-    figma_var_to_dtcg_leaf(vtype, val, scopes_json)
+    figma_var_to_dtcg_leaf(vtype, val, meta_suffix)
 }
 
 fn extract_figma_scopes_ext(v: std.json.Value) -> Option<str> {
@@ -124,11 +139,7 @@ fn extract_figma_scopes_ext(v: std.json.Value) -> Option<str> {
     .None
 }
 
-fn figma_var_to_dtcg_leaf(vtype: str, val: std.json.Value, scopes_json: Option<str>) -> Option<str> {
-    let ext_suffix = match scopes_json {
-        .Some(sj) => ", \"$$extensions\": { \"org.kento.figmaScopes\": $sj }",
-        .None => "",
-    }
+fn figma_var_to_dtcg_leaf(vtype: str, val: std.json.Value, meta_suffix: str) -> Option<str> {
     match vtype {
         "COLOR" => {
             let r = match val.get_view("r") { .Some(x) => x.as_f64() ?? 0.0, .None => 0.0 }
@@ -146,15 +157,15 @@ fn figma_var_to_dtcg_leaf(vtype: str, val: std.json.Value, scopes_json: Option<s
                 let hx = try { col.to_hex()? } catch { ColorError { .. } => "" }
                 if !hx.is_empty() { ", \"hex\": \"$hx\"" } else { "" }
             } else { "" }
-            .Some("{ \"$$type\": \"color\", \"$$value\": { \"colorSpace\": \"srgb\", \"components\": [${fmt_f64(r)}, ${fmt_f64(g)}, ${fmt_f64(b)}], \"alpha\": ${fmt_f64(a)}$hex_part }$ext_suffix }")
+            .Some("{ \"$$type\": \"color\", \"$$value\": { \"colorSpace\": \"srgb\", \"components\": [${fmt_f64(r)}, ${fmt_f64(g)}, ${fmt_f64(b)}], \"alpha\": ${fmt_f64(a)}$hex_part }$meta_suffix }")
         },
         "FLOAT" => {
             let n = val.as_f64() ?? 0.0
-            .Some("{ \"$$type\": \"number\", \"$$value\": ${fmt_f64(n)}$ext_suffix }")
+            .Some("{ \"$$type\": \"number\", \"$$value\": ${fmt_f64(n)}$meta_suffix }")
         },
         "STRING" => {
             let s = val.as_str() ?? ""
-            .Some("{ \"$$type\": \"fontFamily\", \"$$value\": ${json_quote(s)}$ext_suffix }")
+            .Some("{ \"$$type\": \"fontFamily\", \"$$value\": ${json_quote(s)}$meta_suffix }")
         },
         _ => .None,
     }
@@ -174,9 +185,314 @@ pub fn import_tokens_studio_with_root_key(raw: str, root_key: Option<str>) -> Re
     .Ok("$pretty\n")
 }
 
-/// Imports Style Dictionary JSON (`value` + category inference) into canonical DTCG 2025.10.
+/// Parses CSS color strings (`#hex`, `rgb(...)`, `rgba(...)`, `hsl(...)`, `hsla(...)`, `oklch(...)`, `oklab(...)`, `color(display-p3 ...)`)
+/// into a canonical DTCG 2025.10 color JSON object.
+pub fn parse_css_color_to_json(raw: str) -> Option<std.json.Value> {
+    let s = raw.trim()
+    if s.starts_with("#") {
+        return parse_hex_to_color_json(s)
+    }
+    let lp = try { s.find("(")? } catch { NotFound => return .None }
+    if !s.ends_with(")") || lp == 0 { return .None }
+    let fn_v: view str = s[0..lp]
+    let inner_v: view str = s[lp + 1..s.len() - 1]
+    let fname = ascii_lower_imp(fn_v.to_owned().trim())
+    let inner = inner_v.to_owned().trim()
+
+    // Split optional `/ alpha` suffix
+    let alpha = 1.0
+    let body = inner.clone()
+    let slash_pos = try { inner.find("/")? } catch { NotFound => inner.len() }
+    if slash_pos < inner.len() {
+        let bv: view str = inner[0..slash_pos]
+        let av: view str = inner[slash_pos + 1..inner.len()]
+        body = bv.to_owned().trim()
+        let astr = av.to_owned().trim()
+        if astr.ends_with("%") && astr.len() > 1 {
+            let pv: view str = astr[0..astr.len() - 1]
+            let p = try { std.num.parse_f64(pv.to_owned().trim())? } catch { std.Malformed { .. } => return .None }
+            alpha = std.f64.clamp(p / 100.0, 0.0, 1.0)
+        } else {
+            let a = try { std.num.parse_f64(astr)? } catch { std.Malformed { .. } => return .None }
+            alpha = std.f64.clamp(a, 0.0, 1.0)
+        }
+    }
+
+    // Tokenize body by commas or spaces
+    let normalized = body.replace(",", " ")
+    let parts: Vec<str> = []
+    for p in normalized.split(" ") {
+        let pt = p.trim()
+        if !pt.is_empty() { parts.push(pt) }
+    }
+
+    if fname == "rgb" || fname == "rgba" {
+        if parts.len() < 3 { return .None }
+        let r = parse_rgb_channel(parts[0])?
+        let g = parse_rgb_channel(parts[1])?
+        let b = parse_rgb_channel(parts[2])?
+        if parts.len() >= 4 && slash_pos == inner.len() {
+            let a4 = parts[3]
+            if a4.ends_with("%") && a4.len() > 1 {
+                let pv: view str = a4[0..a4.len() - 1]
+                let p = try { std.num.parse_f64(pv.to_owned().trim())? } catch { std.Malformed { .. } => return .None }
+                alpha = std.f64.clamp(p / 100.0, 0.0, 1.0)
+            } else {
+                let a = try { std.num.parse_f64(a4)? } catch { std.Malformed { .. } => return .None }
+                alpha = std.f64.clamp(a, 0.0, 1.0)
+            }
+        }
+        return .Some(build_dtcg_color_json("srgb", r, g, b, alpha))
+    }
+
+    if fname == "hsl" || fname == "hsla" {
+        if parts.len() < 3 { return .None }
+        let h = parse_angle_deg(parts[0])?
+        let sat = parse_percent_0_100(parts[1])?
+        let lig = parse_percent_0_100(parts[2])?
+        if parts.len() >= 4 && slash_pos == inner.len() {
+            let a = try { std.num.parse_f64(parts[3])? } catch { std.Malformed { .. } => return .None }
+            alpha = std.f64.clamp(a, 0.0, 1.0)
+        }
+        return .Some(build_dtcg_color_json("hsl", h, sat, lig, alpha))
+    }
+
+    if fname == "oklch" {
+        if parts.len() < 3 { return .None }
+        let l = parse_unit_or_pct(parts[0])?
+        let c = parse_unit_or_pct(parts[1])?
+        let h = parse_angle_deg(parts[2])?
+        return .Some(build_dtcg_color_json("oklch", l, c, h, alpha))
+    }
+
+    if fname == "oklab" {
+        if parts.len() < 3 { return .None }
+        let l = parse_unit_or_pct(parts[0])?
+        let a = try { std.num.parse_f64(parts[1])? } catch { std.Malformed { .. } => return .None }
+        let b = try { std.num.parse_f64(parts[2])? } catch { std.Malformed { .. } => return .None }
+        return .Some(build_dtcg_color_json("oklab", l, a, b, alpha))
+    }
+
+    if fname == "color" && parts.len() >= 4 {
+        let cs = ascii_lower_imp(parts[0])
+        if cs == "display-p3" || cs == "srgb" || cs == "srgb-linear" || cs == "a98-rgb" || cs == "prophoto-rgb" || cs == "rec2020" || cs == "xyz-d65" || cs == "xyz-d50" {
+            let c0 = parse_unit_or_pct(parts[1])?
+            let c1 = parse_unit_or_pct(parts[2])?
+            let c2 = parse_unit_or_pct(parts[3])?
+            return .Some(build_dtcg_color_json(cs, c0, c1, c2, alpha))
+        }
+    }
+
+    .None
+}
+
+fn ascii_lower_imp(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b >= 'A' && b <= 'Z' { out.push_byte(b + 32) } else { out.push_byte(b) }
+    }
+    out.to_str() ?? s.clone()
+}
+
+fn parse_rgb_channel(s: str) -> Option<f64> {
+    if s.ends_with("%") && s.len() > 1 {
+        let pv: view str = s[0..s.len() - 1]
+        let p = try { std.num.parse_f64(pv.to_owned().trim())? } catch { std.Malformed { .. } => return .None }
+        return .Some(std.f64.clamp(p / 100.0, 0.0, 1.0))
+    }
+    let v = try { std.num.parse_f64(s)? } catch { std.Malformed { .. } => return .None }
+    .Some(std.f64.clamp(v / 255.0, 0.0, 1.0))
+}
+
+fn parse_unit_or_pct(s: str) -> Option<f64> {
+    if s.ends_with("%") && s.len() > 1 {
+        let pv: view str = s[0..s.len() - 1]
+        let p = try { std.num.parse_f64(pv.to_owned().trim())? } catch { std.Malformed { .. } => return .None }
+        return .Some(p / 100.0)
+    }
+    let v = try { std.num.parse_f64(s)? } catch { std.Malformed { .. } => return .None }
+    .Some(v)
+}
+
+fn parse_percent_0_100(s: str) -> Option<f64> {
+    if s.ends_with("%") && s.len() > 1 {
+        let pv: view str = s[0..s.len() - 1]
+        let p = try { std.num.parse_f64(pv.to_owned().trim())? } catch { std.Malformed { .. } => return .None }
+        return .Some(p)
+    }
+    let v = try { std.num.parse_f64(s)? } catch { std.Malformed { .. } => return .None }
+    .Some(v)
+}
+
+fn parse_angle_deg(s: str) -> Option<f64> {
+    let low = ascii_lower_imp(s)
+    if low.ends_with("deg") && low.len() > 3 {
+        let nv: view str = low[0..low.len() - 3]
+        let v = try { std.num.parse_f64(nv.to_owned())? } catch { std.Malformed { .. } => return .None }
+        return .Some(v)
+    }
+    if low.ends_with("turn") && low.len() > 4 {
+        let nv: view str = low[0..low.len() - 4]
+        let v = try { std.num.parse_f64(nv.to_owned())? } catch { std.Malformed { .. } => return .None }
+        return .Some(v * 360.0)
+    }
+    if low.ends_with("rad") && low.len() > 3 {
+        let nv: view str = low[0..low.len() - 3]
+        let v = try { std.num.parse_f64(nv.to_owned())? } catch { std.Malformed { .. } => return .None }
+        return .Some(v * 57.29577951308232)
+    }
+    let v = try { std.num.parse_f64(low)? } catch { std.Malformed { .. } => return .None }
+    .Some(v)
+}
+
+fn build_dtcg_color_json(cs: str, c0: f64, c1: f64, c2: f64, alpha: f64) -> std.json.Value {
+    let comps: buf<std.json.Value> = std.buf.new()
+    std.buf.push(mut comps, std.json.Value.from_f64(c0))
+    std.buf.push(mut comps, std.json.Value.from_f64(c1))
+    std.buf.push(mut comps, std.json.Value.from_f64(c2))
+    let ob = std.json.object()
+    ob.push("colorSpace", .Str { value: cs.clone() })
+    ob.push("components", .List { items: comps })
+    ob.push("alpha", std.json.Value.from_f64(alpha))
+    if cs == "srgb" && alpha >= 0.9999 {
+        let r = (std.f64.clamp(c0, 0.0, 1.0) * 255.0).round().to_u8()
+        let g = (std.f64.clamp(c1, 0.0, 1.0) * 255.0).round().to_u8()
+        let b = (std.f64.clamp(c2, 0.0, 1.0) * 255.0).round().to_u8()
+        let hb = std.bytes.Bytes.with_capacity(7)
+        hb.push_byte('#')
+        let bs = [r, g, b]
+        for x in bs {
+            let hi = (x >> 4) & 0x0f
+            let lo = x & 0x0f
+            hb.push_byte(if hi < 10 { '0' + hi } else { 'a' + (hi - 10) })
+            hb.push_byte(if lo < 10 { '0' + lo } else { 'a' + (lo - 10) })
+        }
+        ob.push("hex", .Str { value: hb.to_str() ?? "#000000" })
+    }
+    ob.finish()
+}
+
+/// Imports Style Dictionary JSON (v3/v4 object tree, `props` envelope, or flat token array)
+/// into canonical DTCG 2025.10.
 pub fn import_style_dictionary(raw: str) -> Result<str, str> {
-    import_tokens_studio_with_root_key(raw, .None)
+    let doc = try { std.json.Value.parse(raw)? } catch { std.json.Bad { .. } => return .Err("invalid Style Dictionary JSON") }
+    if doc is .List { items } {
+        let entries: Vec<(str, str)> = []
+        for i in 0..items.len() {
+            let item = items.get(i)
+            let raw_val_opt: Option<std.json.Value> = match item.get_view("value") {
+                .Some(v) => .Some(v.to_owned()),
+                .None => match item.get_view("$$value") { .Some(v) => .Some(v.to_owned()), .None => .None },
+            }
+            let .Some(raw_val) = raw_val_opt else { continue }
+            let path_parts: Vec<str> = []
+            if item.get_view("path") is .Some(.List { items: pitems }) {
+                for pi in 0..pitems.len() {
+                    if pitems.get(pi).as_str() is .Some(ps) { path_parts.push(ps) }
+                }
+            }
+            if path_parts.is_empty() {
+                if item.get_view("name") is .Some(nv) {
+                    if nv.as_str() is .Some(ns) {
+                        for seg in ns.replace("_", "-").split("-") {
+                            if !seg.is_empty() { path_parts.push(seg.clone()) }
+                        }
+                    }
+                }
+            }
+            if path_parts.is_empty() { continue }
+            let token_path = std.text.join(path_parts, ".")
+            let type_hint: Option<str> = match item.get_view("type") {
+                .Some(tv) => tv.as_str(),
+                .None => match item.get_view("$$type") { .Some(tv) => tv.as_str(), .None => .None },
+            }
+            let desc_opt: Option<str> = match item.get_view("comment") {
+                .Some(cv) => cv.as_str(),
+                .None => match item.get_view("description") {
+                    .Some(dv) => dv.as_str(),
+                    .None => match item.get_view("$$description") { .Some(dv) => dv.as_str(), .None => .None },
+                },
+            }
+            let conv = convert_sd_leaf_value(token_path, raw_val, type_hint, desc_opt)
+            entries.push((token_path, conv))
+        }
+        if entries.is_empty() {
+            return .Err("no Style Dictionary tokens found in array")
+        }
+        entries.sort_by { a, b => std.text.cmp(a.0, b.0) }
+        return .Ok(emit_nested_json_tree(entries.view_of()))
+    }
+    if doc.is_object() {
+        let root = match doc.get_view("props") {
+            .Some(pv) if pv.is_object() => pv.to_owned(),
+            _ => doc,
+        }
+        let converted = convert_legacy_node(root, .None)
+        let pretty = try { std.json.format_pretty(converted.encode())? } catch { std.json.Bad { .. } => converted.encode() }
+        return .Ok("$pretty\n")
+    }
+    .Err("expected JSON object or array for Style Dictionary import")
+}
+
+fn convert_sd_leaf_value(path: str, raw_val: std.json.Value, type_hint: Option<str>, desc: Option<str>) -> str {
+    let dtcg_ty: Option<str> = match type_hint {
+        .Some("color") => .Some("color"),
+        .Some("dimension") | .Some("spacing") | .Some("sizing") | .Some("size") | .Some("borderRadius") | .Some("borderWidth") | .Some("fontSizes") => .Some("dimension"),
+        .Some("duration") | .Some("time") => .Some("duration"),
+        .Some("fontFamily") | .Some("fontFamilies") => .Some("fontFamily"),
+        .Some("fontWeight") | .Some("fontWeights") => .Some("fontWeight"),
+        .Some("number") | .Some("opacity") => .Some("number"),
+        .Some(o) => .Some(o.clone()),
+        .None => .None,
+    }
+    let val_out = raw_val.clone()
+    if raw_val.as_str() is .Some(s) {
+        let st = s.trim()
+        if st.starts_with("{") && st.ends_with("}") {
+            val_out = raw_val.clone()
+        } else if parse_css_color_to_json(st) is .Some(cv) {
+            val_out = cv
+            if dtcg_ty.is_none() { dtcg_ty = .Some("color") }
+        } else if parse_dim_str_to_json(st) is .Some(dv) {
+            val_out = dv
+            if dtcg_ty.is_none() { dtcg_ty = .Some("dimension") }
+        } else if st.ends_with("ms") && st.len() > 2 {
+            let nv: view str = st[0..st.len() - 2]
+            if try { std.num.parse_f64(nv.to_owned())? } catch { std.Malformed { .. } => -1.0 } >= 0.0 {
+                let n = try { std.num.parse_f64(nv.to_owned())? } catch { std.Malformed { .. } => 0.0 }
+                let dob = std.json.object()
+                dob.push("value", std.json.Value.from_f64(n))
+                dob.push("unit", .Str { value: "ms" })
+                val_out = dob.finish()
+                if dtcg_ty.is_none() { dtcg_ty = .Some("duration") }
+            }
+        } else {
+            let low_p = ascii_lower_imp(path)
+            if dtcg_ty.is_none() && (low_p.contains("font") && low_p.contains("family")) {
+                dtcg_ty = .Some("fontFamily")
+            }
+        }
+    } else if raw_val.as_f64().is_some() {
+        if dtcg_ty.is_none() { dtcg_ty = .Some("number") }
+    }
+    let leaf = std.bytes.Bytes.new()
+    leaf.push_str("{ ")
+    let first = true
+    if dtcg_ty is .Some(t) {
+        leaf.push_str("\"$$type\": ")
+        std.json.push_str(mut leaf, t)
+        first = false
+    }
+    if !first { leaf.push_str(", ") }
+    leaf.push_str("\"$$value\": ")
+    leaf.push_str(val_out.encode())
+    if desc is .Some(d) {
+        leaf.push_str(", \"$$description\": ")
+        std.json.push_str(mut leaf, d)
+    }
+    leaf.push_str(" }")
+    leaf.to_str() ?? "{}"
 }
 
 fn convert_legacy_scalar(val: std.json.Value) -> std.json.Value {
@@ -284,7 +600,18 @@ fn convert_legacy_node(v: std.json.Value, root_key: Option<str>) -> std.json.Val
             .Some("spacing") | .Some("sizing") | .Some("borderRadius") | .Some("borderWidth") | .Some("fontSizes") | .Some("letterSpacing") | .Some("dimension") => .Some("dimension"),
             .Some("fontFamilies") | .Some("fontFamily") => .Some("fontFamily"),
             .Some("fontWeights") | .Some("fontWeight") => .Some("fontWeight"),
-            .Some("lineHeights") | .Some("opacity") | .Some("number") => .Some("number"),
+            .Some("lineHeights") => {
+                // If lineHeights holds a pixel/rem dimension (e.g. "24px"), classify as dimension, not number!
+                let is_dim = match v.get_view("value") {
+                    .Some(vv) => match vv.as_str() {
+                        .Some(s) => s.trim().ends_with("px") || s.trim().ends_with("rem"),
+                        .None => false,
+                    },
+                    .None => false,
+                }
+                if is_dim { .Some("dimension") } else { .Some("number") }
+            },
+            .Some("opacity") | .Some("number") => .Some("number"),
             .Some("boxShadow") | .Some("shadow") => .Some("shadow"),
             .Some("border") => .Some("border"),
             .Some("typography") => .Some("typography"),
@@ -341,7 +668,7 @@ pub fn import_css_variables(raw: str) -> Result<str, str> {
             let inner_v: view str = val_str[6..val_str.len() - 1]
             let target = inner_v.to_owned().trim().replace("-", ".")
             entries.push((token_path, "{ \"$$value\": \"{$target}\" }"))
-        } else if parse_hex_to_color_json(val_str) is .Some(cv) {
+        } else if parse_css_color_to_json(val_str) is .Some(cv) {
             entries.push((token_path, "{ \"$$type\": \"color\", \"$$value\": ${cv.encode()} }"))
         } else if parse_dim_str_to_json(val_str) is .Some(dv) {
             entries.push((token_path, "{ \"$$type\": \"dimension\", \"$$value\": ${dv.encode()} }"))

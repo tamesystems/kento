@@ -233,6 +233,83 @@ function parseHexToDtcg(hex) {
   return out;
 }
 
+function parseCssColorToDtcg(raw) {
+  const s = String(raw).trim();
+  const hc = parseHexToDtcg(s);
+  if (hc) return hc;
+  const m = /^(rgba?|hsla?|oklch|oklab|color)\\(([^)]+)\\)$/i.exec(s);
+  if (!m) return null;
+  const fn = m[1].toLowerCase();
+  let inner = m[2].trim();
+  let alpha = 1;
+  const slashIdx = inner.indexOf("/");
+  if (slashIdx !== -1) {
+    const aStr = inner.slice(slashIdx + 1).trim();
+    inner = inner.slice(0, slashIdx).trim();
+    alpha = aStr.endsWith("%") ? parseFloat(aStr) / 100 : parseFloat(aStr);
+    if (!Number.isFinite(alpha)) return null;
+    alpha = Math.max(0, Math.min(1, alpha));
+  }
+  const parts = inner.replace(/,/g, " ").split(/\\s+/).filter(Boolean);
+  const parseAngle = (p) => {
+    const lo = p.toLowerCase();
+    if (lo.endsWith("turn")) return parseFloat(lo) * 360;
+    if (lo.endsWith("rad")) return parseFloat(lo) * (180 / Math.PI);
+    return parseFloat(lo);
+  };
+  const parseUnitPct = (p) => (p.endsWith("%") ? parseFloat(p) / 100 : parseFloat(p));
+  if (fn === "rgb" || fn === "rgba") {
+    if (parts.length < 3) return null;
+    const ch = (p) => (p.endsWith("%") ? parseFloat(p) / 100 : parseFloat(p) / 255);
+    const r = Math.max(0, Math.min(1, ch(parts[0])));
+    const g = Math.max(0, Math.min(1, ch(parts[1])));
+    const b = Math.max(0, Math.min(1, ch(parts[2])));
+    if (parts.length >= 4 && slashIdx === -1) {
+      alpha = Math.max(0, Math.min(1, parseUnitPct(parts[3])));
+    }
+    if (![r, g, b, alpha].every(Number.isFinite)) return null;
+    const out = { colorSpace: "srgb", components: [r, g, b], alpha };
+    if (alpha >= 0.9999) {
+      out.hex = "#" + [r, g, b].map((x) => Math.round(x * 255).toString(16).padStart(2, "0")).join("");
+    }
+    return out;
+  }
+  if (fn === "hsl" || fn === "hsla") {
+    if (parts.length < 3) return null;
+    const h = parseAngle(parts[0]);
+    const sat = parseFloat(parts[1]);
+    const lig = parseFloat(parts[2]);
+    if (parts.length >= 4 && slashIdx === -1) alpha = Math.max(0, Math.min(1, parseUnitPct(parts[3])));
+    if (![h, sat, lig, alpha].every(Number.isFinite)) return null;
+    return { colorSpace: "hsl", components: [h, sat, lig], alpha };
+  }
+  if (fn === "oklch") {
+    if (parts.length < 3) return null;
+    const l = parseUnitPct(parts[0]);
+    const c = parseUnitPct(parts[1]);
+    const h = parseAngle(parts[2]);
+    if (![l, c, h, alpha].every(Number.isFinite)) return null;
+    return { colorSpace: "oklch", components: [l, c, h], alpha };
+  }
+  if (fn === "oklab") {
+    if (parts.length < 3) return null;
+    const l = parseUnitPct(parts[0]);
+    const a = parseFloat(parts[1]);
+    const b = parseFloat(parts[2]);
+    if (![l, a, b, alpha].every(Number.isFinite)) return null;
+    return { colorSpace: "oklab", components: [l, a, b], alpha };
+  }
+  if (fn === "color" && parts.length >= 4) {
+    const cs = parts[0].toLowerCase();
+    const c0 = parseUnitPct(parts[1]);
+    const c1 = parseUnitPct(parts[2]);
+    const c2 = parseUnitPct(parts[3]);
+    if (![c0, c1, c2, alpha].every(Number.isFinite)) return null;
+    return { colorSpace: cs, components: [c0, c1, c2], alpha };
+  }
+  return null;
+}
+
 export function importCss(input, roles = false) {
   const blockRe = /([^{}]+)\\{([^{}]*)\\}/g;
   const blocks = [];
@@ -256,7 +333,7 @@ export function importCss(input, roles = false) {
       const target = rawVal.slice(6, -1).trim().replace(/-/g, ".");
       return { $value: "{" + target + "}" };
     }
-    const hc = parseHexToDtcg(rawVal);
+    const hc = parseCssColorToDtcg(rawVal);
     if (hc) return { $type: "color", $value: hc };
     const dimM = /^(-?\\d+(?:\\.\\d+)?)(px|rem)$/.exec(rawVal);
     if (dimM) return { $type: "dimension", $value: { value: Number(dimM[1]), unit: dimM[2] } };
@@ -329,8 +406,8 @@ export function importFigma(input, roles = false) {
   }
   const vars = Object.values(doc.meta.variables);
   const byId = new Map(vars.map((v) => [v.id, v]));
-  const dimScopes = new Set(["GAP", "CORNER_RADIUS", "WIDTH_HEIGHT", "STROKE_FLOAT", "FONT_SIZE", "LETTER_SPACING", "EFFECT_FLOAT", "PARAGRAPH_INDENT", "PARAGRAPH_SPACING"]);
-  const numScopes = new Set(["OPACITY", "FONT_WEIGHT", "LINE_HEIGHT"]);
+  const dimScopes = new Set(["GAP", "CORNER_RADIUS", "WIDTH_HEIGHT", "STROKE_FLOAT", "FONT_SIZE", "LINE_HEIGHT", "LETTER_SPACING", "EFFECT_FLOAT", "PARAGRAPH_INDENT", "PARAGRAPH_SPACING"]);
+  const numScopes = new Set(["OPACITY", "FONT_WEIGHT"]);
 
   const inferFloatType = (v) => {
     const scopes = Array.isArray(v.scopes) ? v.scopes : [];
@@ -381,12 +458,8 @@ export function importFigma(input, roles = false) {
     }
   }
 
-  const tree = {};
-  let count = 0;
-  for (const v of vars) {
-    const pathParts = v.name.replace(/\\s+/g, "-").split("/");
-    const mv = Object.values(v.valuesByMode ?? {})[0];
-    if (mv === undefined) continue;
+  const buildLeaf = (v, mv) => {
+    if (mv === undefined) return null;
     let leaf = null;
     if (mv && typeof mv === "object" && mv.type === "VARIABLE_ALIAS" && byId.has(mv.id)) {
       const targetPath = byId.get(mv.id).name.replace(/\\s+/g, "-").replace(/\\//g, ".");
@@ -402,12 +475,82 @@ export function importFigma(input, roles = false) {
       leaf = { $type: "fontFamily", $value: String(mv) };
     }
     if (leaf) {
+      if (typeof v.description === "string" && v.description.trim()) leaf.$description = v.description;
+      if (Array.isArray(v.scopes) && v.scopes.length > 0) {
+        leaf.$extensions = { "org.kento.figmaScopes": v.scopes };
+      }
+    }
+    return leaf;
+  };
+
+  const collections = Object.values(doc.meta.variableCollections ?? {});
+  const multiModeCols = collections.filter((c) => Array.isArray(c.modes) && c.modes.length > 1);
+  if (multiModeCols.length > 0) {
+    const files = {};
+    let totalCount = 0;
+    let totalModes = 0;
+    const baseTree = {};
+    const modifiers = {};
+    const resolutionOrder = [{ $ref: "#/sets/primitives" }];
+    const multiIds = new Set(multiModeCols.map((c) => c.id));
+    for (const v of vars) {
+      if (!multiIds.has(v.variableCollectionId)) {
+        const mv = Object.values(v.valuesByMode ?? {})[0];
+        const leaf = buildLeaf(v, mv);
+        if (leaf) {
+          setNested(baseTree, v.name.replace(/\\s+/g, "-").split("/"), leaf);
+          totalCount++;
+        }
+      }
+    }
+    files["tokens/primitives.tokens.json"] = JSON.stringify(baseTree, null, 2) + "\\n";
+    for (const col of multiModeCols) {
+      const axisName = (col.name || "theme").toLowerCase().replace(/[^a-z0-9_-]+/g, "-") || "theme";
+      const contexts = {};
+      let defModeName = null;
+      for (const mode of col.modes) {
+        const mName = (mode.name || mode.modeId).toLowerCase().replace(/[^a-z0-9_-]+/g, "-") || "mode";
+        if (mode.modeId === col.defaultModeId || defModeName === null) defModeName = mName;
+        const mTree = {};
+        for (const v of vars) {
+          if (v.variableCollectionId !== col.id) continue;
+          const mv = v.valuesByMode?.[mode.modeId];
+          const leaf = buildLeaf(v, mv);
+          if (leaf) {
+            setNested(mTree, v.name.replace(/\\s+/g, "-").split("/"), leaf);
+            totalCount++;
+          }
+        }
+        const mPath = "tokens/" + axisName + "/" + mName + ".tokens.json";
+        files[mPath] = JSON.stringify(mTree, null, 2) + "\\n";
+        contexts[mName] = [{ $ref: mPath }];
+        totalModes++;
+      }
+      modifiers[axisName] = { default: defModeName, contexts };
+      resolutionOrder.push({ $ref: "#/modifiers/" + axisName });
+    }
+    files["system.resolver.json"] = JSON.stringify({
+      version: "2025.10",
+      sets: { primitives: { sources: [{ $ref: "tokens/primitives.tokens.json" }] } },
+      modifiers,
+      resolutionOrder,
+    }, null, 2) + "\\n";
+    return JSON.stringify({ ok: true, token_count: totalCount, sets_imported: 1, modes_imported: totalModes, files, warnings: [] });
+  }
+
+  const tree = {};
+  let count = 0;
+  for (const v of vars) {
+    const pathParts = v.name.replace(/\\s+/g, "-").split("/");
+    const mv = Object.values(v.valuesByMode ?? {})[0];
+    const leaf = buildLeaf(v, mv);
+    if (leaf) {
       setNested(tree, pathParts, leaf);
       count++;
     }
   }
   const body = JSON.stringify(tree, null, 2) + "\\n";
-  return JSON.stringify({ ok: true, token_count: count, files: { "tokens/tokens.tokens.json": body }, warnings: [] });
+  return JSON.stringify({ ok: true, token_count: count, sets_imported: 1, modes_imported: 1, files: { "tokens/tokens.tokens.json": body }, warnings: [] });
 }
 
 export function importTokensStudio(input, rootKey) {
@@ -465,7 +608,10 @@ export function importTokensStudio(input, rootKey) {
         lineHeights: "number", opacity: "number", number: "number", boxShadow: "shadow", shadow: "shadow",
         border: "border", typography: "typography", duration: "duration",
       };
-      const dtcgType = mapType[rawType] ?? rawType;
+      let dtcgType = mapType[rawType] ?? rawType;
+      if (rawType === "lineHeights" && typeof node.value === "string" && /^-?\\d+(?:\\.\\d+)?(?:px|rem)$/.test(node.value.trim())) {
+        dtcgType = "dimension";
+      }
       let valOut = node.value;
       if (dtcgType === "typography" && valOut && typeof valOut === "object") {
         const fsRaw = valOut.fontSize;
@@ -522,20 +668,48 @@ export function importTokensStudio(input, rootKey) {
     return c;
   };
 
+  const sanitizeFileSeg = (name) => name.replace(/[^a-zA-Z0-9_-]+/g, "-").replace(/^-+|-+$/g, "") || "set";
   const files = {};
   let totalCount = 0;
+  let setsImported = 1;
+  let modesImported = 1;
   if (topSets.length > 0 && (doc.$metadata?.tokenSetOrder || themes.length > 0 || topSets.every((s) => ["global", "common", "light", "dark", "core", "semantic", "primitives"].includes(s)))) {
+    setsImported = topSets.length;
+    const setFiles = {};
     for (const setName of topSets) {
       const conv = convertNode(doc[setName], []);
       totalCount += countTokens(conv);
-      files["tokens/" + setName + ".tokens.json"] = JSON.stringify(conv, null, 2) + "\\n";
+      const safe = sanitizeFileSeg(setName);
+      const fname = "tokens/" + safe + ".tokens.json";
+      setFiles[setName] = fname;
+      files[fname] = JSON.stringify(conv, null, 2) + "\\n";
+    }
+    if (themes.length > 0) {
+      modesImported = themes.length;
+      const contexts = {};
+      let defaultTheme = null;
+      for (const th of themes) {
+        const tName = sanitizeFileSeg(th.name || "default");
+        if (defaultTheme === null) defaultTheme = tName;
+        const active = Object.entries(th.selectedTokenSets ?? {})
+          .filter(([, st]) => st === "enabled" || st === "source")
+          .map(([sn]) => setFiles[sn])
+          .filter(Boolean)
+          .map((p) => ({ $ref: p }));
+        contexts[tName] = active;
+      }
+      files["system.resolver.json"] = JSON.stringify({
+        version: "2025.10",
+        modifiers: { theme: { default: defaultTheme, contexts } },
+        resolutionOrder: [{ $ref: "#/modifiers/theme" }],
+      }, null, 2) + "\\n";
     }
   } else {
     const conv = convertNode(doc, []);
     totalCount = countTokens(conv);
     files["tokens/tokens.tokens.json"] = JSON.stringify(conv, null, 2) + "\\n";
   }
-  return JSON.stringify({ ok: true, token_count: totalCount, files, warnings });
+  return JSON.stringify({ ok: true, token_count: totalCount, sets_imported: setsImported, modes_imported: modesImported, files, warnings });
 }
 
 export function importStyleDictionary(input) {
@@ -587,7 +761,11 @@ export function diffProjects(baseManifest, baseFiles, headManifest, headFiles, b
   if (!b.ok || !h.ok) {
     return JSON.stringify({ ok: false, diagnostics: [...(b.diagnostics ?? []), ...(h.diagnostics ?? [])] });
   }
-  const toDoc = (toks) => Object.fromEntries(Object.entries(toks).map(([k, v]) => [k, { $type: v.token_type ?? undefined, $value: v.value }]));
+  const toDoc = (toks) => Object.fromEntries(Object.entries(toks).map(([k, v]) => [k, {
+    ...(v.token_type ? { $type: v.token_type } : {}),
+    $value: v.value,
+    ...(v.deprecated != null ? { $deprecated: v.deprecated } : {}),
+  }]));
   const diff = JSON.parse(diffDocuments(JSON.stringify(toDoc(b.tokens)), JSON.stringify(toDoc(h.tokens))));
   return JSON.stringify({ ok: true, diff, diagnostics: [] });
 }
@@ -596,6 +774,19 @@ export function testProject(manifest, files, contexts = "{}") {
 }
 export function exportAuditManifest(manifest, files, contexts = "{}") {
   return callRaw({ op: "exportAuditManifest", manifest, files, contexts });
+}
+
+function srgbToOklabJs(r, g, b) {
+  const lin = (c) => (c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4));
+  const lr = lin(r), lg = lin(g), lb = lin(b);
+  const l = Math.cbrt(0.4122214708 * lr + 0.5363325363 * lg + 0.0514459929 * lb);
+  const m = Math.cbrt(0.2119034982 * lr + 0.6806995451 * lg + 0.1073969566 * lb);
+  const s = Math.cbrt(0.0883024619 * lr + 0.2817188376 * lg + 0.6299787005 * lb);
+  return [
+    0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s,
+    1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s,
+    0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s,
+  ];
 }
 
 export function auditProject(manifest, tokenFiles, sourceFiles, optionsJson = "{}") {
@@ -607,39 +798,105 @@ export function auditProject(manifest, tokenFiles, sourceFiles, optionsJson = "{
   }
   const m = manRes.manifest;
   const allowZ = new Set(m.config?.allow_z_index ?? [-1, 0, 1]);
+  const allowColors = new Set((m.config?.allow_colors ?? []).map((c) => String(c).trim().toLowerCase()));
+  const allowFs = new Set((m.config?.allow_font_sizes ?? []).map((f) => String(f).trim().toLowerCase()));
+  const generatedOuts = new Set((m.generated_outputs ?? []).map((p) => String(p).replace(/\\\\/g, "/").replace(/^\\.\\//, "")));
+  const maxDist = m.max_color_distance ?? 0.08;
+  const remBase = m.rem_base ?? 16;
   const prefixNorm = m.css_var_prefix ? "--" + m.css_var_prefix.replace(/^[.-]+|[.-]+$/g, "") + "-" : null;
   const sources = JSON.parse(sourceFiles || "{}");
   const findings = [];
-  const hexRe = /#[0-9a-fA-F]{6}\\b/g;
-  const varRe = /var\\(\\s*(--[a-zA-Z0-9_-]+)/g;
-  const fsRe = /fontSize\\s*:\\s*(\\d+(?:\\.\\d+)?)/g;
-  const zRe = /zIndex\\s*:\\s*(-?\\d+)/g;
+  const usedTokens = new Set();
 
+  const findClosestColor = (raw) => {
+    const dtcg = parseCssColorToDtcg(raw);
+    if (!dtcg || !Array.isArray(m.colors) || m.colors.length === 0) return null;
+    let lab = null;
+    if (dtcg.colorSpace === "srgb") lab = srgbToOklabJs(dtcg.components[0], dtcg.components[1], dtcg.components[2]);
+    else if (dtcg.colorSpace === "oklab") lab = dtcg.components;
+    else if (dtcg.colorSpace === "oklch") {
+      const hRad = (dtcg.components[2] * Math.PI) / 180;
+      lab = [dtcg.components[0], dtcg.components[1] * Math.cos(hRad), dtcg.components[1] * Math.sin(hRad)];
+    }
+    if (!lab) return null;
+    let best = null, bestD = maxDist + 1e-6;
+    for (const c of m.colors) {
+      if (!Array.isArray(c.oklab)) continue;
+      const dl = lab[0] - c.oklab[0], da = lab[1] - c.oklab[1], db = lab[2] - c.oklab[2];
+      const d = Math.hypot(dl, da, db) + Math.abs((dtcg.alpha ?? 1) - (c.alpha ?? 1)) * 0.5;
+      if (d < bestD) { bestD = d; best = c.path; }
+    }
+    return best;
+  };
+  const findClosestNum = (val, arr, key) => {
+    let best = null, bestD = Infinity;
+    for (const it of (arr ?? [])) {
+      const d = Math.abs(val - Number(it[key]));
+      if (d < bestD) { bestD = d; best = it.path; }
+    }
+    return best;
+  };
+
+  const colorRe = /#[0-9a-fA-F]{8}\\b|#[0-9a-fA-F]{6}\\b|#[0-9a-fA-F]{3}\\b|(?:rgba?|hsla?|oklch|oklab)\\([^)]+\\)/g;
+  const varRe = /var\\(\\s*(--[a-zA-Z0-9_-]+)/g;
+  const fsCssRe = /font-size\\s*:\\s*(\\d+(?:\\.\\d+)?)(px|rem)/gi;
+  const fsJsRe = /fontSize\\s*:\\s*(\\d+(?:\\.\\d+)?)/g;
+  const zCssRe = /z-index\\s*:\\s*(-?\\d+)/gi;
+  const zJsRe = /zIndex\\s*:\\s*(-?\\d+)/g;
+
+  let filesScanned = 0;
   for (const [file, content] of Object.entries(sources)) {
+    const normFile = file.replace(/\\\\/g, "/").replace(/^\\.\\//, "");
+    if (generatedOuts.has(normFile)) continue;
+    filesScanned++;
     const lines = String(content).split("\\n");
-    lines.forEach((line, idx) => {
+    let ignoreNext = false;
+    lines.forEach((origLine, idx) => {
       const ln = idx + 1;
-      for (const hit of line.matchAll(hexRe)) {
-        const raw = hit[0];
-        const sug = m.colors?.[0]?.path ?? null;
-        findings.push({ rule: "raw-color", file, line: ln, column: (hit.index ?? 0) + 1, raw_value: raw, suggestion: sug, fingerprint: file + ":" + ln + ":color:" + raw.toLowerCase() });
-      }
+      const ignoreThis = ignoreNext || origLine.includes("kento-audit-ignore");
+      ignoreNext = origLine.includes("kento-audit-ignore-next-line");
+      const line = origLine.replace(/\\/\\*.*?\\*\\//g, "").replace(/(^|[^:])\\/\\/.*$/, "$1");
+      if (ignoreThis || !line.trim()) return;
+
       for (const hit of line.matchAll(varRe)) {
         const vn = hit[1];
         const entry = m.css_vars?.[vn];
-        if (entry && entry.deprecated != null) {
-          findings.push({ rule: "deprecated-css-var", file, line: ln, column: (hit.index ?? 0) + 1, raw_value: vn, suggestion: entry.path, fingerprint: file + ":" + ln + ":dep:" + vn });
-        } else if (!entry && prefixNorm && vn.startsWith(prefixNorm)) {
+        if (entry) {
+          usedTokens.add(entry.path);
+          if (entry.deprecated != null) {
+            findings.push({ rule: "deprecated-css-var", file, line: ln, column: (hit.index ?? 0) + 1, raw_value: vn, suggestion: entry.path, fingerprint: file + ":" + ln + ":dep:" + vn });
+          }
+        } else if (prefixNorm && vn.startsWith(prefixNorm)) {
           findings.push({ rule: "unknown-css-var", file, line: ln, column: (hit.index ?? 0) + 1, raw_value: vn, suggestion: null, fingerprint: file + ":" + ln + ":var:" + vn });
         }
       }
-      for (const hit of line.matchAll(fsRe)) {
-        findings.push({ rule: "raw-font-size", file, line: ln, column: (hit.index ?? 0) + 1, raw_value: hit[1], suggestion: m.font_sizes?.[0]?.path ?? null, fingerprint: file + ":" + ln + ":fs:" + hit[1] });
+      for (const hit of line.matchAll(colorRe)) {
+        const raw = hit[0];
+        if (allowColors.has(raw.toLowerCase())) continue;
+        const sug = findClosestColor(raw);
+        findings.push({ rule: "raw-color", file, line: ln, column: (hit.index ?? 0) + 1, raw_value: raw, suggestion: sug, fingerprint: file + ":" + ln + ":color:" + raw.toLowerCase() });
       }
-      for (const hit of line.matchAll(zRe)) {
+      for (const hit of line.matchAll(fsCssRe)) {
+        const raw = hit[1] + hit[2];
+        if (allowFs.has(raw.toLowerCase())) continue;
+        const px = hit[2].toLowerCase() === "rem" ? Number(hit[1]) * remBase : Number(hit[1]);
+        findings.push({ rule: "raw-font-size", file, line: ln, column: (hit.index ?? 0) + 1, raw_value: raw, suggestion: findClosestNum(px, m.font_sizes, "px"), fingerprint: file + ":" + ln + ":fs:" + raw.toLowerCase() });
+      }
+      for (const hit of line.matchAll(fsJsRe)) {
+        const raw = hit[1];
+        if (allowFs.has(raw) || allowFs.has(raw + "px")) continue;
+        findings.push({ rule: "raw-font-size", file, line: ln, column: (hit.index ?? 0) + 1, raw_value: raw, suggestion: findClosestNum(Number(raw), m.font_sizes, "px"), fingerprint: file + ":" + ln + ":fs:" + raw });
+      }
+      for (const hit of line.matchAll(zCssRe)) {
         const zv = Number(hit[1]);
         if (!allowZ.has(zv)) {
-          findings.push({ rule: "raw-z-index", file, line: ln, column: (hit.index ?? 0) + 1, raw_value: hit[1], suggestion: m.z_indices?.[0]?.path ?? null, fingerprint: file + ":" + ln + ":z:" + hit[1] });
+          findings.push({ rule: "raw-z-index", file, line: ln, column: (hit.index ?? 0) + 1, raw_value: hit[1], suggestion: findClosestNum(zv, m.z_indices, "value"), fingerprint: file + ":" + ln + ":z:" + hit[1] });
+        }
+      }
+      for (const hit of line.matchAll(zJsRe)) {
+        const zv = Number(hit[1]);
+        if (!allowZ.has(zv)) {
+          findings.push({ rule: "raw-z-index", file, line: ln, column: (hit.index ?? 0) + 1, raw_value: hit[1], suggestion: findClosestNum(zv, m.z_indices, "value"), fingerprint: file + ":" + ln + ":z:" + hit[1] });
         }
       }
     });
@@ -647,9 +904,10 @@ export function auditProject(manifest, tokenFiles, sourceFiles, optionsJson = "{
   const baseSet = new Set(opts.baseline?.entries ?? []);
   const filtered = findings.filter((f) => !baseSet.has(f.fingerprint));
   const suppressed = findings.length - filtered.length;
+  const unused_tokens = Object.keys(m.tokens ?? {}).filter((p) => !usedTokens.has(p)).sort();
   return JSON.stringify({
     ok: filtered.length === 0,
-    report: { ok: filtered.length === 0, files_scanned: Object.keys(sources).length, findings: filtered, suppressed_by_baseline: suppressed, unused_tokens: [] },
+    report: { ok: filtered.length === 0, files_scanned: filesScanned, findings: filtered, suppressed_by_baseline: suppressed, unused_tokens },
     manifest: m,
     diagnostics: manRes.diagnostics ?? [],
   });

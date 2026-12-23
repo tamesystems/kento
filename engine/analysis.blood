@@ -36,6 +36,7 @@ pub enum TokenChangeKind {
     Removed,
     TypeChanged,
     ValueChanged,
+    Deprecated,
 }
 
 pub struct TokenChange {
@@ -44,6 +45,7 @@ pub struct TokenChange {
     pub breaking: bool,
     pub before: Option<str> = .None,
     pub after: Option<str> = .None,
+    pub dependents: Vec<str> = [],
 }
 
 pub struct SemanticDiff {
@@ -52,8 +54,23 @@ pub struct SemanticDiff {
     pub removed: u64,
     pub type_changed: u64,
     pub value_changed: u64,
+    pub deprecated: u64 = 0,
     pub breaking_count: u64,
     pub bump: SemVerBump,
+}
+
+pub fn compute_transitive_dependents(resolved: Map<str, ResolvedToken>, target_path: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for path in resolved.keys_view() {
+        if path == target_path { continue }
+        if resolved.get_view(path) is .Some(tok) {
+            if tok.alias_chain.contains(target_path) {
+                out.push(path.clone())
+            }
+        }
+    }
+    out.sort()
+    out
 }
 
 pub fn diff_snapshots(
@@ -65,10 +82,16 @@ pub fn diff_snapshots(
     let removed: u64 = 0
     let type_changed: u64 = 0
     let value_changed: u64 = 0
+    let deprecated: u64 = 0
     let breaking_count: u64 = 0
 
-    for path in base.keys_view() {
+    let base_keys: Vec<str> = []
+    for k in base.keys_view() { base_keys.push(k.clone()) }
+    base_keys.sort()
+
+    for path in base_keys {
         let .Some(bt) = base.get_view(path) else { continue }
+        let deps = compute_transitive_dependents(base, path)
         match head.get_view(path) {
             .None => {
                 removed += 1
@@ -79,6 +102,7 @@ pub fn diff_snapshots(
                     breaking: true,
                     before: .Some(format_css_value(bt)),
                     after: .None,
+                    dependents: deps,
                 })
             },
             .Some(ht) => {
@@ -93,18 +117,35 @@ pub fn diff_snapshots(
                         breaking: true,
                         before: .Some(bty),
                         after: .Some(hty),
+                        dependents: deps,
                     })
                 } else {
-                    let bv = format_css_value(bt)
-                    let hv = format_css_value(ht)
-                    if bv != hv {
+                    let b_enc = bt.value.encode()
+                    let h_enc = ht.value.encode()
+                    if b_enc != h_enc {
                         value_changed += 1
+                        let bv = format_css_value(bt)
+                        let hv = format_css_value(ht)
+                        let bef = if bv != hv { bv } else { b_enc }
+                        let aft = if bv != hv { hv } else { h_enc }
                         changes.push(TokenChange {
                             path: path.clone(),
                             kind: .ValueChanged,
                             breaking: false,
-                            before: .Some(bv),
-                            after: .Some(hv),
+                            before: .Some(bef),
+                            after: .Some(aft),
+                            dependents: deps.clone(),
+                        })
+                    }
+                    if bt.deprecated.is_none() && ht.deprecated is .Some(msg) {
+                        deprecated += 1
+                        changes.push(TokenChange {
+                            path: path.clone(),
+                            kind: .Deprecated,
+                            breaking: false,
+                            before: .None,
+                            after: .Some(msg.clone()),
+                            dependents: deps,
                         })
                     }
                 }
@@ -112,7 +153,11 @@ pub fn diff_snapshots(
         }
     }
 
-    for path in head.keys_view() {
+    let head_keys: Vec<str> = []
+    for k in head.keys_view() { head_keys.push(k.clone()) }
+    head_keys.sort()
+
+    for path in head_keys {
         if !base.contains(path) {
             if head.get_view(path) is .Some(ht) {
                 added += 1
@@ -122,6 +167,7 @@ pub fn diff_snapshots(
                     breaking: false,
                     before: .None,
                     after: .Some(format_css_value(ht)),
+                    dependents: [],
                 })
             }
         }
@@ -129,7 +175,7 @@ pub fn diff_snapshots(
 
     let bump = if breaking_count > 0 {
         SemVerBump.Major
-    } else if added > 0 {
+    } else if added > 0 || deprecated > 0 {
         SemVerBump.Minor
     } else if value_changed > 0 {
         SemVerBump.Patch
@@ -137,7 +183,61 @@ pub fn diff_snapshots(
         SemVerBump.None
     }
 
-    SemanticDiff { changes, added, removed, type_changed, value_changed, breaking_count, bump }
+    SemanticDiff { changes, added, removed, type_changed, value_changed, deprecated, breaking_count, bump }
+}
+
+pub fn render_diff_json(d: SemanticDiff) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("{\"suggested_bump\":\"")
+    out.push_str(d.bump.as_str())
+    out.push_str("\",\"summary\":{\"added\":")
+    out.push_u64(d.added)
+    out.push_str(",\"removed\":")
+    out.push_u64(d.removed)
+    out.push_str(",\"type_changed\":")
+    out.push_u64(d.type_changed)
+    out.push_str(",\"value_changed\":")
+    out.push_u64(d.value_changed)
+    out.push_str(",\"modified\":")
+    out.push_u64(d.value_changed + d.type_changed)
+    out.push_str(",\"deprecated\":")
+    out.push_u64(d.deprecated)
+    out.push_str(",\"breaking\":")
+    out.push_u64(d.breaking_count)
+    out.push_str("},\"changes\":[")
+    for i in 0..d.changes.len() {
+        let c = d.changes[i]
+        if i > 0 { out.push_byte(',') }
+        let kind_str = match c.kind {
+            .Added => "added",
+            .Removed => "removed",
+            .TypeChanged => "type_changed",
+            .ValueChanged => "value_changed",
+            .Deprecated => "deprecated",
+        }
+        let sev = if c.breaking { "breaking" } else { "non_breaking" }
+        out.push_str("{\"path\":")
+        std.json.push_str(mut out, c.path)
+        out.push_str(",\"severity\":\"$sev\",\"breaking\":")
+        out.push_str(if c.breaking { "true" } else { "false" })
+        out.push_str(",\"kind\":{\"type\":\"$kind_str\"")
+        if c.before is .Some(b) {
+            out.push_str(",\"before\":")
+            std.json.push_str(mut out, b)
+        }
+        if c.after is .Some(a) {
+            out.push_str(",\"after\":")
+            std.json.push_str(mut out, a)
+        }
+        out.push_str("},\"dependents\":[")
+        for di in 0..c.dependents.len() {
+            if di > 0 { out.push_byte(',') }
+            std.json.push_str(mut out, c.dependents[di])
+        }
+        out.push_str("]}")
+    }
+    out.push_str("]}")
+    out.to_str() ?? "{}"
 }
 
 pub fn render_diff_markdown(diff: SemanticDiff, current_ver: Option<str>) -> str {
@@ -175,6 +275,7 @@ pub fn render_diff_markdown(diff: SemanticDiff, current_ver: Option<str>) -> str
                 .Removed => "BREAKING Removed",
                 .TypeChanged => "BREAKING Type",
                 .ValueChanged => "Changed",
+                .Deprecated => "Deprecated",
             }
             let bef = match c.before { .Some(s) => s, .None => "—" }
             let aft = match c.after { .Some(s) => s, .None => "—" }
@@ -768,6 +869,7 @@ fn fix_json_node(v: std.json.Value, inherited_ty: Option<str>, mut fixed_count: 
         .Some(tv) => tv.as_str(),
         .None => inherited_ty.clone(),
     }
+    let inferred_ty: Option<str> = .None
     let ob = std.json.object()
     let n = if keys.len() < values.len() { keys.len() } else { values.len() }
     for i in 0..n {
@@ -779,6 +881,7 @@ fn fix_json_node(v: std.json.Value, inherited_ty: Option<str>, mut fixed_count: 
                     if own_ty == .Some("color") || s.starts_with("#") {
                         if parse_hex_to_color_json(s) is .Some(cval) {
                             fixed_count += 1
+                            if own_ty.is_none() { inferred_ty = .Some("color") }
                             ob.push(k.clone(), cval)
                             continue
                         }
@@ -786,6 +889,7 @@ fn fix_json_node(v: std.json.Value, inherited_ty: Option<str>, mut fixed_count: 
                     if own_ty == .Some("dimension") || s.ends_with("px") || s.ends_with("rem") {
                         if parse_dim_str_to_json(s) is .Some(dval) {
                             fixed_count += 1
+                            if own_ty.is_none() { inferred_ty = .Some("dimension") }
                             ob.push(k.clone(), dval)
                             continue
                         }
@@ -795,6 +899,9 @@ fn fix_json_node(v: std.json.Value, inherited_ty: Option<str>, mut fixed_count: 
             } else {
                 ob.push(k.clone(), fix_composite_value(val, mut fixed_count))
             }
+        } else if k == "$$root" {
+            let child = fix_json_node(val, own_ty, mut fixed_count)
+            ob.push(k.clone(), child)
         } else if k.starts_with("$$") {
             ob.push(k.clone(), val.clone())
         } else {
@@ -802,19 +909,70 @@ fn fix_json_node(v: std.json.Value, inherited_ty: Option<str>, mut fixed_count: 
             ob.push(k.clone(), child)
         }
     }
+    if inferred_ty is .Some(ity) && v.get_view("$$type").is_none() {
+        ob.push("$$type", .Str { value: ity })
+    }
     ob.finish()
+}
+
+fn canonical_key_rank(k: str) -> u64 {
+    match k {
+        "$$schema" => 0,
+        "$$type" => 1,
+        "$$value" => 2,
+        "$$description" => 3,
+        "$$deprecated" => 4,
+        "$$extensions" => 5,
+        "$$extends" => 6,
+        "$$root" => 7,
+        _ => 100,
+    }
+}
+
+fn canonicalize_json_value(v: std.json.Value) -> std.json.Value {
+    match v {
+        .Object { keys, values } => {
+            let n = if keys.len() < values.len() { keys.len() } else { values.len() }
+            let pairs: Vec<(str, std.json.Value)> = []
+            for i in 0..n {
+                pairs.push((keys.get(i).clone(), canonicalize_json_value(values.get(i))))
+            }
+            pairs.sort_by { a, b =>
+                let ra = canonical_key_rank(a.0)
+                let rb = canonical_key_rank(b.0)
+                if ra < rb { .Less }
+                else if ra > rb { .Greater }
+                else { std.text.cmp(a.0, b.0) }
+            }
+            let ob = std.json.object()
+            for p in pairs {
+                ob.push(p.0.clone(), p.1.clone())
+            }
+            ob.finish()
+        },
+        .List { items } => {
+            let out: buf<std.json.Value> = std.buf.new()
+            for i in 0..items.len() {
+                std.buf.push(mut out, canonicalize_json_value(items.get(i)))
+            }
+            .List { items: out }
+        },
+        _ => v.clone(),
+    }
 }
 
 pub fn fix_dtcg_str(raw: str) -> Result<(str, u64), str> {
     let parsed = try { std.json.Value.parse(raw)? } catch { std.json.Bad { .. } => return .Err("invalid JSON") }
     let count: u64 = 0
-    let fixed = fix_json_node(parsed, .None, mut count)
+    let fixed = canonicalize_json_value(fix_json_node(parsed, .None, mut count))
     let pretty = try { std.json.format_pretty(fixed.encode())? } catch { std.json.Bad { .. } => fixed.encode() }
     .Ok(("$pretty\n", count))
 }
 
 pub fn format_dtcg_str(raw: str) -> Result<str, str> {
-    let pretty = try { std.json.format_pretty(raw)? } catch { std.json.Bad { .. } => return .Err("invalid JSON") }
+    let parsed = try { std.json.Value.parse(raw)? } catch { std.json.Bad { .. } => return .Err("invalid JSON") }
+    let canon = canonicalize_json_value(parsed)
+    let pretty = try { std.json.format_pretty(canon.encode())? } catch { std.json.Bad { .. } => return .Err("invalid JSON") }
     .Ok("$pretty\n")
 }
 

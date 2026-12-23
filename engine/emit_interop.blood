@@ -193,56 +193,191 @@ pub fn render_figma(graph: TokenGraph, resolved: Map<str, ResolvedToken>, target
 // 20. Tokens Studio JSON (`plugin = "tokens-studio"` / `"tokens_studio"`)
 // ---------------------------------------------------------------------------
 
+pub fn color_to_ts_hex(v: ColorValue) -> str {
+    let rgb: (f64, f64, f64) = try { v.to_srgb_gamut_mapped()? } catch { ColorError { .. } => (0.0, 0.0, 0.0) }
+    let r = (std.f64.clamp(rgb.0, 0.0, 1.0) * 255.0).round().to_u8()
+    let g = (std.f64.clamp(rgb.1, 0.0, 1.0) * 255.0).round().to_u8()
+    let b = (std.f64.clamp(rgb.2, 0.0, 1.0) * 255.0).round().to_u8()
+    let a = (std.f64.clamp(v.alpha, 0.0, 1.0) * 255.0).round().to_u8()
+    let out = std.bytes.Bytes.with_capacity(9)
+    out.push_byte('#')
+    let bytes: Vec<u8> = if a < 255 { [r, g, b, a] } else { [r, g, b] }
+    for x in bytes {
+        let hi = (x >> 4) & 0x0f
+        let lo = x & 0x0f
+        out.push_byte(if hi < 10 { '0' + hi } else { 'a' + (hi - 10) })
+        out.push_byte(if lo < 10 { '0' + lo } else { 'a' + (lo - 10) })
+    }
+    out.to_str() ?? "#000000"
+}
+
+pub fn tokens_studio_type_name(tt: TokenType) -> str {
+    match tt {
+        .Shadow => "boxShadow",
+        _ => tt.as_dtcg_str(),
+    }
+}
+
+fn push_ts_shadow_layer(mut out: std.bytes.Bytes, layer: ShadowLayer) {
+    out.push_str("{ \"x\": ")
+    std.json.push_str(mut out, layer.offset_x.format_css())
+    out.push_str(", \"y\": ")
+    std.json.push_str(mut out, layer.offset_y.format_css())
+    out.push_str(", \"blur\": ")
+    std.json.push_str(mut out, layer.blur.format_css())
+    out.push_str(", \"spread\": ")
+    std.json.push_str(mut out, layer.spread.format_css())
+    out.push_str(", \"color\": ")
+    std.json.push_str(mut out, color_to_ts_hex(layer.color))
+    out.push_str(", \"type\": \"")
+    out.push_str(if layer.inset { "innerShadow" } else { "dropShadow" })
+    out.push_str("\" }")
+}
+
+pub fn format_tokens_studio_value_json(tok: ResolvedToken) -> str {
+    let out = std.bytes.Bytes.with_capacity(96)
+    match tok.typed {
+        .Some(.Number { v }) => out.push_str(fmt_f64(v)),
+        .Some(.FontWeight { v }) => out.push_str(std.text.show(v)),
+        .Some(.Color { v }) => std.json.push_str(mut out, color_to_ts_hex(v)),
+        .Some(.Dimension { v }) => std.json.push_str(mut out, v.format_css()),
+        .Some(.Duration { v }) => std.json.push_str(mut out, v.format_css()),
+        .Some(.FontFamily { v }) => {
+            let ff = match v { .Single { name } => name, .Stack { names } => std.text.join(names, ", ") }
+            std.json.push_str(mut out, ff)
+        },
+        .Some(.CubicBezier { x1, y1, x2, y2 }) => {
+            out.push_str("[${fmt_f64(x1)}, ${fmt_f64(y1)}, ${fmt_f64(x2)}, ${fmt_f64(y2)}]")
+        },
+        .Some(.StrokeStyle { v }) => {
+            match v {
+                .Keyword { kind } => std.json.push_str(mut out, kind.as_str()),
+                .Object { dash_array, line_cap } => {
+                    out.push_str("{ \"dashArray\": [")
+                    for i in 0..dash_array.len() {
+                        if i > 0 { out.push_str(", ") }
+                        std.json.push_str(mut out, dash_array[i].format_css())
+                    }
+                    out.push_str("], \"lineCap\": ")
+                    std.json.push_str(mut out, line_cap)
+                    out.push_str(" }")
+                },
+            }
+        },
+        .Some(.Border { v }) => {
+            out.push_str("{ \"color\": ")
+            std.json.push_str(mut out, color_to_ts_hex(v.color))
+            out.push_str(", \"width\": ")
+            std.json.push_str(mut out, v.width.format_css())
+            out.push_str(", \"style\": ")
+            match v.style {
+                .Keyword { kind } => std.json.push_str(mut out, kind.as_str()),
+                .Object { dash_array, line_cap } => {
+                    out.push_str("{ \"dashArray\": [")
+                    for i in 0..dash_array.len() {
+                        if i > 0 { out.push_str(", ") }
+                        std.json.push_str(mut out, dash_array[i].format_css())
+                    }
+                    out.push_str("], \"lineCap\": ")
+                    std.json.push_str(mut out, line_cap)
+                    out.push_str(" }")
+                },
+            }
+            out.push_str(" }")
+        },
+        .Some(.Transition { v }) => {
+            out.push_str("{ \"duration\": ")
+            std.json.push_str(mut out, v.duration.format_css())
+            out.push_str(", \"delay\": ")
+            std.json.push_str(mut out, v.delay.format_css())
+            out.push_str(", \"timingFunction\": [${fmt_f64(v.x1)}, ${fmt_f64(v.y1)}, ${fmt_f64(v.x2)}, ${fmt_f64(v.y2)}] }")
+        },
+        .Some(.Shadow { layers }) => {
+            if layers.len() == 1 {
+                push_ts_shadow_layer(mut out, layers[0])
+            } else {
+                out.push_byte('[')
+                for i in 0..layers.len() {
+                    if i > 0 { out.push_str(", ") }
+                    push_ts_shadow_layer(mut out, layers[i])
+                }
+                out.push_byte(']')
+            }
+        },
+        .Some(.Typography { v }) => {
+            out.push_str("{ \"fontFamily\": ")
+            let ff = match v.font_family { .Single { name } => name, .Stack { names } => std.text.join(names, ", ") }
+            std.json.push_str(mut out, ff)
+            out.push_str(", \"fontWeight\": ")
+            std.json.push_str(mut out, std.text.show(v.font_weight))
+            out.push_str(", \"fontSize\": ")
+            std.json.push_str(mut out, v.font_size.format_css())
+            out.push_str(", \"lineHeight\": ")
+            let lh_pct = (v.line_height * 100.0).round()
+            std.json.push_str(mut out, "${fmt_f64(lh_pct)}%")
+            out.push_str(", \"letterSpacing\": ")
+            std.json.push_str(mut out, v.letter_spacing.format_css())
+            out.push_str(" }")
+        },
+        .Some(.Gradient { .. }) => std.json.push_str(mut out, format_css_value(tok)),
+        .None => out.push_str(tok.value.encode()),
+    }
+    out.to_str() ?? "null"
+}
+
+pub fn format_tokens_studio_leaf(
+    graph: TokenGraph,
+    path: str,
+    tok: ResolvedToken,
+    resolved: Map<str, ResolvedToken>,
+    target: TargetConfig,
+) -> str {
+    let leaf = std.bytes.Bytes.with_capacity(128)
+    leaf.push_str("{ \"value\": ")
+    let wrote_val = false
+    if target.preserve_references {
+        if graph.nodes.get_view(path) is .Some(node) {
+            if node.value is .Alias { target: at } {
+                let at_owned = at.clone()
+                if resolved.contains(at_owned) {
+                    let ref_out = if target.root_key is .Some(rk) {
+                        if at_owned.ends_with(".$$root") {
+                            let h: view str = at_owned[0..at_owned.len() - 6]
+                            "${h.to_owned()}.$rk"
+                        } else if at_owned == "$$root" {
+                            rk.clone()
+                        } else {
+                            at_owned.clone()
+                        }
+                    } else {
+                        at_owned.clone()
+                    }
+                    std.json.push_str(mut leaf, "{$ref_out}")
+                    wrote_val = true
+                }
+            }
+        }
+    }
+    if !wrote_val {
+        leaf.push_str(format_tokens_studio_value_json(tok))
+    }
+    if tok.token_type is .Some(tt) {
+        leaf.push_str(", \"type\": ")
+        std.json.push_str(mut leaf, tokens_studio_type_name(tt))
+    }
+    if tok.description is .Some(d) {
+        leaf.push_str(", \"description\": ")
+        std.json.push_str(mut leaf, d)
+    }
+    leaf.push_str(" }")
+    leaf.to_str() ?? "{}"
+}
+
 pub fn render_tokens_studio(graph: TokenGraph, resolved: Map<str, ResolvedToken>, target: TargetConfig) -> str {
     let entries: Vec<(str, str)> = []
     let keys = resolved.keys_view()
     for path in keys {
         let .Some(tok) = resolved.get_view(path) else { continue }
-        let leaf = std.bytes.Bytes.with_capacity(96)
-        leaf.push_str("{ \"value\": ")
-        let wrote_val = false
-        if target.preserve_references {
-            if graph.nodes.get_view(path) is .Some(node) {
-                if node.value is .Alias { target: at } {
-                    let at_owned = at.clone()
-                    if resolved.contains(at_owned) {
-                        let ref_out = if target.root_key is .Some(rk) {
-                            if at_owned.ends_with(".$$root") {
-                                let h: view str = at_owned[0..at_owned.len() - 6]
-                                "${h.to_owned()}.$rk"
-                            } else if at_owned == "$$root" {
-                                rk.clone()
-                            } else {
-                                at_owned.clone()
-                            }
-                        } else {
-                            at_owned.clone()
-                        }
-                        std.json.push_str(mut leaf, "{$ref_out}")
-                        wrote_val = true
-                    }
-                }
-            }
-        }
-        if !wrote_val {
-            match tok.typed {
-                .Some(.Number { v }) => leaf.push_str(fmt_f64(v)),
-                .Some(.Color { v }) => {
-                    let s = try { v.to_hex()? } catch { ColorError { .. } => v.to_css() }
-                    std.json.push_str(mut leaf, s)
-                },
-                _ => std.json.push_str(mut leaf, format_css_value(tok)),
-            }
-        }
-        if tok.token_type is .Some(tt) {
-            leaf.push_str(", \"type\": ")
-            std.json.push_str(mut leaf, tt.as_dtcg_str())
-        }
-        if tok.description is .Some(d) {
-            leaf.push_str(", \"description\": ")
-            std.json.push_str(mut leaf, d)
-        }
-        leaf.push_str(" }")
         let clean_path = if target.root_key is .Some(rk) {
             if path.ends_with(".$$root") {
                 let head: view str = path[0..path.len() - 6]
@@ -255,7 +390,7 @@ pub fn render_tokens_studio(graph: TokenGraph, resolved: Map<str, ResolvedToken>
         } else {
             transform_token_path(path, target)
         }
-        entries.push(("global.$clean_path", leaf.to_str() ?? "{}"))
+        entries.push(("global.$clean_path", format_tokens_studio_leaf(graph, path, tok.to_owned(), resolved, target)))
     }
     let body = emit_nested_json_tree(entries.view_of())
     let trimmed = body.trim()

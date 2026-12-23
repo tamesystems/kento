@@ -96,39 +96,7 @@ fn push_resolved_tokens_obj(mut out: std.bytes.Bytes, tokens: Map<str, kento.Res
 }
 
 fn render_diff_obj(d: kento.SemanticDiff) -> str {
-    let out = std.bytes.Bytes.new()
-    out.push_str("{\"suggested_bump\":\"")
-    out.push_str(d.bump.as_str())
-    out.push_str("\",\"summary\":{\"added\":")
-    out.push_u64(d.added)
-    out.push_str(",\"removed\":")
-    out.push_u64(d.removed)
-    out.push_str(",\"type_changed\":")
-    out.push_u64(d.type_changed)
-    out.push_str(",\"value_changed\":")
-    out.push_u64(d.value_changed)
-    out.push_str(",\"modified\":")
-    out.push_u64(d.value_changed + d.type_changed)
-    out.push_str(",\"breaking\":")
-    out.push_u64(d.breaking_count)
-    out.push_str("},\"changes\":[")
-    for i in 0..d.changes.len() {
-        let c = d.changes[i]
-        if i > 0 { out.push_byte(',') }
-        let kind = match c.kind {
-            .Added => "added",
-            .Removed => "removed",
-            .TypeChanged => "type_changed",
-            .ValueChanged => "value_changed",
-        }
-        out.push_str("{\"path\":")
-        std.json.push_str(mut out, c.path)
-        out.push_str(",\"kind\":\"$kind\",\"breaking\":")
-        out.push_str(if c.kind == .Removed || c.kind == .TypeChanged { "true" } else { "false" })
-        out.push_byte('}')
-    }
-    out.push_str("]}")
-    out.to_str() ?? "{}"
+    kento.render_diff_json(d)
 }
 
 fn err_json(msg: str) -> str {
