@@ -809,7 +809,7 @@
     <div class="container">
       <h1>Design tokens, <span class="accent">locked in registration.</span></h1>
       <p class="hero-lead">
-        <a class="inline-link" href="#dtcg">DTCG 2025.10</a> design token compiler. 21 platforms, 14 color spaces, zero Node required.
+        <a class="inline-link" href="#dtcg">DTCG 2025.10</a> design token compiler in <a class="inline-link" href="https://blood-lang.org/" target="_blank" rel="noreferrer">Blood</a>. 21 platforms, 14 color spaces, 3.6&nbsp;MB native CLI, 1.7&nbsp;MB zero-import WASM.
       </p>
 
       <div class="hero-cta">
@@ -998,9 +998,9 @@
     <div class="container">
       <div class="section-head">
         <div>
-          <h2>33–57× faster</h2>
+          <h2>44–65× faster</h2>
           <p class="section-sub">
-            Cold CLI → CSS on Apple M3 (median of 7 runs; WASM in Node).
+            Pure-Blood cold CLI → CSS on Apple M3 (median of 7 runs; pure-Blood WASM in Node).
           </p>
         </div>
       </div>
@@ -1011,23 +1011,23 @@
             <div class="bar-title"><strong>2,500-token Stress Corpus</strong><span>Lower is faster</span></div>
             <div class="bar-row">
               <span>Kento CLI</span>
-              <div class="bar-track"><div class="bar-fill kento" style="width:3.0%"></div></div>
-              <span>14.8ms</span>
+              <div class="bar-track"><div class="bar-fill kento" style="width:2.3%"></div></div>
+              <span>11.0ms</span>
             </div>
             <div class="bar-row">
               <span>Kento WASM</span>
-              <div class="bar-track"><div class="bar-fill wasm" style="width:4.3%"></div></div>
-              <span>21.0ms</span>
+              <div class="bar-track"><div class="bar-fill wasm" style="width:2.6%"></div></div>
+              <span>12.8ms</span>
             </div>
             <div class="bar-row">
               <span>Style Dict v4</span>
-              <div class="bar-track"><div class="bar-fill other" style="width:42.6%"></div></div>
-              <span>209.5ms</span>
+              <div class="bar-track"><div class="bar-fill other" style="width:42.3%"></div></div>
+              <span>205.3ms</span>
             </div>
             <div class="bar-row">
               <span>Terrazzo 2.11</span>
               <div class="bar-track"><div class="bar-fill other" style="width:100%"></div></div>
-              <span>492.0ms</span>
+              <span>485.5ms</span>
             </div>
           </div>
 
@@ -1035,23 +1035,23 @@
             <div class="bar-title"><strong>Shopify Polaris (67 tokens)</strong><span>Cold CLI → CSS</span></div>
             <div class="bar-row">
               <span>Kento CLI</span>
-              <div class="bar-track"><div class="bar-fill kento" style="width:1.8%"></div></div>
-              <span>2.8ms</span>
+              <div class="bar-track"><div class="bar-fill kento" style="width:1.6%"></div></div>
+              <span>2.4ms</span>
             </div>
             <div class="bar-row">
               <span>Kento WASM</span>
-              <div class="bar-track"><div class="bar-fill wasm" style="width:0.7%"></div></div>
-              <span>1.1ms</span>
+              <div class="bar-track"><div class="bar-fill wasm" style="width:0.5%"></div></div>
+              <span>0.7ms</span>
             </div>
             <div class="bar-row">
               <span>Style Dict v4</span>
-              <div class="bar-track"><div class="bar-fill other" style="width:71.3%"></div></div>
-              <span>111.9ms</span>
+              <div class="bar-track"><div class="bar-fill other" style="width:71.1%"></div></div>
+              <span>109.5ms</span>
             </div>
             <div class="bar-row">
               <span>Terrazzo 2.11</span>
               <div class="bar-track"><div class="bar-fill other" style="width:100%"></div></div>
-              <span>157.0ms</span>
+              <span>154.1ms</span>
             </div>
           </div>
         </div>
@@ -1072,39 +1072,39 @@
               <tr>
                 <td>Shopify Polaris</td>
                 <td class="num">67</td>
-                <td class="num"><strong style="color:var(--vermilion)">2.8ms</strong></td>
-                <td class="num">1.1ms</td>
-                <td class="num">157.0ms</td>
-                <td class="num">111.9ms</td>
+                <td class="num"><strong style="color:var(--vermilion)">2.4ms</strong></td>
+                <td class="num">0.7ms</td>
+                <td class="num">154.1ms</td>
+                <td class="num">109.5ms</td>
               </tr>
               <tr>
                 <td>Figma SDS</td>
                 <td class="num">298</td>
-                <td class="num"><strong style="color:var(--vermilion)">3.6ms</strong></td>
-                <td class="num">3.9ms</td>
-                <td class="num">192.8ms</td>
-                <td class="num">124.7ms</td>
+                <td class="num"><strong style="color:var(--vermilion)">3.0ms</strong></td>
+                <td class="num">2.2ms</td>
+                <td class="num">187.3ms</td>
+                <td class="num">121.5ms</td>
               </tr>
               <tr>
                 <td>GitHub Primer</td>
                 <td class="num">1,473</td>
-                <td class="num"><strong style="color:var(--vermilion)">18.2ms</strong></td>
-                <td class="num">32.7ms</td>
+                <td class="num"><strong style="color:var(--vermilion)">20.0ms</strong></td>
+                <td class="num">24.1ms</td>
                 <td class="num">—</td>
-                <td class="num">301.7ms</td>
+                <td class="num">292.7ms</td>
               </tr>
               <tr>
                 <td>Stress Corpus</td>
                 <td class="num">2,500</td>
-                <td class="num"><strong style="color:var(--vermilion)">14.8ms</strong></td>
-                <td class="num">21.0ms</td>
-                <td class="num">492.0ms</td>
-                <td class="num">209.5ms</td>
+                <td class="num"><strong style="color:var(--vermilion)">11.0ms</strong></td>
+                <td class="num">12.8ms</td>
+                <td class="num">485.5ms</td>
+                <td class="num">205.3ms</td>
               </tr>
             </tbody>
           </table>
           <p style="margin:12px 12px 6px;font-size:12px;color:var(--muted)">
-            52-file GitHub Primer (4 themes × 3 sizes → CSS): <strong style="color:var(--fg)">108.9ms</strong>.
+            52-file GitHub Primer (4 themes × 3 sizes → CSS): <strong style="color:var(--fg)">157.6ms</strong> · Native CLI: <strong style="color:var(--fg)">3.6&nbsp;MB</strong> · Zero-import WASM: <strong style="color:var(--fg)">1.7&nbsp;MB</strong>.
           </p>
         </div>
       </div>
@@ -1134,12 +1134,12 @@
           <p>Themes, brands, and densities for CSS, Tailwind v4, Figma, and React Native.</p>
         </article>
         <article class="feature-card">
-          <h3>WASM Plugins</h3>
-          <p>Fuel-metered, SHA-256 pinned <code>.wasm</code> extensions for custom targets and lint rules.</p>
+          <h3>Capability Plugins</h3>
+          <p>Compile-time isolated Blood <code>Generator</code> and <code>Validator</code> traits (<code>needs {}</code>) — zero <code>wasmi</code> overhead.</p>
         </article>
         <article class="feature-card">
-          <h3>Diffs &amp; Token Tests</h3>
-          <p>Blast-radius diffs, SemVer bumps, contrast assertions, and CI PR comments.</p>
+          <h3>Live Studio &amp; TUI</h3>
+          <p>Hot-reloading Web Studio (<code>kento serve</code>), 2.1&nbsp;MB GPU desktop app (<code>kento-studio</code>), and terminal UI (<code>kento tui</code>).</p>
         </article>
         <article class="feature-card">
           <h3>MCP &amp; LSP</h3>

@@ -8,26 +8,26 @@
 
 A specification-first compiler and toolchain for [DTCG 2025.10](https://www.designtokens.org/) design tokens. Define tokens once, validate them against the full spec, test contrast and theme parity in CI, and compile them into 21 built-in targets: CSS (`light-dark()`, `@property`, `forced-colors`, fluid `clamp()`), Tailwind v4 (+ Uniwind `@variant`), Tailwind v3, SCSS (+ `@mixin`), Web Components / Lit (`CSSStyleSheet`), Panda CSS, UnoCSS, StyleX, vanilla-extract, TypeScript, JSON, DTCG single-file bundle, React Native, Flutter/Dart, SwiftUI (multi-context `KentoTheme`), iOS `.xcassets`, Jetpack Compose (`LocalKentoTheme`), Android XML, Figma Variables, Tokens Studio, and interactive HTML docs.
 
-Written in Rust. Ships as a native CLI and a zero-dependency WebAssembly package (`@tamesystems/kento`) that runs in Node, Bun, browsers, and Figma plugins.
+Written in [Blood](https://blood-lang.org/). Ships as a `3.6 MB` native CLI, a `2.1 MB` native GPU desktop Studio (`kento-studio`), a hot-reloading Web Studio (`kento serve`), an interactive terminal UI (`kento tui`), and a `1.7 MB` zero-`unsafe`, zero-host-imports WebAssembly package (`@tamesystems/kento`) that runs in Node, Bun, browsers, and offline Figma plugins.
 
 > In traditional Japanese woodblock printing (*ukiyo-e*), the **kento** is the carved registration notch that locks every color pass and layer into exact alignment.
 
 ## What you get
 
 - **Full DTCG 2025.10 compliance.** Parses Format (`$value`, `$type` inheritance, `$root`, `$extends`, `$deprecated`), all 14 Color spaces with CSS Color 4 OKLCH gamut mapping, and `.resolver.json` multi-context resolution (`sets`, `modifiers`, `contexts`, `resolutionOrder`), with exact `file:line:col` source spans for CLI, LSP, and GitHub Actions annotations.
-- **Fast at enterprise scale.** On Apple Silicon (release build), Kento parses 2,520 tokens in **14.5 ms**, resolves the graph in **3.2 ms**, computes a full semantic diff in **1.8 ms**, and compiles 6 platforms (CSS with `@supports` wide-gamut fallbacks, Tailwind v4, TypeScript, React Native, SwiftUI, and Kotlin Compose) in **24.4 ms**.
+- **Fast at enterprise scale.** On Apple M3, Kento's native Blood CLI compiles Shopify Polaris in **2.4 ms** (**65.3× faster** than Terrazzo, **46.4×** than Style Dictionary), Figma SDS in **3.0 ms** (**63.4×** / **41.1×**), and a 2,500-token stress corpus in **11.0 ms** (**44.1×** / **18.6×**). Pure-Blood WASM in Node compiles 2,500 tokens in **12.8 ms** with zero host imports.
 - **Typed dependency graph, not flat JSON.** Every alias (`{color.blue}` and `{ "$ref": "#/..." }`) is tracked in a graph, so you can inspect lineage, measure blast radius before removing a primitive, and compute exact SemVer bumps.
 - **21 built-in platform targets with full production control.** Compile to CSS (`light-dark()`, `@property`, `base_selector`, `forced-colors`, fluid `clamp()`), Tailwind v4 (+ Uniwind `@variant`), Tailwind v3, SCSS (+ `@mixin`), Web Components / Lit (`CSSStyleSheet`), Panda CSS, UnoCSS, StyleX, vanilla-extract, TypeScript, JSON, DTCG single-file bundle, React Native, Flutter/Dart (`ThemeExtension`), SwiftUI (multi-context `KentoTheme` + `adaptiveColor`), iOS `.xcassets` (`display-p3` + dark/high-contrast appearances), Jetpack Compose (`LocalKentoTheme`), Android XML (`values/` + `values-night/`), Figma Variables, Tokens Studio, and HTML docs — with `include`/`exclude` globs, `prefix`/`strip_prefix`, `split_by_group`, custom `mode_selectors`, `@layer`, and progressive `@supports` wide-gamut fallbacks.
 - **Declarative tests & configurable lints.** Assert WCAG contrast ratios and theme parity with `kento test`, and enforce `require_description`, `naming_case`, `no_raw_values_in`, `allowed_color_spaces`, and `max_alias_depth` right from `kento.toml`.
 - **Semantic diffs & PR impact comments.** Catch breaking removals and type changes before merge, compute suggested SemVer bumps, and post deduplicated Markdown PR reports with the bundled GitHub Action.
 - **Bidirectional Figma & Tokens Studio interop.** Import Figma Variables or legacy Tokens Studio exports into canonical DTCG 2025.10 in one command, or export multi-mode tokens straight back to Figma.
-- **Sandboxed `.wasm` plugins.** Extend Kento with custom generators or lint validators written in Rust (`kento-plugin-sdk`, zero `unsafe`) or any language targeting `wasm32-unknown-unknown`—executed with zero filesystem/network access, fuel metering, and optional SHA-256 pinning.
+- **Capability-enforced Blood plugins.** Extend Kento with custom `Generator` or `Validator` traits in pure Blood carrying an empty `needs {}` effect row — compile-time isolation with zero filesystem/network access and zero runtime `wasmi` overhead.
 - **Built for editors and AI agents.** Ships an LSP server (`kento lsp` + VS Code / Cursor extension) and a stdio MCP server (`kento mcp`) so coding agents query your real token graph instead of guessing hex codes.
 - **Battle-tested & property-fuzzed.** Verified on every commit by 19 conformance suites (76+ deterministic tests + 37 Tear property/fuzz tests running 7,200 randomized inputs per pass), 26 real-world design systems (`10,295` tokens across `131` files — including Vercel Geist, Porsche v4, Red Hat RHDS, Visa Nova, Palantir Blueprint, Cisco Momentum, eBay Evo, Clarity, HashiCorp Helios, Workday Canvas, Adobe Spectrum 2, Dell DDS, JSTOR Pharos, Instructure UI, USWDS, Salesforce Lightning, GOV.UK, Oracle JET Redwood, SAP Horizon, GitHub Primer, Adobe Spectrum v1, IBM Carbon, Figma SDS, Microsoft Fluent 2, Shopify Polaris, and Apple HIG), pedantic native + `wasm32` Clippy (`-D warnings`), and end-to-end Node/WASM package tests.
 
 ## Install
 
-### macOS / Linux native binary (no Rust required)
+### macOS / Linux native binary (zero runtime dependencies)
 
 Downloads the prebuilt native binary from GitHub Releases and verifies `SHA256SUMS.txt`:
 
@@ -41,7 +41,7 @@ Or install via Homebrew formula ([`Formula/kento.rb`](Formula/kento.rb)):
 brew install https://raw.githubusercontent.com/tamesystems/kento/main/Formula/kento.rb
 ```
 
-### npm / Bun / pnpm (no Rust required)
+### npm / Bun / pnpm (zero-import pure-Blood WASM)
 
 `@tamesystems/kento` bundles the WebAssembly compiler core and the `kento` CLI for Node 18+, Bun, browsers, and Figma plugins — run with zero install or add as a devDependency:
 
@@ -54,12 +54,13 @@ pnpm dlx @tamesystems/kento build
 npm install --save-dev @tamesystems/kento   # or: bun add -d / pnpm add -D @tamesystems/kento
 ```
 
-### Native CLI (Rust / Prebuilt Binaries)
+### Native CLI & GPU Studio (Build from Source with Blood)
 
-Download prebuilt binaries for macOS, Linux, and Windows from [GitHub Releases](https://github.com/tamesystems/kento/releases) (with `SHA256SUMS.txt`), or install from source with Cargo (Rust 1.98+):
+Download prebuilt binaries from [GitHub Releases](https://github.com/tamesystems/kento/releases) (with `SHA256SUMS.txt`), or build from source with [Blood](https://blood-lang.org/):
 
 ```sh
-cargo install --git https://github.com/tamesystems/kento --locked kento-cli
+blood build kento_cli.main -o ./kento
+blood build kento_studio.main -o ./kento-studio
 ```
 
 ## Quick start

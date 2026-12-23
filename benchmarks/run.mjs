@@ -297,7 +297,7 @@ function fmt(r) {
 console.log(`Hardware: ${os.cpus()[0]?.model ?? "unknown"} (${os.cpus().length} cores, ${os.platform()}/${os.arch()})`);
 console.log(`Node: ${process.version} | Terrazzo CLI: ${tzPkg.version} | Style Dictionary: ${sdPkg.version}`);
 console.log(`Runs: ${RUNS} measured after ${WARMUP} warmup (median wall-clock, single CSS target)\n`);
-console.log("| Corpus | Tokens | Kento CLI (Rust) | Kento WASM (Node) | Terrazzo CLI | Style Dictionary v4 | Speedup vs Terrazzo | Speedup vs SD |");
+console.log("| Corpus | Tokens | Kento CLI (Blood) | Kento WASM (Node) | Terrazzo CLI | Style Dictionary v4 | Speedup vs Terrazzo | Speedup vs SD |");
 console.log("| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |");
 for (const row of results) {
   const vsTz =

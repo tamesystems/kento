@@ -1,6 +1,6 @@
 # `@tamesystems/kento`
 
-Specification-first **DTCG 2025.10** design token compiler powered by Kento’s Rust WebAssembly engine — zero Rust toolchain required.
+Specification-first **DTCG 2025.10** design token compiler powered by Kento’s pure-Blood, zero-host-imports WebAssembly engine (`1.7 MB`, zero `unsafe`).
 
 Works in **Node.js**, **Bun**, **browsers**, **Figma plugins**, and **React Native** pipelines.
 

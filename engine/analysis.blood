@@ -615,6 +615,86 @@ pub fn parse_dim_str_to_json(s: str) -> Option<std.json.Value> {
     .None
 }
 
+fn fix_composite_value(val: std.json.Value, mut fixed_count: u64) -> std.json.Value {
+    match val {
+        .Object { keys, values } => {
+            // Check `{ "value": N, "unit": "em" }` -> `"rem"`
+            if val.get_view("value").is_some() && val.get_view("unit") is .Some(uv) {
+                if uv.as_str() == .Some("em") {
+                    let ob = std.json.object()
+                    let n = std.num.min<u64>(keys.len(), values.len())
+                    for i in 0..n {
+                        let k = keys.get(i)
+                        if k == "unit" {
+                            ob.push("unit", .Str { value: "rem" })
+                        } else {
+                            ob.push(k.clone(), values.get(i).clone())
+                        }
+                    }
+                    fixed_count += 1
+                    return ob.finish()
+                }
+            }
+            // Check 3-char `"hex"` inside color objects
+            if val.get_view("colorSpace").is_some() {
+                if val.get_view("hex") is .Some(hv) {
+                    if hv.as_str() is .Some(hs) {
+                        if hs.starts_with("#") && hs.len() == 4 {
+                            let b1 = hs.byte(1)
+                            let b2 = hs.byte(2)
+                            let b3 = hs.byte(3)
+                            if is_ascii_hex_digit(b1) && is_ascii_hex_digit(b2) && is_ascii_hex_digit(b3) {
+                                let exp = std.bytes.Bytes.with_capacity(7)
+                                exp.push_byte('#')
+                                exp.push_byte(b1); exp.push_byte(b1)
+                                exp.push_byte(b2); exp.push_byte(b2)
+                                exp.push_byte(b3); exp.push_byte(b3)
+                                let expanded_hex = exp.to_str() ?? hs.clone()
+                                let cob = std.json.object()
+                                let cn = std.num.min<u64>(keys.len(), values.len())
+                                for ci in 0..cn {
+                                    let ck = keys.get(ci)
+                                    if ck == "hex" {
+                                        cob.push(ck.clone(), .Str { value: expanded_hex.clone() })
+                                    } else {
+                                        cob.push(ck.clone(), values.get(ci).clone())
+                                    }
+                                }
+                                fixed_count += 1
+                                return cob.finish()
+                            }
+                        }
+                    }
+                }
+            }
+            let ob = std.json.object()
+            let n = std.num.min<u64>(keys.len(), values.len())
+            for i in 0..n {
+                let k = keys.get(i)
+                let v = values.get(i)
+                if (k == "letterSpacing" || k == "fontSize" || k == "offsetX" || k == "offsetY" || k == "blur" || k == "spread" || k == "width") && v.as_f64() is .Some(num) {
+                    let dob = std.json.object()
+                    dob.push("value", std.json.Value.from_f64(num))
+                    dob.push("unit", .Str { value: "px" })
+                    fixed_count += 1
+                    ob.push(k.clone(), dob.finish())
+                } else {
+                    ob.push(k.clone(), fix_composite_value(v, mut fixed_count))
+                }
+            }
+            ob.finish()
+        },
+        .List { items } => {
+            let out: buf<std.json.Value> = std.buf.new()
+            for i in 0..items.len() {
+                std.buf.push(mut out, fix_composite_value(items.get(i), mut fixed_count))
+            }
+            .List { items: out }
+        },
+        _ => val.clone(),
+    }
+}
+
 fn fix_json_node(v: std.json.Value, inherited_ty: Option<str>, mut fixed_count: u64) -> std.json.Value {
     let .Object { keys, values } = v else { return v.clone() }
     let own_ty: Option<str> = match v.get_view("$$type") {
@@ -644,41 +724,10 @@ fn fix_json_node(v: std.json.Value, inherited_ty: Option<str>, mut fixed_count: 
                         }
                     }
                 }
-            } else if val is .Object { keys: ckeys, values: cvals } {
-                if val.get_view("colorSpace").is_some() {
-                    if val.get_view("hex") is .Some(hv) {
-                        if hv.as_str() is .Some(hs) {
-                            if hs.starts_with("#") && hs.len() == 4 {
-                                let b1 = hs.byte(1)
-                                let b2 = hs.byte(2)
-                                let b3 = hs.byte(3)
-                                if is_ascii_hex_digit(b1) && is_ascii_hex_digit(b2) && is_ascii_hex_digit(b3) {
-                                    let exp = std.bytes.Bytes.with_capacity(7)
-                                    exp.push_byte('#')
-                                    exp.push_byte(b1); exp.push_byte(b1)
-                                    exp.push_byte(b2); exp.push_byte(b2)
-                                    exp.push_byte(b3); exp.push_byte(b3)
-                                    let expanded_hex = exp.to_str() ?? hs.clone()
-                                    let cob = std.json.object()
-                                    let cn = std.num.min<u64>(ckeys.len(), cvals.len())
-                                    for ci in 0..cn {
-                                        let ck = ckeys.get(ci)
-                                        if ck == "hex" {
-                                            cob.push(ck.clone(), .Str { value: expanded_hex.clone() })
-                                        } else {
-                                            cob.push(ck.clone(), cvals.get(ci).clone())
-                                        }
-                                    }
-                                    fixed_count += 1
-                                    ob.push(k.clone(), cob.finish())
-                                    continue
-                                }
-                            }
-                        }
-                    }
-                }
+                ob.push(k.clone(), val.clone())
+            } else {
+                ob.push(k.clone(), fix_composite_value(val, mut fixed_count))
             }
-            ob.push(k.clone(), val.clone())
         } else if k.starts_with("$$") {
             ob.push(k.clone(), val.clone())
         } else {
