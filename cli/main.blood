@@ -119,15 +119,21 @@ pub fn generate_target_files(
     check: kento.CheckOutput,
     target: kento.TargetConfig,
 ) -> Result<Vec<kento.GeneratedFile>, str> needs { std.sys.Fs } {
-    if target.contexts && cfg.project.resolver is .Some(rel) {
-        let ir = kento.build_multi_axis_ir(std.path.join(base_dir, rel), cfg.strict)?
-        return kento.render_multi_context_target(target.plugin, ir, target)
-    }
     if target.plugin == "docs" || target.plugin == "html" || target.plugin == "html-docs" {
+        if target.contexts && cfg.project.resolver is .Some(rel) {
+            let ir = kento.build_multi_axis_ir(std.path.join(base_dir, rel), cfg.strict)?
+            let html = kento.render_multi_context_docs_html(cfg.project.name, ir, target, false)
+            let files: Vec<kento.GeneratedFile> = [kento.GeneratedFile { path: target.output.clone(), contents: html }]
+            return .Ok(files)
+        }
         let filtered = kento.filter_resolved(check.resolved, target)
         let html = kento.render_web_studio_html(cfg.project.name, check.graph, filtered, target, false)
         let files: Vec<kento.GeneratedFile> = [kento.GeneratedFile { path: target.output.clone(), contents: html }]
         return .Ok(files)
+    }
+    if target.contexts && cfg.project.resolver is .Some(rel) {
+        let ir = kento.build_multi_axis_ir(std.path.join(base_dir, rel), cfg.strict)?
+        return kento.render_multi_context_target(target.plugin, ir, target)
     }
     kento.compile_single_target(target.plugin, check.graph, check.resolved, target)
 }
@@ -496,8 +502,16 @@ fn run_cli() -> u8 needs {
                 plugin: "docs",
                 output: "dist/docs/index.html",
                 preserve_references: true,
+                contexts: true,
             }
-            let html = kento.render_web_studio_html(cfg.project.name, out.graph, out.resolved, default_target, false)
+            let html = if cfg.project.resolver is .Some(rel) {
+                match kento.build_multi_axis_ir(std.path.join(base_dir, rel), cfg.strict) {
+                    .Ok(ir) => kento.render_multi_context_docs_html(cfg.project.name, ir, default_target, false),
+                    .Err(_) => kento.render_web_studio_html(cfg.project.name, out.graph, out.resolved, default_target, false),
+                }
+            } else {
+                kento.render_web_studio_html(cfg.project.name, out.graph, out.resolved, default_target, false)
+            }
             let dest = match out_path {
                 .Some(p) => p,
                 .None => std.path.join(base_dir, "dist/docs/index.html"),

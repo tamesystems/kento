@@ -386,9 +386,16 @@ fn handle_project_op(op: str, req: std.json.Value) -> str {
             let gen_files: Vec<kento.GeneratedFile> = []
             for target in cfg.targets {
                 let gres: Result<Vec<kento.GeneratedFile>, str> = if target.plugin == "docs" || target.plugin == "html" || target.plugin == "html-docs" {
-                    let filtered = kento.filter_resolved(check.resolved, target)
-                    let html = kento.render_web_studio_html(cfg.project.name, check.graph, filtered, target, false)
-                    .Ok([kento.GeneratedFile { path: target.output.clone(), contents: html }])
+                    if target.contexts && cfg.project.resolver is .Some(rel) {
+                        match kento.build_virtual_multi_axis_ir(rel, files_map, ctx_map, cfg.strict) {
+                            .Ok(ir) => .Ok([kento.GeneratedFile { path: target.output.clone(), contents: kento.render_multi_context_docs_html(cfg.project.name, ir, target, false) }]),
+                            .Err(e) => .Err(e),
+                        }
+                    } else {
+                        let filtered = kento.filter_resolved(check.resolved, target)
+                        let html = kento.render_web_studio_html(cfg.project.name, check.graph, filtered, target, false)
+                        .Ok([kento.GeneratedFile { path: target.output.clone(), contents: html }])
+                    }
                 } else if target.contexts && cfg.project.resolver is .Some(rel) {
                     match kento.build_virtual_multi_axis_ir(rel, files_map, ctx_map, cfg.strict) {
                         .Ok(ir) => kento.render_multi_context_target(target.plugin, ir, target),

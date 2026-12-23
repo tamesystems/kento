@@ -32,7 +32,14 @@ pub fn build_studio_http_handler(
         output: "tokens.css",
         preserve_references: true,
     }
-    let html = kento.render_web_studio_html(cfg.project.name, out.graph, out.resolved, default_target, true)
+    let html = if cfg.project.resolver is .Some(rel) {
+        match kento.build_multi_axis_ir(std.path.join(base_dir, rel), cfg.strict) {
+            .Ok(ir) => kento.render_multi_context_docs_html(cfg.project.name, ir, default_target, true),
+            .Err(_) => kento.render_web_studio_html(cfg.project.name, out.graph, out.resolved, default_target, true),
+        }
+    } else {
+        kento.render_web_studio_html(cfg.project.name, out.graph, out.resolved, default_target, true)
+    }
     let json = kento.render_json(out.resolved)
     let ver = std.text.show(kento.fnv1a_64(json))
     .Ok(StudioHttpHandler {
@@ -67,7 +74,14 @@ pub fn StudioHttpHandler.reload_if_changed(mut h: StudioHttpHandler) -> bool nee
         output: "tokens.css",
         preserve_references: true,
     }
-    let html = kento.render_web_studio_html(cfg.project.name, out.graph, out.resolved, default_target, true)
+    let html = if cfg.project.resolver is .Some(rel) {
+        match kento.build_multi_axis_ir(std.path.join(base_dir, rel), cfg.strict) {
+            .Ok(ir) => kento.render_multi_context_docs_html(cfg.project.name, ir, default_target, true),
+            .Err(_) => kento.render_web_studio_html(cfg.project.name, out.graph, out.resolved, default_target, true),
+        }
+    } else {
+        kento.render_web_studio_html(cfg.project.name, out.graph, out.resolved, default_target, true)
+    }
     h.base_dir = base_dir
     h.project_name = cfg.project.name
     h.studio_html = html
@@ -237,8 +251,9 @@ test "kento serve HTTP handler renders live Web Studio and reloads when token fi
         assert h_res.is_ok()
         if h_res is .Ok(h) {
             assert h.studio_html.contains("studio-test")
-            assert h.studio_html.contains("Kento Web Studio")
-            assert h.studio_html.contains("/api/target")
+            assert h.studio_html.contains("Kento Token Catalog")
+            assert h.studio_html.contains("kento-catalog-data")
+            assert h.studio_html.contains("/api/version")
             assert h.studio_html.contains("#2563eb")
             let v1 = h.version_tag.clone()
             assert !h.reload_if_changed()

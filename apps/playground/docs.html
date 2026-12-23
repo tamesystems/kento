@@ -4,7 +4,7 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>Kento Documentation — DTCG 2025.10 Compiler Reference</title>
-<meta name="description" content="Complete reference for Kento CLI, kento.toml configuration, kento fix, multi-context resolvers, sandboxed WASM plugins, GitHub Action, MCP, and LSP." />
+<meta name="description" content="Complete reference for Kento CLI, kento.toml configuration, kento fix, multi-context resolvers, Blood plugins, GitHub Action, MCP, and LSP." />
 <meta property="og:type" content="website" />
 <meta property="og:url" content="https://tamesystems.github.io/kento/docs.html" />
 <meta property="og:title" content="Kento Documentation — DTCG 2025.10 Compiler Reference" />
@@ -35,6 +35,7 @@
     font-family: var(--sans);
     line-height: 1.65;
     -webkit-font-smoothing: antialiased;
+    overflow-x: clip;
   }
   a { color: inherit; }
   nav.top-nav {
@@ -120,6 +121,9 @@
   }
   aside.toc a:hover { color: var(--fg); background: var(--surface); }
 
+  article.prose {
+    min-width: 0;
+  }
   article.prose h1 {
     margin: 0 0 12px;
     font-size: 36px;
@@ -181,6 +185,12 @@
   }
   .code-block pre.highlights code { font: inherit !important; }
 
+  .table-wrap {
+    width: 100%;
+    max-width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
   table.ref-table {
     width: 100%;
     border-collapse: collapse;
@@ -191,6 +201,7 @@
     padding: 9px 12px;
     border-bottom: 1px solid var(--border);
     text-align: left;
+    overflow-wrap: anywhere;
   }
   table.ref-table th {
     font-family: var(--mono);
@@ -202,9 +213,12 @@
   table.ref-table td:first-child { font-family: var(--mono); color: var(--fg); white-space: nowrap; }
 
   @media (max-width: 860px) {
-    .docs-layout { grid-template-columns: 1fr; }
+    .docs-layout { grid-template-columns: minmax(0, 1fr); padding: 24px 16px 64px; gap: 28px; }
+    .nav-inner { padding: 0 16px; }
     aside.toc { position: static; border-right: none; border-bottom: 1px solid var(--border); padding: 0 0 16px; }
     .nav-links { display: none; }
+    article.prose h1 { font-size: 28px; }
+    table.ref-table td:first-child { white-space: normal; }
   }
 </style>
 </head>
@@ -243,7 +257,7 @@
       <li><a href="#config">kento.toml Reference</a></li>
       <li><a href="#fix">kento fix &amp; --lenient</a></li>
       <li><a href="#ci">CI Diffs &amp; GitHub Action</a></li>
-      <li><a href="#plugins">Sandboxed WASM Plugins</a></li>
+      <li><a href="#plugins">Blood Plugins</a></li>
       <li><a href="#sdk">Browser &amp; Node SDK</a></li>
       <li><a href="#mcp-lsp">MCP &amp; LSP Integration</a></li>
       <li><a href="#testing">Testing &amp; Reliability</a></li>
@@ -278,7 +292,7 @@ kento build --manifest ./system.resolver.json -c theme=dark</pre></div>
 
     <section id="cli">
       <h2>CLI Reference</h2>
-      <table class="ref-table">
+      <div class="table-wrap"><table class="ref-table">
         <thead><tr><th>Command</th><th>Purpose</th></tr></thead>
         <tbody>
           <tr><td>kento init</td><td>Scaffold <code>kento.toml</code>, <code>system.resolver.json</code>, and starter tokens</td></tr>
@@ -287,13 +301,13 @@ kento build --manifest ./system.resolver.json -c theme=dark</pre></div>
           <tr><td>kento build</td><td>Compile all configured targets (<code>-c key=value</code>, <code>--lenient</code>)</td></tr>
           <tr><td>kento test</td><td>Run declarative WCAG contrast, multi-context parity, and contract assertions</td></tr>
           <tr><td>kento diff</td><td>Semantic diff, transitive blast radius, and SemVer bump (<code>--fail-on-breaking</code>, <code>--format markdown</code>)</td></tr>
-          <tr><td>kento lint</td><td>Enforce <code>[validation.rules]</code> policies and external <code>.wasm</code> validators</td></tr>
-          <tr><td>kento import / export</td><td>Bidirectional Figma Variables &amp; Tokens Studio JSON conversion (supports stdin <code>-</code>)</td></tr>
-          <tr><td>kento plugin</td><td>Scaffold (<code>new</code>), SHA-256 hash (<code>hash</code>), and verify (<code>verify</code>) external <code>.wasm</code> plugins</td></tr>
+          <tr><td>kento lint</td><td>Enforce <code>[validation.rules]</code> policies and capability-enforced Blood validators</td></tr>
+          <tr><td>kento import / export</td><td>Bidirectional Figma Variables, Tokens Studio, CSS, &amp; Style Dictionary conversion</td></tr>
+          <tr><td>kento serve / tui</td><td>Launch live-reloading local Web Studio or interactive terminal inspector</td></tr>
           <tr><td>kento docs / watch</td><td>Generate multi-context HTML catalog or rebuild continuously on file changes</td></tr>
           <tr><td>kento mcp / lsp</td><td>Start stdio MCP server for AI agents or LSP server for VS Code / Cursor</td></tr>
         </tbody>
-      </table>
+      </table></div>
     </section>
 
     <section id="config">
@@ -510,7 +524,7 @@ const contrast = checkColorContrast(
     <section id="testing">
       <h2>Testing &amp; Reliability</h2>
       <p>Kento is engineered to behave like a production compiler rather than a best-effort JSON script. Every commit is verified across four layers:</p>
-      <table class="ref-table">
+      <div class="table-wrap"><table class="ref-table">
         <thead><tr><th>Layer</th><th>Coverage</th></tr></thead>
         <tbody>
           <tr><td>DTCG 2025.10 conformance</td><td><strong>19 integration suites</strong> (<strong>76+ deterministic tests</strong>) covering Format, all 14 Color spaces, alpha-composited WCAG contrast, Resolver contexts, all 21 built-in output targets (including CSS <code>light-dark()</code>, <code>@property</code>, fluid <code>clamp()</code>, <code>forced-colors</code>, Uniwind <code>@variant</code>, Lit <code>CSSStyleSheet</code>, Panda CSS, UnoCSS, DTCG bundle, Flutter, SCSS <code>@mixin</code>, Android XML, iOS XCAssets, multi-context SwiftUI &amp; Compose, StyleX, vanilla-extract, Tailwind v3, and Tokens Studio), 4 importers (Figma, Tokens Studio, CSS, Style Dictionary), LSP, MCP, and real compiled <code>.wasm</code> plugins</td></tr>
@@ -518,7 +532,7 @@ const contrast = checkColorContrast(
           <tr><td>Real-world brand corpus</td><td><strong>26 real-world design systems</strong> (<strong>10,295 tokens</strong> across <strong>131 files</strong>: Vercel Geist, Porsche v4, Red Hat RHDS, Visa Nova, Palantir Blueprint, Cisco Momentum, eBay Evo, Clarity, HashiCorp Helios, Workday Canvas, Adobe Spectrum 2, Dell DDS, JSTOR Pharos, Instructure UI, USWDS, Salesforce Lightning, GOV.UK, Oracle JET Redwood, SAP Horizon, Adobe Spectrum v1, Apple HIG, Figma SDS, GitHub Primer, IBM Carbon, Microsoft Fluent 2, Shopify Polaris) checked across strict and <code>--lenient</code> modes</td></tr>
           <tr><td>Cross-target CI gates</td><td><code>blood check --all-errors</code>, <code>blood test</code> (22/22 unit + conformance suites), native + <code>wasm32</code> zero-import builds, <code>@tamesystems/kento</code> Node/WASM tests (9/9), offline Figma plugin tests (2/2), and all 25 Playground catalogs</td></tr>
         </tbody>
-      </table>
+      </table></div>
       <div class="code-block"><pre data-lang="sh"># Run the entire verification suite locally
 blood check --all-errors
 blood test

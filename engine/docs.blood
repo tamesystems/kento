@@ -1,0 +1,1052 @@
+namespace kento
+
+// Complete static & live HTML Token Documentation Catalog generator.
+// Matches the Fumadocs / Scalar / Fern / Mintlify 3-column layout, visual color card grid,
+// sticky inspector drawer, ⌘K command palette, multi-context switcher, and rich per-role
+// visual previews defined in `docs_assets.blood`.
+
+fn doc_esc(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len() + 16)
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b == 38u8 {
+            out.push_str("&amp;")
+        } else if b == 60u8 {
+            out.push_str("&lt;")
+        } else if b == 62u8 {
+            out.push_str("&gt;")
+        } else if b == 34u8 {
+            out.push_str("&quot;")
+        } else if b == 39u8 {
+            out.push_str("&#39;")
+        } else if b == 0u8 {
+            out.push_str("\u{FFFD}")
+        } else {
+            out.push_byte(b)
+        }
+    }
+    out.to_str() ?? ""
+}
+
+fn doc_breakable_path(raw: str) -> str {
+    let parts = raw.split(".")
+    let out = std.bytes.Bytes.with_capacity(raw.len() + 24)
+    for i in 0..parts.len() {
+        if i > 0 {
+            out.push_str(".<wbr>")
+        }
+        out.push_str(doc_esc(parts[i]))
+    }
+    out.to_str() ?? doc_esc(raw)
+}
+
+fn doc_fmt_1(v: f64) -> str {
+    let scaled = (v * 10.0).round()
+    let neg = scaled < 0.0
+    let abs_s = if neg { 0.0 - scaled } else { scaled }
+    let n = abs_s.to_i64()
+    let whole = n / 10
+    let frac = n % 10
+    let sign = if neg && (whole > 0 || frac > 0) { "-" } else { "" }
+    "$sign$whole.$frac"
+}
+
+fn doc_fmt_2(v: f64) -> str {
+    let scaled = (v * 100.0).round()
+    let neg = scaled < 0.0
+    let abs_s = if neg { 0.0 - scaled } else { scaled }
+    let n = abs_s.to_i64()
+    let whole = n / 100
+    let frac = n % 100
+    let sign = if neg && (whole > 0 || frac > 0) { "-" } else { "" }
+    let frac_s = if frac < 10 { "0$frac" } else { "$frac" }
+    "$sign$whole.$frac_s"
+}
+
+fn doc_fmt_int(v: f64) -> str {
+    let n = v.round().to_i64()
+    "$n"
+}
+
+fn doc_fmt_ms(ms: f64) -> str {
+    if ms >= 1000.0 {
+        let s = fmt_f64((ms / 10.0).round() / 100.0)
+        "${s}s"
+    } else {
+        let m = fmt_f64((ms * 10.0).round() / 10.0)
+        "${m}ms"
+    }
+}
+
+fn doc_clamp(v: f64, lo: f64, hi: f64) -> f64 {
+    if v < lo { lo } else if v > hi { hi } else { v }
+}
+
+fn doc_dim_to_px(d: DimensionValue, rem_base: f64) -> f64 {
+    if d.unit == .Rem {
+        d.value * rem_base
+    } else {
+        d.value
+    }
+}
+
+fn doc_dur_to_ms(d: DurationValue) -> f64 {
+    if d.unit == .S {
+        d.value * 1000.0
+    } else {
+        d.value
+    }
+}
+
+fn doc_sanitize_css_font(raw: str) -> str {
+    let clean = raw.replace(";", "").replace("\"", "").replace("<", "").replace(">", "")
+    doc_esc(clean)
+}
+
+fn doc_color_fill_css(c: ColorValue) -> str {
+    let hex_opt: Option<str> = try { .Some(c.to_hex()?) } catch { ColorError { .. } => .None }
+    if c.is_opaque() {
+        if hex_opt is .Some(h) {
+            return h
+        }
+    }
+    let rgb: (f64, f64, f64) = try { c.to_srgb_gamut_mapped()? } catch { ColorError { .. } => (0.0, 0.0, 0.0) }
+    let r = (doc_clamp(rgb.0, 0.0, 1.0) * 255.0).round().to_i64()
+    let g = (doc_clamp(rgb.1, 0.0, 1.0) * 255.0).round().to_i64()
+    let b = (doc_clamp(rgb.2, 0.0, 1.0) * 255.0).round().to_i64()
+    if c.alpha >= 0.9999 {
+        "rgb($r, $g, $b)"
+    } else {
+        let a = doc_fmt_2(doc_clamp(c.alpha, 0.0, 1.0))
+        "rgba($r, $g, $b, $a)"
+    }
+}
+
+fn doc_hex_nibble(n: u64) -> u8 {
+    let d = n & 15u64
+    if d < 10u64 { (48u64 + d).to_u8() } else { (87u64 + d).to_u8() }
+}
+
+fn doc_color_hex_display(c: ColorValue) -> Option<str> {
+    if c.is_opaque() {
+        return try { .Some(c.to_hex()?) } catch { ColorError { .. } => .None }
+    }
+    let rgb = try { c.to_srgb_gamut_mapped()? } catch { ColorError { .. } => return .None }
+    let r = (doc_clamp(rgb.0, 0.0, 1.0) * 255.0).round().to_u64()
+    let g = (doc_clamp(rgb.1, 0.0, 1.0) * 255.0).round().to_u64()
+    let b = (doc_clamp(rgb.2, 0.0, 1.0) * 255.0).round().to_u64()
+    let a = (doc_clamp(c.alpha, 0.0, 1.0) * 255.0).round().to_u64()
+    let out = std.bytes.Bytes.with_capacity(9)
+    out.push_byte(35u8)
+    let vals: Vec<u64> = [r, g, b, a]
+    for v in vals {
+        out.push_byte(doc_hex_nibble(v / 16u64))
+        out.push_byte(doc_hex_nibble(v % 16u64))
+    }
+    .Some(out.to_str() ?? "")
+}
+
+fn doc_contrast_on(c: ColorValue, bg: ColorValue) -> Option<f64> {
+    let comp = try { c.composite_over(bg)? } catch { ColorError { .. } => c }
+    try { .Some(comp.contrast_ratio(bg)?) } catch { ColorError { .. } => .None }
+}
+
+fn doc_bezier_svg(p0: f64, p1: f64, p2: f64, p3: f64) -> str {
+    let y1 = doc_clamp(p1, -20.0, 20.0)
+    let y2 = doc_clamp(p3, -20.0, 20.0)
+    let lo = 0.0
+    let hi = 1.0
+    for step in 0..49 {
+        let t = step.to_f64() / 48.0
+        let u = 1.0 - t
+        let y = 3.0 * u * u * t * y1 + 3.0 * u * t * t * y2 + t * t * t
+        if y < lo { lo = y }
+        if y > hi { hi = y }
+    }
+    let span = hi - lo
+    let safe_span = if span < 0.0001 { 1.0 } else { span }
+    let cx1 = 6.0 + doc_clamp(p0, 0.0, 1.0) * 40.0
+    let cy1 = 22.0 - (y1 - lo) / safe_span * 18.0
+    let cx2 = 6.0 + doc_clamp(p2, 0.0, 1.0) * 40.0
+    let cy2 = 22.0 - (y2 - lo) / safe_span * 18.0
+    let ys = 22.0 - (0.0 - lo) / safe_span * 18.0
+    let ye = 22.0 - (1.0 - lo) / safe_span * 18.0
+
+    let out = std.bytes.Bytes.with_capacity(512)
+    out.push_str("<svg class=\"curve-svg\" viewBox=\"0 0 52 26\" fill=\"none\" aria-hidden=\"true\">")
+    let yss = doc_fmt_1(ys)
+    let yes = doc_fmt_1(ye)
+    if lo < -0.0001 || hi > 1.0001 {
+        out.push_str("<line x1=\"2\" y1=\"$yss\" x2=\"50\" y2=\"$yss\" stroke=\"currentColor\" stroke-opacity=\"0.32\" stroke-width=\"0.6\" stroke-dasharray=\"2 2\"></line>")
+        out.push_str("<line x1=\"2\" y1=\"$yes\" x2=\"50\" y2=\"$yes\" stroke=\"currentColor\" stroke-opacity=\"0.32\" stroke-width=\"0.6\" stroke-dasharray=\"2 2\"></line>")
+    }
+    let x1s = doc_fmt_1(cx1)
+    let y1s = doc_fmt_1(cy1)
+    let x2s = doc_fmt_1(cx2)
+    let y2s = doc_fmt_1(cy2)
+    out.push_str("<line x1=\"6\" y1=\"$yss\" x2=\"$x1s\" y2=\"$y1s\" stroke=\"currentColor\" stroke-opacity=\"0.28\" stroke-width=\"1\"></line>")
+    out.push_str("<line x1=\"46\" y1=\"$yes\" x2=\"$x2s\" y2=\"$y2s\" stroke=\"currentColor\" stroke-opacity=\"0.28\" stroke-width=\"1\"></line>")
+    out.push_str("<path d=\"M 6 $yss C $x1s $y1s, $x2s $y2s, 46 $yes\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\"></path>")
+    out.push_str("<circle cx=\"$x1s\" cy=\"$y1s\" r=\"1.8\" fill=\"var(--accent)\"></circle>")
+    out.push_str("<circle cx=\"$x2s\" cy=\"$y2s\" r=\"1.8\" fill=\"var(--accent)\"></circle>")
+    out.push_str("</svg>")
+    out.to_str() ?? ""
+}
+
+// Smooth log10 approximation on 10ms..10,000ms (0%..100%)
+fn doc_duration_scale_pct(ms: f64) -> f64 {
+    if ms <= 0.0 { return 0.0 }
+    let x = ms / 10.0
+    if x <= 1.0 { return 3.0 }
+    let oct: f64 = 0.0
+    let v = x
+    for _ in 0..20 {
+        if v >= 10.0 {
+            v = v / 10.0
+            oct = oct + 1.0
+        }
+    }
+    // Linearized fractional decade within [1, 10)
+    let frac = (v - 1.0) / 9.0
+    let log10_approx = oct + frac
+    doc_clamp(log10_approx / 3.0 * 100.0, 3.0, 100.0)
+}
+
+fn doc_contrast_badge_html(ratio: Option<f64>) -> str {
+    let .Some(r) = ratio else { return "" }
+    if r >= 7.0 {
+        "<span class=\"badge badge-pass\">AAA</span>"
+    } else if r >= 4.5 {
+        "<span class=\"badge badge-pass\">AA</span>"
+    } else if r >= 3.0 {
+        "<span class=\"badge badge-dep\" title=\"Passes WCAG AA for large text only (3:1)\">AA Large</span>"
+    } else {
+        "<span class=\"badge badge-fail\">Fail</span>"
+    }
+}
+
+fn doc_contrast_cell_html(surface: str, dot_color: str, ratio: Option<f64>) -> str {
+    let badge = doc_contrast_badge_html(ratio)
+    let ratio_text = match ratio {
+        .Some(r) => "${doc_fmt_2(r)}:1",
+        .None => "—",
+    }
+    "<div class=\"contrast-cell\"><div class=\"contrast-head\"><span class=\"contrast-surf\"><span class=\"surf-dot\" style=\"background:$dot_color\"></span>$surface</span>$badge</div><div class=\"contrast-ratio\">$ratio_text</div></div>"
+}
+
+struct ZEntry {
+    path: str,
+    val: f64,
+    label: str,
+}
+
+fn build_z_stack(resolved: Map<str, ResolvedToken>) -> Vec<ZEntry> {
+    let list: Vec<ZEntry> = []
+    let keys = resolved.keys_view()
+    for path in keys {
+        let .Some(tok) = resolved.get_view(path) else { continue }
+        if tok.typed is .Some(.Number { v }) {
+            let role = classify_token_role(tok.to_owned(), resolved).0
+            if role == .ZIndex {
+                list.push(ZEntry { path: path.clone(), val: v, label: format_css_value(tok.to_owned()) })
+            }
+        }
+    }
+    for i in 0..list.len() {
+        for j in (i + 1)..list.len() {
+            let swap = list[j].val > list[i].val || (list[j].val == list[i].val && list[j].path < list[i].path)
+            if swap {
+                let tmp = list[i].clone()
+                list[i] = list[j].clone()
+                list[j] = tmp
+            }
+        }
+    }
+    list
+}
+
+fn render_row_preview(tok: ResolvedToken, role: TokenRole, css_val: str, rem_base: f64) -> str {
+    match tok.typed {
+        .Some(.Color { v }) => {
+            let fill = doc_color_fill_css(v)
+            "<span class=\"mini-swatch\"><span style=\"background:$fill\"></span></span>"
+        },
+        .Some(.Gradient { .. }) => {
+            let safe = doc_esc(css_val.replace(";", ""))
+            "<span class=\"mini-swatch\"><span style=\"background:$safe\"></span></span>"
+        },
+        .Some(.Shadow { .. }) => {
+            let safe = doc_esc(css_val.replace(";", ""))
+            "<div class=\"shadow-stage\"><div class=\"shadow-preview\" style=\"box-shadow:$safe\"></div></div>"
+        },
+        .Some(.Border { v }) => {
+            let raw_px = doc_dim_to_px(v.width, rem_base)
+            let wpx = doc_clamp(raw_px, 0.0, 8.0)
+            let ws = doc_fmt_1(wpx)
+            let col = doc_color_fill_css(v.color)
+            let st = format_stroke_style(v.style)
+            let ov = if raw_px > 8.0 { "<span class=\"dim-overflow\">+</span>" } else { "" }
+            "<span class=\"typo-row\"><div class=\"border-stage\" title=\"Border ${doc_esc(css_val)}\"><div class=\"border-preview\" style=\"border:${ws}px $st $col\"></div></div>$ov</span>"
+        },
+        .Some(.StrokeStyle { v }) => {
+            let st = format_stroke_style(v)
+            "<div class=\"stroke-preview\" title=\"Stroke ${doc_esc(css_val)}\"><span style=\"border-top-style:$st\"></span></div>"
+        },
+        .Some(.Typography { v }) => {
+            let fam = doc_sanitize_css_font(format_font_family(v.font_family))
+            let wt = std.text.show(v.font_weight)
+            let sz_px = doc_dim_to_px(v.font_size, rem_base)
+            let sz_lbl = "${doc_fmt_int(sz_px)}px"
+            "<span class=\"typo-row\"><span class=\"typo-specimen\" style=\"font-family:$fam;font-weight:$wt\">Aa</span><span class=\"typo-size-tag\">$sz_lbl</span></span>"
+        },
+        .Some(.FontFamily { v }) => {
+            let fam = doc_sanitize_css_font(format_font_family(v))
+            "<span class=\"typo-row\"><span class=\"typo-specimen\" style=\"font-family:$fam\">Aa</span></span>"
+        },
+        .Some(.FontWeight { v }) => {
+            let wt = std.text.show(v)
+            "<span class=\"typo-row\"><span class=\"typo-specimen\" style=\"font-weight:$wt\">Aa</span></span>"
+        },
+        .Some(.Duration { v }) => {
+            let ms = doc_dur_to_ms(v)
+            let pct = doc_fmt_1(doc_duration_scale_pct(ms))
+            let ms_cl = doc_fmt_int(if ms < 1.0 { 1.0 } else { ms })
+            "<div class=\"motion-inline\" style=\"--motion-dur:${ms_cl}ms;--motion-delay:0ms;--motion-ease:linear\"><div class=\"dur-bar\"><span style=\"width:${pct}%\"></span></div></div>"
+        },
+        .Some(.CubicBezier { x1, y1, x2, y2 }) => {
+            let svg = doc_bezier_svg(x1, y1, x2, y2)
+            "<div class=\"motion-inline\" title=\"${doc_esc(css_val)}\">$svg</div>"
+        },
+        .Some(.Transition { v }) => {
+            let svg = doc_bezier_svg(v.x1, v.y1, v.x2, v.y2)
+            "<div class=\"motion-inline\" title=\"${doc_esc(css_val)}\">$svg</div>"
+        },
+        .Some(.Dimension { v }) => {
+            let px = doc_dim_to_px(v, rem_base)
+            match role {
+                .Radius => {
+                    let r = doc_fmt_1(doc_clamp(px, 0.0, 9999.0))
+                    "<div class=\"radius-preview\" style=\"border-radius:${r}px\" title=\"Border radius ${doc_esc(css_val)}\"></div>"
+                },
+                .Blur => {
+                    let b = doc_fmt_1(doc_clamp(px, 0.0, 24.0))
+                    "<div class=\"blur-stage\" style=\"--blur:${b}px\" title=\"Blur ${doc_esc(css_val)}\"><div class=\"blur-pane\"></div></div>"
+                },
+                .FontSize => {
+                    let fs = doc_fmt_1(doc_clamp(px, 8.0, 26.0))
+                    let ov = if px > 26.0 { "<span class=\"dim-overflow\">+</span>" } else { "" }
+                    "<span class=\"typo-row\" title=\"Font size ${doc_esc(css_val)}\"><span class=\"typo-specimen\" style=\"font-size:${fs}px\">Aa</span>$ov</span>"
+                },
+                .LetterSpacing => {
+                    let ls = doc_fmt_2(doc_clamp(px, -3.0, 10.0))
+                    "<span class=\"ls-specimen\" style=\"letter-spacing:${ls}px\" title=\"Letter spacing ${doc_esc(css_val)}\">Abc</span>"
+                },
+                .BorderWidth => {
+                    let bw = doc_fmt_1(doc_clamp(px, 1.0, 8.0))
+                    "<div class=\"stroke-preview\" title=\"Border width ${doc_esc(css_val)}\"><span style=\"border-top-width:${bw}px;border-top-style:solid\"></span></div>"
+                },
+                .Breakpoint => {
+                    let pct = doc_fmt_1(doc_clamp(px / 1920.0 * 100.0, 4.0, 100.0))
+                    "<div class=\"bp-preview\" title=\"Breakpoint ${doc_esc(css_val)}\"><div class=\"bp-track\"><span style=\"width:${pct}%\"></span></div></div>"
+                },
+                _ => {
+                    if px == 0.0 {
+                        "<div class=\"dim-ruler\"><div class=\"dim-bar is-zero\"></div></div>"
+                    } else {
+                        let mag = if px < 0.0 { 0.0 - px } else { px }
+                        let capped = mag > 72.0
+                        let w = doc_fmt_int(doc_clamp(mag, 2.0, 72.0))
+                        let cls_neg = if px < 0.0 { " is-negative" } else { "" }
+                        let cls_cap = if capped { " is-capped" } else { "" }
+                        let ov = if capped { "<span class=\"dim-overflow\">+</span>" } else { "" }
+                        "<div class=\"dim-ruler\"><div class=\"dim-bar$cls_neg$cls_cap\" style=\"width:${w}px\"></div>$ov</div>"
+                    }
+                },
+            }
+        },
+        .Some(.Number { v }) => {
+            match role {
+                .Opacity => {
+                    let a = doc_fmt_2(doc_clamp(v, 0.0, 1.0))
+                    "<span class=\"mini-swatch\"><span style=\"background:var(--accent);opacity:$a\"></span></span>"
+                },
+                .OpacityPercent => {
+                    let a = doc_fmt_2(doc_clamp(v / 100.0, 0.0, 1.0))
+                    "<span class=\"mini-swatch\"><span style=\"background:var(--accent);opacity:$a\"></span></span>"
+                },
+                .FontWeight => {
+                    let wt = doc_fmt_int(doc_clamp(v, 1.0, 1000.0))
+                    "<span class=\"typo-row\"><span class=\"typo-specimen\" style=\"font-weight:$wt\">Aa</span></span>"
+                },
+                _ => "<span class=\"text-pill\">${doc_esc(css_val)}</span>",
+            }
+        },
+        _ => "<span class=\"text-pill\">${doc_esc(css_val)}</span>",
+    }
+}
+
+fn render_inspector_motion(kind: str, real_ms: Option<f64>, delay_ms: f64, curve_pts: Option<(f64, f64, f64, f64)>, curve_css: str, label: str) -> str {
+    let dur_ms = match real_ms {
+        .Some(m) => if m < 1.0 { 1.0 } else { m },
+        .None => 700.0,
+    }
+    let dur_lbl = match real_ms {
+        .Some(m) => doc_fmt_ms(m),
+        .None => "demo 700ms",
+    }
+    let ease = if curve_pts is .Some(_) { curve_css.clone() } else { "linear" }
+    let dur_s = doc_fmt_int(dur_ms)
+    let del_s = doc_fmt_int(delay_ms)
+    let out = std.bytes.Bytes.with_capacity(1024)
+    out.push_str("<div class=\"inspector-preview-card\"><div class=\"motion-stage\" id=\"insp-motion-stage\" data-motion-kind=\"$kind\" style=\"--motion-dur:${dur_s}ms;--motion-delay:${del_s}ms;--motion-ease:${doc_esc(ease)}\">")
+    if curve_pts is .Some(pts) {
+        out.push_str("<div class=\"inspector-curve-wrap\">")
+        out.push_str(doc_bezier_svg(pts.0, pts.1, pts.2, pts.3))
+        out.push_str("</div>")
+    }
+    let right_lbl = if curve_pts is .Some(_) { doc_esc(curve_css) } else { doc_esc(dur_lbl) }
+    out.push_str("<div class=\"motion-lanes\" id=\"insp-motion-lanes\" title=\"Click to replay animation\">")
+    out.push_str("<div class=\"motion-lane\"><div class=\"motion-lane-head\"><span>Token preview</span><span>$right_lbl</span></div><div class=\"motion-stage-track\" id=\"insp-motion-track\"><span class=\"motion-live-fill\" id=\"insp-motion-fill\"></span><span class=\"motion-live-dot\" id=\"insp-motion-dot\"></span></div></div>")
+    if curve_pts is .Some(_) {
+        out.push_str("<div class=\"motion-lane\"><div class=\"motion-lane-head\"><span>Linear reference</span><span>${doc_esc(dur_lbl)}</span></div><div class=\"motion-stage-track motion-stage-track-ghost\"><span class=\"motion-ghost-dot\" id=\"insp-motion-ghost\"></span></div></div>")
+    }
+    out.push_str("</div>")
+    if kind == "duration" {
+        let pct = doc_fmt_1(doc_duration_scale_pct(dur_ms))
+        out.push_str("<div class=\"dur-scale\" title=\"Logarithmic scale\"><div class=\"dur-scale-track\"><span style=\"width:${pct}%\"></span></div><div class=\"dur-scale-ticks\"><span>10ms</span><span>100ms</span><span>1s</span><span>10s</span></div></div>")
+    } else if kind == "transition" {
+        out.push_str("<div class=\"motion-meta\"><span>duration <b>${doc_esc(dur_lbl)}</b></span><span>delay <b>${doc_esc(doc_fmt_ms(delay_ms))}</b></span></div>")
+    }
+    out.push_str("<div class=\"motion-controls\"><span class=\"motion-spec\">${doc_esc(label)}</span><button type=\"button\" class=\"replay-btn\" id=\"insp-motion-replay\">▶ Replay</button></div>")
+    out.push_str("</div></div>")
+    out.to_str() ?? ""
+}
+
+fn render_inspector_preview(
+    tok: ResolvedToken,
+    role: TokenRole,
+    css_val: str,
+    rem_base: f64,
+    z_stack: Vec<ZEntry>,
+) -> str {
+    let white = ColorValue { color_space: .Srgb, c0: .Number { v: 1.0 }, c1: .Number { v: 1.0 }, c2: .Number { v: 1.0 } }
+    let black = ColorValue { color_space: .Srgb, c0: .Number { v: 0.0 }, c1: .Number { v: 0.0 }, c2: .Number { v: 0.0 } }
+    match tok.typed {
+        .Some(.Color { v }) => {
+            let fill = doc_color_fill_css(v)
+            let cw = doc_contrast_on(v, white)
+            let cb = doc_contrast_on(v, black)
+            let c1 = doc_contrast_cell_html("Light", "#ffffff", cw)
+            let c2 = doc_contrast_cell_html("Dark", "#000000", cb)
+            "<div class=\"inspector-preview-card\"><div class=\"inspector-swatch\"><div style=\"background:$fill\"></div></div><div class=\"contrast-grid\">$c1$c2</div></div>"
+        },
+        .Some(.Gradient { .. }) => {
+            let safe = doc_esc(css_val.replace(";", ""))
+            "<div class=\"inspector-preview-card\"><div class=\"inspector-swatch\"><div style=\"background:$safe\"></div></div><div class=\"preview-note preview-note-pad\">${doc_esc(css_val)}</div></div>"
+        },
+        .Some(.Shadow { .. }) => {
+            let safe = doc_esc(css_val.replace(";", ""))
+            "<div class=\"inspector-preview-card\"><div class=\"shadow-surfaces\"><div class=\"shadow-surface shadow-surface-light\"><div class=\"shadow-card\" style=\"box-shadow:$safe\"></div><span>on light</span></div><div class=\"shadow-surface shadow-surface-dark\"><div class=\"shadow-card\" style=\"box-shadow:$safe\"></div><span>on dark</span></div></div></div>"
+        },
+        .Some(.Border { v }) => {
+            let raw_px = doc_dim_to_px(v.width, rem_base)
+            let w = doc_fmt_1(doc_clamp(raw_px, 0.0, 32.0))
+            let col = doc_color_fill_css(v.color)
+            let st = format_stroke_style(v.style)
+            "<div class=\"inspector-preview-card\"><div class=\"border-stage border-stage-lg\"><div class=\"border-preview border-preview-lg\" style=\"border:${w}px $st $col\"></div></div><div class=\"preview-parts\"><span>width <b>${doc_fmt_1(raw_px)}px</b></span><span>style <b>$st</b></span><span>color <b>${doc_esc(col)}</b></span></div></div>"
+        },
+        .Some(.StrokeStyle { v }) => {
+            let st = format_stroke_style(v)
+            "<div class=\"inspector-preview-card\"><div class=\"inspector-preview-stage\"><div class=\"stroke-preview stroke-preview-lg\"><span style=\"border-top-style:$st\"></span></div><div class=\"preview-note\">border-style: ${doc_esc(css_val)}</div></div></div>"
+        },
+        .Some(.Typography { v }) => {
+            let fam = doc_sanitize_css_font(format_font_family(v.font_family))
+            let wt = std.text.show(v.font_weight)
+            let px = doc_clamp(doc_dim_to_px(v.font_size, rem_base), 10.0, 48.0)
+            let px_s = doc_fmt_1(px)
+            let lh = fmt_f64(v.line_height)
+            let ls = v.letter_spacing.format_css()
+            let meta = "${v.font_size.format_css()} / $lh · weight $wt · $fam"
+            "<div class=\"inspector-preview-card\"><div class=\"inspector-preview-stage\" style=\"align-items:stretch\"><div class=\"typo-sample\" style=\"font-family:$fam;font-weight:$wt;font-size:${px_s}px;line-height:$lh;letter-spacing:$ls\">The quick brown fox jumps over the lazy dog 0123456789</div><div class=\"preview-note\">${doc_esc(meta)}</div></div></div>"
+        },
+        .Some(.FontFamily { v }) => {
+            let fam = doc_sanitize_css_font(format_font_family(v))
+            "<div class=\"inspector-preview-card\"><div class=\"inspector-preview-stage\" style=\"align-items:flex-start\"><div style=\"font-family:$fam;font-size:20px\">The quick brown fox 0123</div></div></div>"
+        },
+        .Some(.FontWeight { v }) => {
+            let wt = std.text.show(v)
+            "<div class=\"inspector-preview-card\"><div class=\"inspector-preview-stage\" style=\"align-items:flex-start\"><div style=\"font-weight:$wt;font-size:20px\">The quick brown fox 0123</div></div></div>"
+        },
+        .Some(.Duration { v }) => {
+            render_inspector_motion("duration", .Some(doc_dur_to_ms(v)), 0.0, .None, "linear", css_val)
+        },
+        .Some(.CubicBezier { x1, y1, x2, y2 }) => {
+            let ccss = "cubic-bezier(${fmt_f64(x1)}, ${fmt_f64(y1)}, ${fmt_f64(x2)}, ${fmt_f64(y2)})"
+            render_inspector_motion("cubicBezier", .None, 0.0, .Some((x1, y1, x2, y2)), ccss, css_val)
+        },
+        .Some(.Transition { v }) => {
+            let ccss = "cubic-bezier(${fmt_f64(v.x1)}, ${fmt_f64(v.y1)}, ${fmt_f64(v.x2)}, ${fmt_f64(v.y2)})"
+            render_inspector_motion("transition", .Some(doc_dur_to_ms(v.duration)), doc_dur_to_ms(v.delay), .Some((v.x1, v.y1, v.x2, v.y2)), ccss, css_val)
+        },
+        .Some(.Dimension { v }) => {
+            let px = doc_dim_to_px(v, rem_base)
+            match role {
+                .Blur => {
+                    let b = doc_fmt_1(doc_clamp(px, 0.0, 400.0))
+                    "<div class=\"inspector-preview-card\"><div class=\"blur-stage blur-stage-lg\" style=\"--blur:${b}px\"><div class=\"blur-pane\"></div></div><div class=\"preview-caption\"><span>sharp</span><span>blur(${doc_esc(css_val)})</span></div></div>"
+                },
+                .Radius => {
+                    let r = doc_fmt_1(doc_clamp(px, 0.0, 9999.0))
+                    let shape = if px >= 48.0 { " (pill)" } else { "" }
+                    "<div class=\"inspector-preview-card\"><div class=\"inspector-preview-stage\"><div class=\"radius-preview radius-preview-lg\" style=\"border-radius:${r}px\"></div><div class=\"preview-note\">border-radius: ${doc_esc(css_val)}$shape</div></div></div>"
+                },
+                .FontSize => {
+                    let fs = doc_fmt_1(doc_clamp(px, 8.0, 72.0))
+                    "<div class=\"inspector-preview-card\"><div class=\"inspector-preview-stage\"><div class=\"fs-sample\" style=\"font-size:${fs}px\">Aa</div><div class=\"preview-note\">font-size: ${doc_esc(css_val)}</div></div></div>"
+                },
+                .LetterSpacing => {
+                    let ls = doc_fmt_2(doc_clamp(px, -8.0, 40.0))
+                    "<div class=\"inspector-preview-card\"><div class=\"inspector-preview-stage\"><div class=\"ls-sample\" style=\"letter-spacing:${ls}px\">Design System</div><div class=\"preview-note\">letter-spacing: ${doc_esc(css_val)}</div></div></div>"
+                },
+                .BorderWidth => {
+                    let bw = doc_fmt_1(doc_clamp(px, 1.0, 48.0))
+                    "<div class=\"inspector-preview-card\"><div class=\"inspector-preview-stage\"><div class=\"stroke-preview stroke-preview-lg\"><span style=\"border-top-width:${bw}px;border-top-style:solid\"></span></div><div class=\"preview-note\">border-width: ${doc_esc(css_val)}</div></div></div>"
+                },
+                .Breakpoint => {
+                    let pct = doc_fmt_1(doc_clamp(px / 1920.0 * 100.0, 2.0, 100.0))
+                    "<div class=\"inspector-preview-card\"><div class=\"inspector-preview-stage\"><div class=\"bp-preview bp-preview-lg\"><div class=\"bp-track\"><span style=\"width:${pct}%\"></span></div><div class=\"bp-ticks\"><span>0</span><span>640</span><span>1280</span><span>1920px</span></div></div><div class=\"preview-note\">viewport width: ${doc_esc(css_val)}</div></div></div>"
+                },
+                _ => {
+                    let mag = if px < 0.0 { 0.0 - px } else { px }
+                    let w = doc_fmt_int(doc_clamp(mag, 2.0, 220.0))
+                    let cls = if px == 0.0 { "dim-bar is-zero" } else if px < 0.0 { "dim-bar is-negative" } else if mag > 220.0 { "dim-bar is-capped" } else { "dim-bar" }
+                    let style_w = if px == 0.0 { "" } else { " style=\"width:${w}px\"" }
+                    "<div class=\"inspector-preview-card\"><div class=\"inspector-preview-stage\"><div class=\"dim-ruler\"><div class=\"$cls\"$style_w></div></div><div class=\"preview-note\">${doc_esc(css_val)}</div></div></div>"
+                },
+            }
+        },
+        .Some(.Number { v }) => {
+            match role {
+                .Opacity => {
+                    let a = doc_clamp(v, 0.0, 1.0)
+                    let pct = doc_fmt_int(a * 100.0)
+                    "<div class=\"inspector-preview-card\"><div class=\"inspector-swatch\"><div style=\"background:var(--accent);opacity:${doc_fmt_2(a)}\"></div></div><div class=\"preview-note preview-note-pad\">$pct% opacity (${doc_esc(css_val)})</div></div>"
+                },
+                .OpacityPercent => {
+                    let a = doc_clamp(v / 100.0, 0.0, 1.0)
+                    let pct = doc_fmt_int(a * 100.0)
+                    "<div class=\"inspector-preview-card\"><div class=\"inspector-swatch\"><div style=\"background:var(--accent);opacity:${doc_fmt_2(a)}\"></div></div><div class=\"preview-note preview-note-pad\">$pct% opacity (${doc_esc(css_val)})</div></div>"
+                },
+                .FontWeight => {
+                    let wt = doc_fmt_int(doc_clamp(v, 1.0, 1000.0))
+                    "<div class=\"inspector-preview-card\"><div class=\"inspector-preview-stage\" style=\"align-items:flex-start\"><div style=\"font-weight:$wt;font-size:20px\">The quick brown fox 0123</div><div class=\"preview-note\">font-weight: ${doc_esc(css_val)}</div></div></div>"
+                },
+                .ZIndex => {
+                    let idx: u64 = 0
+                    for zi in 0..z_stack.len() {
+                        if z_stack[zi].path == tok.path {
+                            idx = zi
+                            break
+                        }
+                    }
+                    let start: u64 = if idx >= 3 { idx - 3 } else { 0 }
+                    let end: u64 = if start + 7 < z_stack.len() { start + 7 } else { z_stack.len() }
+                    let list = std.bytes.Bytes.with_capacity(512)
+                    list.push_str("<div class=\"z-list\">")
+                    if start > 0 {
+                        list.push_str("<div class=\"z-more\">+$start above</div>")
+                    }
+                    for zi in start..end {
+                        let item = z_stack[zi]
+                        let c_cur = if item.path == tok.path { " current" } else { "" }
+                        let c_bel = if item.val < 0.0 { " below" } else { "" }
+                        list.push_str("<div class=\"z-item$c_cur$c_bel\"><span class=\"z-item-name\">${doc_esc(item.path)}</span><span>${doc_esc(item.label)}</span></div>")
+                    }
+                    if end < z_stack.len() {
+                        let rem = z_stack.len() - end
+                        list.push_str("<div class=\"z-more\">+$rem below</div>")
+                    }
+                    list.push_str("</div>")
+                    let rank = idx + 1
+                    let total_z = z_stack.len()
+                    "<div class=\"inspector-preview-card\"><div class=\"inspector-preview-stage\" style=\"align-items:stretch\">${list.to_str() ?? ""}<div class=\"preview-note\">z-index: ${doc_esc(css_val)} · $rank of $total_z from the top</div></div></div>"
+                },
+                _ => "<div class=\"inspector-preview-card\"><div class=\"inspector-preview-stage\"><div class=\"num-hero\">${doc_esc(css_val)}</div><div class=\"preview-note\">unitless number</div></div></div>",
+            }
+        },
+        _ => "<div class=\"inspector-preview-card\"><div class=\"inspector-preview-stage\"><code class=\"preview-code\">${doc_esc(css_val)}</code></div></div>",
+    }
+}
+
+struct DocTokenInfo {
+    path: str,
+    group: str,
+    token_type: str,
+    css_var: str,
+    css_value: str,
+    description: Option<str>,
+    deprecated_flag: bool,
+    deprecated_msg: Option<str>,
+    hex: Option<str>,
+    color_space: Option<str>,
+    fill_css: Option<str>,
+    contrast_white: Option<f64>,
+    preview_id: u64,
+    row_html: str,
+    alias_chain: Vec<str>,
+    dependents: Vec<str>,
+    search_text: str,
+}
+
+fn push_json_str_safe(mut out: std.bytes.Bytes, s: str) {
+    let tmp = std.bytes.Bytes.with_capacity(s.len() + 8)
+    std.json.push_str(mut tmp, s)
+    let raw = tmp.to_str() ?? "\"\""
+    out.push_str(raw.replace("<", "\\u003c"))
+}
+
+fn doc_token_snippets_json(mut out: std.bytes.Bytes, path: str, css_var: str, token_type: str) {
+    let camel = to_camel_ident(path)
+    let pascal = to_pascal_ident(path)
+    let ts_path = path.replace("-", "_")
+    out.push_str("{\"css\":")
+    push_json_str_safe(mut out, "var($css_var)")
+    out.push_str(",\"tw\":")
+    let tw_snip = if token_type == "color" { "bg-[var($css_var)]" } else { "[var($css_var)]" }
+    push_json_str_safe(mut out, tw_snip)
+    out.push_str(",\"ts\":")
+    push_json_str_safe(mut out, "tokens.$ts_path")
+    out.push_str(",\"rn\":")
+    push_json_str_safe(mut out, "tokens.$ts_path")
+    out.push_str(",\"swift\":")
+    push_json_str_safe(mut out, "KentoTokens.$camel")
+    out.push_str(",\"kotlin\":")
+    push_json_str_safe(mut out, "KentoTokens.$pascal")
+    out.push_str(",\"flutter\":")
+    push_json_str_safe(mut out, "KentoTokens.$camel")
+    out.push_str("}")
+}
+
+fn doc_build_dependents(resolved: Map<str, ResolvedToken>) -> Map<str, Vec<str>> {
+    let deps: Map<str, Vec<str>> = Map.new()
+    let keys = resolved.keys_view()
+    for path in keys {
+        let .Some(tok) = resolved.get_view(path) else { continue }
+        for target_path in tok.alias_chain {
+            let next: Vec<str> = []
+            let seen = false
+            if deps.get_view(target_path) is .Some(list) {
+                for x in list.to_owned() {
+                    if x == path { seen = true }
+                    next.push(x.clone())
+                }
+            }
+            if !seen { next.push(path.clone()) }
+            deps.insert(target_path.clone(), next)
+        }
+    }
+    deps
+}
+
+/// Renders the full Fumadocs / Scalar / Mintlify Kento Token Catalog HTML document.
+pub fn render_catalog_html(
+    project_name: str,
+    default_context: str,
+    snapshots: Vec<(str, TokenGraph, Map<str, ResolvedToken>)>,
+    multi_context: bool,
+    target: TargetConfig,
+    live_server: bool,
+) -> str {
+    let white = ColorValue { color_space: .Srgb, c0: .Number { v: 1.0 }, c1: .Number { v: 1.0 }, c2: .Number { v: 1.0 } }
+    let rem_base = if target.rem_base > 0.0 { target.rem_base } else { 16.0 }
+    let title = doc_esc(if project_name.is_empty() { "Design Tokens" } else { project_name })
+
+    let template_ids: Map<str, u64> = Map.new()
+    let template_list: Vec<str> = []
+
+    let ctx_names: Vec<str> = []
+    let ctx_entries: Map<str, Map<str, DocTokenInfo>> = Map.new()
+    let all_groups: Map<str, Map<str, bool>> = Map.new()
+    let all_types: Map<str, Map<str, bool>> = Map.new()
+
+    for snap in snapshots {
+        let ctx_name = snap.0.clone()
+        let resolved = snap.2
+        ctx_names.push(ctx_name.clone())
+        let z_stack = build_z_stack(resolved)
+        let dep_map = doc_build_dependents(resolved)
+        let entry_map: Map<str, DocTokenInfo> = Map.new()
+        let keys = resolved.keys_view()
+        for path in keys {
+            let .Some(tok) = resolved.get_view(path) else { continue }
+            let tok_owned = tok.to_owned()
+            let css_val = format_css_value(tok_owned)
+            let css_var = to_css_var_for_target(path, target)
+            let ttype = match tok_owned.token_type {
+                .Some(tt) => tt.as_dtcg_str(),
+                .None => "unknown",
+            }
+            let parts = path.split(".")
+            let group = if parts.len() > 0 && !parts[0].is_empty() { parts[0].clone() } else { "tokens" }
+            let role = classify_token_role(tok_owned, resolved).0
+            let row_html = render_row_preview(tok_owned, role, css_val, rem_base)
+            let insp_html = render_inspector_preview(tok_owned, role, css_val, rem_base, z_stack)
+            let pid: u64 = match template_ids.get_view(insp_html) {
+                .Some(existing) => existing.to_owned(),
+                .None => {
+                    let next_id = template_list.len()
+                    template_list.push(insp_html.clone())
+                    template_ids.insert(insp_html.clone(), next_id)
+                    next_id
+                },
+            }
+            let (hex_opt, cs_opt, fill_opt, cw_opt): (Option<str>, Option<str>, Option<str>, Option<f64>) = match tok_owned.typed {
+                .Some(.Color { v }) => (
+                    doc_color_hex_display(v),
+                    .Some(v.color_space.as_str()),
+                    .Some(doc_color_fill_css(v)),
+                    doc_contrast_on(v, white),
+                ),
+                _ => (.None, .None, .None, .None),
+            }
+            let (dep_flag, dep_msg): (bool, Option<str>) = match tok_owned.deprecated {
+                .Some(m) => if m.is_empty() { (true, .None) } else { (true, .Some(m)) },
+                .None => (false, .None),
+            }
+            let desc_str = tok_owned.description ?? ""
+            let search = ascii_lower("$path $css_var $ttype $css_val $desc_str")
+            let dependents: Vec<str> = match dep_map.get_view(path) {
+                .Some(v) => v.to_owned(),
+                .None => [],
+            }
+
+            let gset: Map<str, bool> = match all_groups.get_view(group) {
+                .Some(m) => m.to_owned(),
+                .None => Map.new(),
+            }
+            gset.insert(path.clone(), true)
+            all_groups.insert(group.clone(), gset)
+
+            let tset: Map<str, bool> = match all_types.get_view(ttype) {
+                .Some(m) => m.to_owned(),
+                .None => Map.new(),
+            }
+            tset.insert(path.clone(), true)
+            all_types.insert(ttype.clone(), tset)
+
+            entry_map.insert(path.clone(), DocTokenInfo {
+                path: path.clone(),
+                group,
+                token_type: ttype,
+                css_var,
+                css_value: css_val,
+                description: tok_owned.description,
+                deprecated_flag: dep_flag,
+                deprecated_msg: dep_msg,
+                hex: hex_opt,
+                color_space: cs_opt,
+                fill_css: fill_opt,
+                contrast_white: cw_opt,
+                preview_id: pid,
+                row_html,
+                alias_chain: tok_owned.alias_chain,
+                dependents,
+                search_text: search,
+            })
+        }
+        ctx_entries.insert(ctx_name, entry_map)
+    }
+
+    let base_ctx = if ctx_entries.contains(default_context) {
+        default_context.clone()
+    } else if ctx_names.len() > 0 {
+        ctx_names[0].clone()
+    } else {
+        "default"
+    }
+    let total_tokens: u64 = 0
+    let total_aliases: u64 = 0
+    if ctx_entries.get_view(base_ctx) is .Some(bmap) {
+        total_tokens = bmap.len()
+        for pk in bmap.keys_view() {
+            if bmap.get_view(pk) is .Some(info) {
+                if info.alias_chain.len() > 0 { total_aliases += 1 }
+            }
+        }
+    }
+    let total_groups = all_groups.len()
+    let total_contexts = if snapshots.len() > 0 { snapshots.len() } else { 1 }
+    let ctx_plural = if total_contexts == 1 { "" } else { "s" }
+
+    // Group nav
+    let gnav = std.bytes.Bytes.with_capacity(1024)
+    gnav.push_str("<li><button type=\"button\" class=\"nav-item active\" data-nav-group=\"all\"><span class=\"nav-item-label\">All groups</span><span class=\"nav-count\">$total_tokens</span></button></li>")
+    for gname in all_groups.keys_view() {
+        let gcount = match all_groups.get_view(gname) {
+            .Some(m) => m.len(),
+            .None => 0,
+        }
+        let gesc = doc_esc(gname)
+        gnav.push_str("<li><button type=\"button\" class=\"nav-item\" data-nav-group=\"$gesc\"><span class=\"nav-item-label\">$gesc</span><span class=\"nav-count\">$gcount</span></button></li>")
+    }
+
+    // Type nav
+    let tnav = std.bytes.Bytes.with_capacity(1024)
+    tnav.push_str("<li><button type=\"button\" class=\"nav-item active\" data-filter-type=\"all\"><span class=\"nav-item-label\"><span class=\"type-dot dot-all\"></span>All types</span><span class=\"nav-count\">$total_tokens</span></button></li>")
+    for tname in all_types.keys_view() {
+        let tcount = match all_types.get_view(tname) {
+            .Some(m) => m.len(),
+            .None => 0,
+        }
+        let tesc = doc_esc(tname)
+        tnav.push_str("<li><button type=\"button\" class=\"nav-item\" data-filter-type=\"$tesc\"><span class=\"nav-item-label\"><span class=\"type-dot dot-$tesc\"></span>$tesc</span><span class=\"nav-count\">$tcount</span></button></li>")
+    }
+
+    // Grouped sections
+    let sections = std.bytes.Bytes.with_capacity(total_tokens * 420 + 2048)
+    for gname in all_groups.keys_view() {
+        let .Some(gpaths_map) = all_groups.get_view(gname) else { continue }
+        let gpaths = gpaths_map.keys_view()
+        let safe_group = doc_esc(gname)
+        let color_cards = std.bytes.Bytes.with_capacity(1024)
+        let color_rows = std.bytes.Bytes.with_capacity(1024)
+        let other_rows = std.bytes.Bytes.with_capacity(1024)
+
+        for cname in ctx_names {
+            let .Some(cmap) = ctx_entries.get_view(cname) else { continue }
+            let ctx_attr = if multi_context { " data-ctx=\"${doc_esc(cname)}\"" } else { "" }
+            for path in gpaths {
+                let .Some(info) = cmap.get_view(path) else { continue }
+                let ep = doc_esc(info.path)
+                let eg = doc_esc(info.group)
+                let et = doc_esc(info.token_type)
+                let es = doc_esc(info.search_text)
+                let ev = doc_esc(info.css_value)
+                let evar = doc_esc(info.css_var)
+
+                // Table row
+                let row_buf = std.bytes.Bytes.with_capacity(512)
+                row_buf.push_str("<tr class=\"token-row\" data-token-item=\"1\" data-path=\"$ep\" data-group=\"$eg\" data-type=\"$et\" data-search=\"$es\"$ctx_attr>")
+                row_buf.push_str("<td class=\"preview-cell\">${info.row_html}</td>")
+                row_buf.push_str("<td><div class=\"cell-token-name\"><code class=\"copyable\" title=\"Click to copy\">$ep</code></div>")
+                if !info.css_var.is_empty() {
+                    row_buf.push_str("<div class=\"cell-token-var\"><code class=\"copyable\" title=\"Click to copy\">$evar</code></div>")
+                }
+                if info.description is .Some(desc) {
+                    row_buf.push_str("<div class=\"cell-desc\">${doc_esc(desc)}</div>")
+                }
+                if info.deprecated_flag {
+                    let dep_lbl = match info.deprecated_msg {
+                        .Some(m) => "deprecated: ${doc_esc(m)}",
+                        .None => "deprecated",
+                    }
+                    row_buf.push_str("<span class=\"badge badge-dep\" style=\"margin-top:4px\">$dep_lbl</span>")
+                }
+                row_buf.push_str("</td><td class=\"cell-val\">$ev</td><td class=\"col-lineage-cell\">")
+                if info.alias_chain.len() > 0 {
+                    let al = doc_esc("→ ${info.alias_chain[0]}")
+                    row_buf.push_str("<span class=\"alias-pill\" title=\"$al\">$al</span>")
+                } else {
+                    row_buf.push_str("<span class=\"badge\">$et</span>")
+                }
+                let dc = info.dependents.len()
+                let dp_s = if dc == 1 { "" } else { "s" }
+                row_buf.push_str("<div class=\"cell-token-var\">$dc dependent$dp_s</div></td></tr>\n")
+
+                if info.token_type == "color" {
+                    let fill_style = match info.fill_css {
+                        .Some(fc) => " style=\"background:$fc\"",
+                        .None => "",
+                    }
+                    let wcag_chip = match info.contrast_white {
+                        .Some(r) => {
+                            let grade = if r >= 7.0 { "AAA " } else if r >= 4.5 { "AA " } else { "" }
+                            "<span class=\"wcag-chip\">$grade${doc_fmt_1(r)}:1</span>"
+                        },
+                        .None => "",
+                    }
+                    let hint = if info.alias_chain.len() > 0 {
+                        doc_esc("→ ${info.alias_chain[0]}")
+                    } else {
+                        "$dc dep$dp_s"
+                    }
+                    let prefix_dot = "$gname."
+                    let name_html = if info.path.starts_with(prefix_dot) {
+                        let rest_v: view str = info.path[prefix_dot.len()..info.path.len()]
+                        "<span class=\"token-path-prefix\">${doc_esc(prefix_dot)}<wbr></span>${doc_breakable_path(rest_v.to_owned())}"
+                    } else {
+                        doc_breakable_path(info.path)
+                    }
+                    let val_mono = doc_esc(info.hex ?? info.css_value)
+                    let dep_chip = if info.deprecated_flag { "<span class=\"badge badge-dep\">deprecated</span>" } else { "" }
+                    color_cards.push_str("<button type=\"button\" class=\"color-card\" data-token-item=\"1\" data-path=\"$ep\" data-group=\"$eg\" data-type=\"$et\" data-search=\"$es\"$ctx_attr>")
+                    color_cards.push_str("<div class=\"swatch-hero\"><div class=\"swatch-fill\"$fill_style></div><div class=\"swatch-badges\">$wcag_chip</div></div>")
+                    color_cards.push_str("<div class=\"color-card-body\"><div class=\"token-path\" title=\"$ep\">$name_html</div><div class=\"token-val-mono\">$val_mono</div><div class=\"token-sub-meta\"><span>$hint</span>$dep_chip</div></div>")
+                    color_cards.push_str("</button>\n")
+                    color_rows.push_str(row_buf.to_str() ?? "")
+                } else {
+                    other_rows.push_str(row_buf.to_str() ?? "")
+                }
+            }
+        }
+
+        let gp_len = gpaths.len()
+        let gp_s = if gp_len == 1 { "" } else { "s" }
+        sections.push_str("<section class=\"group-section\" id=\"group-$safe_group\"><div class=\"group-head\"><h2>$safe_group <a class=\"group-anchor\" href=\"#group-$safe_group\">#</a></h2><span class=\"group-count\">$gp_len token$gp_s</span></div>")
+        let has_colors = color_cards.len() > 0
+        if has_colors {
+            sections.push_str("<div class=\"color-grid\">")
+            sections.push_str(color_cards.to_str() ?? "")
+            sections.push_str("</div><div class=\"color-table-wrap\"><div class=\"table-card\"><table class=\"token-table\"><thead><tr><th class=\"col-preview\">Preview</th><th class=\"col-token\">Token</th><th class=\"col-value\">Value</th><th class=\"col-lineage\">Lineage</th></tr></thead><tbody>")
+            sections.push_str(color_rows.to_str() ?? "")
+            sections.push_str("</tbody></table></div></div>")
+        }
+        if other_rows.len() > 0 {
+            let mstyle = if has_colors { " style=\"margin-top:14px\"" } else { "" }
+            sections.push_str("<div class=\"table-card\"$mstyle><table class=\"token-table\"><thead><tr><th class=\"col-preview\">Preview</th><th class=\"col-token\">Token</th><th class=\"col-value\">Value</th><th class=\"col-lineage\">Lineage</th></tr></thead><tbody>")
+            sections.push_str(other_rows.to_str() ?? "")
+            sections.push_str("</tbody></table></div>")
+        }
+        sections.push_str("</section>\n")
+    }
+
+    // Context selector dropdown
+    let ctx_selector = std.bytes.Bytes.with_capacity(256)
+    if multi_context && ctx_names.len() > 1 {
+        ctx_selector.push_str("<div class=\"ctx-select-wrap\"><select id=\"ctx\" aria-label=\"Token context\">")
+        for cname in ctx_names {
+            let ce = doc_esc(cname)
+            let sel = if cname == base_ctx { " selected" } else { "" }
+            ctx_selector.push_str("<option value=\"$ce\"$sel>$ce</option>")
+        }
+        ctx_selector.push_str("</select></div>")
+    }
+
+    // <template id="pv-N"> inspector previews
+    let tpls = std.bytes.Bytes.with_capacity(template_list.len() * 240 + 128)
+    for ti in 0..template_list.len() {
+        tpls.push_str("<template id=\"pv-$ti\">")
+        tpls.push_str(template_list[ti])
+        tpls.push_str("</template>")
+    }
+
+    // JSON payload for <script id="kento-catalog-data">
+    let json = std.bytes.Bytes.with_capacity(total_tokens * 260 + 512)
+    json.push_str("{\"defaultContext\":")
+    push_json_str_safe(mut json, base_ctx)
+    json.push_str(",\"contexts\":{")
+    for ci in 0..ctx_names.len() {
+        if ci > 0 { json.push_str(",") }
+        let cname = ctx_names[ci]
+        push_json_str_safe(mut json, cname)
+        json.push_str(":{")
+        if ctx_entries.get_view(cname) is .Some(cmap) {
+            let ckeys = cmap.keys_view()
+            for ki in 0..ckeys.len() {
+                if ki > 0 { json.push_str(",") }
+                let pk = ckeys[ki]
+                let .Some(info) = cmap.get_view(pk) else { continue }
+                push_json_str_safe(mut json, pk)
+                json.push_str(":{\"path\":")
+                push_json_str_safe(mut json, info.path)
+                json.push_str(",\"group\":")
+                push_json_str_safe(mut json, info.group)
+                json.push_str(",\"type\":")
+                push_json_str_safe(mut json, info.token_type)
+                json.push_str(",\"cssVar\":")
+                push_json_str_safe(mut json, info.css_var)
+                json.push_str(",\"cssValue\":")
+                push_json_str_safe(mut json, info.css_value)
+                if info.description is .Some(d) {
+                    json.push_str(",\"description\":")
+                    push_json_str_safe(mut json, d)
+                }
+                if info.deprecated_flag {
+                    json.push_str(",\"deprecated\":")
+                    match info.deprecated_msg {
+                        .Some(m) => push_json_str_safe(mut json, m),
+                        .None => json.push_str("true"),
+                    }
+                }
+                if info.hex is .Some(h) {
+                    json.push_str(",\"hex\":")
+                    push_json_str_safe(mut json, h)
+                }
+                if info.color_space is .Some(cs) {
+                    json.push_str(",\"colorSpace\":")
+                    push_json_str_safe(mut json, cs)
+                }
+                json.push_str(",\"preview\":${info.preview_id},\"aliasChain\":[")
+                for ai in 0..info.alias_chain.len() {
+                    if ai > 0 { json.push_str(",") }
+                    push_json_str_safe(mut json, info.alias_chain[ai])
+                }
+                json.push_str("],\"dependents\":[")
+                for di in 0..info.dependents.len() {
+                    if di > 0 { json.push_str(",") }
+                    push_json_str_safe(mut json, info.dependents[di])
+                }
+                json.push_str("],\"snippets\":")
+                doc_token_snippets_json(mut json, info.path, info.css_var, info.token_type)
+                json.push_str("}")
+            }
+        }
+        json.push_str("}")
+    }
+    json.push_str("},\"snippetTabs\":[[\"css\",\"CSS\"],[\"tw\",\"TW v4\"],[\"ts\",\"TS\"],[\"rn\",\"RN\"],[\"swift\",\"Swift\"],[\"kotlin\",\"Kotlin\"],[\"flutter\",\"Flutter\"]],\"snippetDefaults\":true}")
+
+    // Assemble final document
+    let out = std.bytes.Bytes.with_capacity(sections.len() + json.len() + 75000)
+    out.push_str("<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\" />\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n<title>$title — Kento Token Catalog</title>\n<style>")
+    out.push_str(catalog_css())
+    out.push_str("</style>\n</head>\n<body data-view=\"visual\">\n")
+    out.push_str("<header class=\"topbar\">\n  <div class=\"brand\">\n    <button type=\"button\" class=\"icon-btn mobile-menu-btn\" id=\"mobile-menu\" aria-label=\"Toggle navigation\">☰</button>\n    <span class=\"brand-mark\" aria-hidden=\"true\">\n      <svg width=\"14\" height=\"14\" viewBox=\"0 0 64 64\" fill=\"none\">\n        <rect x=\"11\" y=\"10\" width=\"10\" height=\"15\" rx=\"1.5\" fill=\"#F8FAFC\"/>\n        <rect x=\"11\" y=\"28\" width=\"10\" height=\"8\" rx=\"1.5\" fill=\"#F05249\"/>\n        <rect x=\"11\" y=\"39\" width=\"10\" height=\"15\" rx=\"1.5\" fill=\"#F8FAFC\"/>\n        <path d=\"M25 30L42 10H53L36 30H25Z\" fill=\"#F8FAFC\"/>\n        <path d=\"M25 34H36L53 54H42L25 34Z\" fill=\"#F8FAFC\"/>\n      </svg>\n    </span>\n    <span class=\"brand-title\">$title</span>\n    <span class=\"brand-sep\">/</span>\n    <span class=\"brand-sub\">DTCG 2025.10</span>\n  </div>\n")
+    out.push_str("  <div class=\"topbar-center\">\n    <button type=\"button\" class=\"search-trigger\" id=\"cmd-trigger\">\n      <svg width=\"14\" height=\"14\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\"><circle cx=\"11\" cy=\"11\" r=\"7\"/><path d=\"m20 20-3.5-3.5\"/></svg>\n      <span class=\"placeholder\">Search tokens…</span>\n      <span class=\"kbd\">⌘K</span>\n    </button>\n  </div>\n")
+    out.push_str("  <div class=\"topbar-actions\">\n    ")
+    out.push_str(ctx_selector.to_str() ?? "")
+    out.push_str("\n    <div class=\"segmented\" role=\"group\" aria-label=\"Display mode\">\n      <button type=\"button\" class=\"active\" data-set-view=\"visual\">Visual</button>\n      <button type=\"button\" data-set-view=\"table\">Table</button>\n    </div>\n    <button id=\"toggle\" class=\"icon-btn\" type=\"button\" aria-label=\"Toggle Dark UI\" title=\"Toggle Dark UI\">\n      <svg width=\"14\" height=\"14\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"><path d=\"M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z\"/></svg>\n      <span id=\"toggle-label\">Dark</span>\n    </button>\n  </div>\n</header>\n")
+    out.push_str("<div class=\"shell\">\n  <aside class=\"sidebar\" id=\"sidebar\" aria-label=\"Token navigation\">\n    <div class=\"sidebar-inner\">\n      <div>\n        <div class=\"nav-section-title\">Groups</div>\n        <ul class=\"nav-list\">")
+    out.push_str(gnav.to_str() ?? "")
+    out.push_str("</ul>\n      </div>\n      <div>\n        <div class=\"nav-section-title\">Token Types</div>\n        <ul class=\"nav-list\">")
+    out.push_str(tnav.to_str() ?? "")
+    out.push_str("</ul>\n      </div>\n      <div class=\"sidebar-footer\">\n        <div><strong>Kento</strong> Token Catalog</div>\n        <div>Press <span class=\"kbd\">⌘K</span> or <span class=\"kbd\">/</span> to search</div>\n      </div>\n    </div>\n  </aside>\n")
+    out.push_str("  <main class=\"main\">\n    <div class=\"hero-head\">\n      <h1>$title</h1>\n      <p class=\"hero-sub\">Specification-first DTCG 2025.10 reference · active context <code id=\"ctx-label\">${doc_esc(base_ctx)}</code> · click any token to inspect platform code &amp; lineage.</p>\n      <div class=\"stats-row\">\n        <div class=\"stat-card\"><div class=\"stat-val\">$total_tokens</div><div class=\"stat-lbl\">Resolved tokens</div></div>\n        <div class=\"stat-card\"><div class=\"stat-val\">$total_groups</div><div class=\"stat-lbl\">Token groups</div></div>\n        <div class=\"stat-card\"><div class=\"stat-val\">$total_aliases</div><div class=\"stat-lbl\">Semantic aliases</div></div>\n        <div class=\"stat-card\"><div class=\"stat-val\">$total_contexts</div><div class=\"stat-lbl\">Context$ctx_plural</div></div>\n      </div>\n    </div>\n")
+    out.push_str("    <div class=\"filter-bar\">\n      <div class=\"filter-input-wrap\">\n        <svg width=\"14\" height=\"14\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\"><circle cx=\"11\" cy=\"11\" r=\"7\"/><path d=\"m20 20-3.5-3.5\"/></svg>\n        <input id=\"q\" type=\"search\" placeholder=\"Filter by token path, CSS var, value…\" aria-label=\"Filter tokens\" />\n      </div>\n      <div class=\"result-meta\" id=\"result-meta\">$total_tokens tokens</div>\n    </div>\n")
+    out.push_str(sections.to_str() ?? "")
+    out.push_str("    <div class=\"empty-state\" id=\"empty-state\">No tokens match the current filter. Press <strong>Esc</strong> or clear your search query.</div>\n  </main>\n")
+    out.push_str("  <aside class=\"inspector\" id=\"inspector\" aria-label=\"Token inspector\"><div class=\"inspector-inner\" id=\"inspector-inner\"></div></aside>\n</div>\n")
+    out.push_str("<div class=\"cmd-backdrop\" id=\"cmd-backdrop\" role=\"dialog\" aria-modal=\"true\" aria-label=\"Search tokens\">\n  <div class=\"cmd-dialog\">\n    <div class=\"cmd-input-row\">\n      <svg width=\"15\" height=\"15\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\"><circle cx=\"11\" cy=\"11\" r=\"7\"/><path d=\"m20 20-3.5-3.5\"/></svg>\n      <input id=\"cmd-input\" type=\"text\" placeholder=\"Jump to any token by path, value, or type…\" autocomplete=\"off\" />\n      <span class=\"kbd\">ESC</span>\n    </div>\n    <div class=\"cmd-results\" id=\"cmd-results\"></div>\n    <div class=\"cmd-foot\">\n      <span><span class=\"kbd\">↑</span> <span class=\"kbd\">↓</span> navigate · <span class=\"kbd\">↵</span> inspect</span>\n      <span>Kento DTCG 2025.10</span>\n    </div>\n  </div>\n</div>\n<div class=\"toast\" id=\"toast\" role=\"status\" aria-live=\"polite\"></div>\n")
+    out.push_str(tpls.to_str() ?? "")
+    out.push_str("\n<script id=\"kento-catalog-data\" type=\"application/json\">")
+    out.push_str(json.to_str() ?? "{}")
+    out.push_str("</script>\n<script>")
+    out.push_str(catalog_js())
+    if live_server {
+        out.push_str("\n(function(){let lv=null;async function poll(){try{const r=await fetch('/api/version',{cache:'no-store'});const v=await r.text();if(lv===null){lv=v;}else if(v&&v!==lv){location.reload();}}catch(_){}}setInterval(poll,1000);})();\n")
+    }
+    out.push_str("</script>\n</body>\n</html>\n")
+    out.to_str() ?? ""
+}
+
+/// Renders a multi-context interactive catalog from a `MultiAxisIR` (primary axis switcher).
+pub fn render_multi_context_docs_html(
+    project_name: str,
+    ir: MultiAxisIR,
+    target: TargetConfig,
+    live_server: bool,
+) -> str {
+    let snaps: Vec<(str, TokenGraph, Map<str, ResolvedToken>)> = []
+    if ir.axes.len() > 0 {
+        let primary = ir.axes[0]
+        let def_name = primary.default_value.clone()
+        snaps.push((def_name.clone(), ir.base_graph.clone(), filter_resolved(ir.base_resolved, target)))
+        for sl in ir.slices {
+            if sl.axis == primary.name && sl.value != def_name {
+                snaps.push((sl.value.clone(), sl.graph.clone(), filter_resolved(sl.resolved, target)))
+            }
+        }
+        return render_catalog_html(project_name, def_name, snaps, snaps.len() > 1, target, live_server)
+    }
+    snaps.push(("default", ir.base_graph.clone(), filter_resolved(ir.base_resolved, target)))
+    render_catalog_html(project_name, "default", snaps, false, target, live_server)
+}
