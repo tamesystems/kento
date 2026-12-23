@@ -43,6 +43,9 @@ jobs:
           curl -fsSL https://blood-lang.org/install.sh | sh -s -- --version 0.0.19
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
 
+      - name: Fetch Blood packages
+        run: blood pkg fetch
+
       - name: Build native kento binary
         run: blood build kento_cli.main --release -o ./kento
 
@@ -74,6 +77,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
+
+      - name: Fetch Blood packages
+        run: blood pkg fetch
 
       - name: Build pure-Blood WASM bundle & test package + Figma plugin
         run: |

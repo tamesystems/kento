@@ -20,6 +20,9 @@ jobs:
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
           echo "BLOOD_WASM_LD=/usr/bin/wasm-ld-23" >> "$GITHUB_ENV"
 
+      - name: Fetch Blood packages
+        run: blood pkg fetch
+
       - name: Check Blood workspace
         run: blood check --all-errors
 
@@ -49,6 +52,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
+
+      - name: Fetch Blood packages
+        run: blood pkg fetch
 
       - name: Build pure-Blood WASM bundle & test @tamesystems/kento
         run: |
