@@ -4,6 +4,13 @@ All notable changes to Kento are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.1] - 2026-12-23
+
+### Fixed
+
+- **Restored the full token documentation catalog design in Blood (`engine/docs.blood` + `engine/docs_assets.blood`).** `kento docs`, `kento serve`, `@tamesystems/kento` `compileDocs`, and all 25 standalone brand catalogs now render the full 3-column Fumadocs / Scalar / Mintlify layout with responsive mobile drawers, visual color swatch grid & WCAG badges, sticky inspector with Light/Dark contrast matrix & platform code snippets, `⌘K` command search, Dark/Light UI toggle, rich per-role token previews (shadows on light/dark, typography specimens, spacing/radius/blur/breakpoint rulers, opacity checkerboards, ranked z-index stack, cubic-bezier SVG curves & motion replay stage), and live multi-context theme switching.
+- **Fixed mobile horizontal overflow on the reference documentation page** (`apps/playground/docs.html`) by adding responsive table scroll containers and `minmax(0, 1fr)` grid sizing.
+
 ## [0.6.0] - 2026-12-23
 
 ### Architecture — Complete Blood Rewrite
