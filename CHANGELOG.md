@@ -4,6 +4,34 @@ All notable changes to Kento are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.0] - 2026-12-23
+
+### Architecture — Complete Blood Rewrite
+
+- **Rewritten end-to-end in [Blood](https://blood-lang.org/) (`13` Rust crates / `~64k` LOC → `4` Blood packages / `~11k` LOC, zero `unsafe`).** The workspace is now composed of `engine/` (`kento`, pure zero-FFI compiler core), `cli/` (`kento_cli`, all 18 CLI subcommands + native LSP/MCP/TUI/HTTP server), `studio/` (`kento_studio`, native GPU desktop studio), and `wasm/` (`kento_wasm`, zero-host-imports `wasm32` cdylib).
+- **Capability-enforced plugins replace `wasmi`.** Custom `Generator` and `Validator` plugins run natively at zero overhead with empty effect clauses (`needs {}`) verified at compile time — no filesystem, network, process, or clock access is possible without explicit capability grants.
+- **Pure-Blood WebAssembly core (`kento_wasm_bg.wasm`, `0` host imports).** Powers `@tamesystems/kento`, the offline Figma plugin, and the Browser Playground with zero `wasm-bindgen-cli` and zero Rust toolchain required.
+
+### Added
+
+- **`kento serve` live local studio.** Embedded HTTP server + filesystem watcher with automatic live reload, interactive theme/mode matrix, OKLCH gamut inspection, WCAG contrast checks, and instant token search.
+- **`kento tui` interactive terminal inspector** (plus `--snapshot` for CI/non-interactive use).
+- **`kento-studio` native desktop app** (`studio/`), a `2.1 MB` GPU-accelerated desktop token studio built with Blood's `pkg/ui`.
+- **Expanded `kento fix` composite normalization.** Automatically normalizes legacy `letterSpacing` units (`"em"` → `"rem"`, bare numeric `0` → `{ value: 0, unit: "px" }`) inside composite `typography` tokens so strict DTCG checks pass cleanly on both Figma SDS (`19 → 0`) and Microsoft Fluent 2 (`32 → 0`).
+
+### Performance & Footprint
+
+- **Up to 65.3× faster than Terrazzo and 46.4× faster than Style Dictionary** (Apple M3):
+  - Shopify Polaris (67 tokens): `2.4ms` native CLI / `0.7ms` WASM (vs. `154.1ms` Terrazzo, `109.5ms` Style Dictionary).
+  - Figma SDS (298 tokens): `3.0ms` native CLI / `2.2ms` WASM (vs. `187.3ms` Terrazzo, `121.5ms` Style Dictionary).
+  - Stress Corpus (2,500 tokens): `11.0ms` native CLI / `12.8ms` WASM (vs. `485.5ms` Terrazzo, `205.3ms` Style Dictionary).
+- **Smaller native binary:** `3.6 MB` single-binary CLI (down from `~6.8 MB` Rust CLI with embedded `wasmi`).
+
+### Breaking Changes
+
+- **Rust crates (`kento-*` on Cargo) and external `.wasm` `wasmi` plugins are removed.** Embedders on JavaScript/TypeScript continue using `@tamesystems/kento` (API-compatible); native Blood plugins implement `kento.Generator` or `kento.Validator` directly in Blood.
+- **Native prebuilt release archives** now ship for `aarch64-apple-darwin`, `x86_64-unknown-linux-gnu`, and `aarch64-unknown-linux-gnu` (matching Blood's prebuilt toolchain targets; Intel macOS users can run `npx @tamesystems/kento`).
+
 ## [0.5.1] - 2026-12-18
 
 ### Performance

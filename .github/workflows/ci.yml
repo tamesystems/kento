@@ -12,11 +12,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install Blood toolchain & lld
+      - name: Install LLVM 23 & Blood toolchain
         run: |
-          sudo apt-get update && sudo apt-get install -y lld
-          curl -fsSL https://blood-lang.org/install.sh | sh
+          curl -fsSL https://apt.llvm.org/llvm.sh -o /tmp/llvm.sh
+          sudo bash /tmp/llvm.sh 23
+          curl -fsSL https://blood-lang.org/install.sh | sh -s -- --version 0.0.19
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+          echo "BLOOD_WASM_LD=/usr/bin/wasm-ld-23" >> "$GITHUB_ENV"
 
       - name: Check Blood workspace
         run: blood check --all-errors
@@ -25,7 +27,7 @@ jobs:
         run: blood test
 
       - name: Build native Kento CLI
-        run: blood build kento_cli.main -o ./kento
+        run: blood build kento_cli.main --release -o ./kento
 
       - name: Build pure-Blood WASM target (0 host imports)
         run: blood build kento_wasm --target wasm32 --emit cdylib --opt z -o ./kento_wasm.wasm
@@ -36,11 +38,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install Blood toolchain & lld
+      - name: Install LLVM 23 & Blood toolchain
         run: |
-          sudo apt-get update && sudo apt-get install -y lld
-          curl -fsSL https://blood-lang.org/install.sh | sh
+          curl -fsSL https://apt.llvm.org/llvm.sh -o /tmp/llvm.sh
+          sudo bash /tmp/llvm.sh 23
+          curl -fsSL https://blood-lang.org/install.sh | sh -s -- --version 0.0.19
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+          echo "BLOOD_WASM_LD=/usr/bin/wasm-ld-23" >> "$GITHUB_ENV"
 
       - uses: actions/setup-node@v4
         with:

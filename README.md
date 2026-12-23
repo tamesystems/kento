@@ -234,7 +234,7 @@ kento diff main/kento.toml kento.toml --fail-on-breaking --format markdown
 Or drop the reusable GitHub Action into `.github/workflows/tokens.yml` to validate tokens, run WCAG contrast assertions, and post a deduplicated PR impact comment automatically:
 
 ```yaml
-- uses: tamesystems/kento@v0.1.0
+- uses: tamesystems/kento@v0.6.0
   with:
     manifest: kento.toml
     base-ref: origin/main

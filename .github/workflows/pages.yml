@@ -6,12 +6,10 @@ on:
     paths:
       - "apps/playground/**"
       - "assets/**"
-      - "crates/kento-color/**"
-      - "crates/kento-compiler/**"
-      - "crates/kento-core/**"
-      - "crates/kento-parser/**"
-      - "crates/kento-resolver/**"
-      - "crates/kento-wasm/**"
+      - "engine/**"
+      - "wasm/**"
+      - "workspace.blood"
+      - "package.lock"
       - "packages/kento/**"
       - "examples/real-world/**"
       - ".github/workflows/pages.yml"
@@ -32,20 +30,19 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: wasm32-unknown-unknown
-
-      - uses: Swatinem/rust-cache@v2
+      - name: Install LLVM 23 & Blood toolchain
+        run: |
+          curl -fsSL https://apt.llvm.org/llvm.sh -o /tmp/llvm.sh
+          sudo bash /tmp/llvm.sh 23
+          curl -fsSL https://blood-lang.org/install.sh | sh -s -- --version 0.0.19
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+          echo "BLOOD_WASM_LD=/usr/bin/wasm-ld-23" >> "$GITHUB_ENV"
 
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
 
-      - name: Install wasm-bindgen-cli
-        run: cargo install wasm-bindgen-cli --version 0.2.130 --locked
-
-      - name: Build WASM bundle
+      - name: Build pure-Blood WASM bundle
         run: npm --prefix packages/kento run build:wasm
 
       - name: Install playground dependencies (@pierre/highlights)

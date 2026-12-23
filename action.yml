@@ -30,7 +30,7 @@ inputs:
     required: false
     default: "${{ github.token }}"
   kento-bin:
-    description: "Path to preinstalled kento binary (falls back to `cargo run --release` or `npx @tamesystems/kento`)"
+    description: "Path to preinstalled kento binary (falls back to `kento` on PATH or building with `blood build`)"
     required: false
     default: ""
 

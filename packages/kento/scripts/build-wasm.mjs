@@ -34,8 +34,12 @@ function resolveBloodBin() {
 function resolveWasmLd() {
   if (process.env.BLOOD_WASM_LD) return process.env.BLOOD_WASM_LD;
   const candidates = [
+    "/opt/homebrew/opt/lld@23/bin/wasm-ld",
     "/opt/homebrew/opt/lld/bin/wasm-ld",
+    "/usr/local/opt/lld@23/bin/wasm-ld",
     "/usr/local/opt/lld/bin/wasm-ld",
+    "/usr/bin/wasm-ld-23",
+    "/usr/lib/llvm-23/bin/wasm-ld",
     "/usr/bin/wasm-ld",
   ];
   for (const c of candidates) {
