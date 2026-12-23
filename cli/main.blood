@@ -916,7 +916,7 @@ fn run_cli() -> u8 needs {
         return 0
     }
     if cmd == "--version" || cmd == "-V" || cmd == "version" {
-        let _ = try { std.sys.Stdio.write_out("kento 0.6.1 (blood)\n")? } catch { std.sys.IoError { .. } => () }
+        let _ = try { std.sys.Stdio.write_out("kento 0.7.0 (blood)\n")? } catch { std.sys.IoError { .. } => () }
         return 0
     }
     let manifest_opt: Option<str> = .None

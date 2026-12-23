@@ -1,6 +1,6 @@
 Package {
     name: "kento_studio"
-    version: "0.6.1"
+    version: "0.7.0"
     entry: "kento_studio.main"
     deps: [
         Dep { name: "kento", caps: [.Fs] }

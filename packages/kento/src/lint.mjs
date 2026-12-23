@@ -684,7 +684,7 @@ export function createKentoLintPlugin(options = {}) {
   const plugin = {
     meta: {
       name: "@tamesystems/kento",
-      version: "0.6.1",
+      version: "0.7.0",
     },
     rules,
   };

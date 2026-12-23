@@ -4,6 +4,22 @@ All notable changes to Kento are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.0] - 2026-12-23
+
+### Added & Hardened — Full Pre-Rewrite Parity (13/13 Audited Areas)
+
+- **DTCG 2025.10 parser & resolver hardening:** Full resolver schema validation (`version`, `resolutionOrder`, inline `sources`, nested external `$ref` traversal, internal `$ref` cycle detection), bounded recursive `$extends` resolution with cached chain-height limits (fixing deep inheritance crashes in WASM), ancestor `$type` inheritance, and RFC 6901 property `$ref` pointer validation (including leading-zero array index rejection and repeated composite alias chains).
+- **Transactional filesystem safety & `EmitLedger` (`cli/main.blood` & `packages/kento/src/node.mjs`):**
+  - Pre-flight collision detection across Tailwind, SCSS, Android XML, React Native `StyleSheet`, Kotlin, Tokens Studio, and multi-context outputs.
+  - OS `(dev, ino)` identity checks for both `build` and `build --check` (rejecting hard-linked, symlinked, and case-folded aliases before writing).
+  - 3-phase atomic staged writes with pre-flight replaceability checks, permission preservation (`0600`, `0200`, `0640`, `0750`), full Phase 3A/3B rollback on write limits (`RLIMIT_FSIZE`/`ENOSPC`) or ACL errors, and fail-closed POSIX symlink/traversal resolution (`ELOOP`, `ENOTDIR`, `ENOENT`, `EACCES`, chained & nested symlinks).
+- **Multi-context builds, testing & semantic workflows:**
+  - Compound context error propagation (`K103`), up to 512-combination matrix evaluation, union `split_by_group` emission, per-context P3 gamut fallbacks, and Uniwind multi-context `@variant` output.
+  - Complete `kento test` parity (translucent backdrop rejection, contrast filters, context parity, explicit `-c` selection, `all_contexts = false`, `require.contexts`).
+  - Structural `kento diff` (manifest/resolver loading, deprecation diffs, transitive `dependents`, canonical key-order-insensitive comparisons) and full `kento audit` (4 rules, OKLab/HSL closest match, comment/ignore handling, baseline suppression, unused tokens).
+- **Importers, Tokens Studio export & platform codegen:** Multi-file native & npm importers (CSS repeated-selector merging & prefix `$root` promotion, Figma modes/scopes, Tokens Studio sanitized sets, Style Dictionary, stdin `-`), full composite Tokens Studio round-trip (`color` alpha, 6 structured composite types, `$themes`), Kotlin import ordering, React Native DP overrides & generated styles, Android XML `values-night/` & typography/integer resources, Panda `semanticTokens` inside `presetKento`, Flutter `copyWith`, and CSS/Lit at-rule `mode_selectors`.
+- **Live LSP, MCP, WASM schemas & CLI:** Multi-document UTF-8 byte-framed LSP (`didOpen`/`didChange`/`didClose`, live `publishDiagnostics`, `definition`, column-aware `hover`), single-line framed MCP (`tools/list`, `resolve_context`, JSON Schema `inputSchema`, backdrop `over`), aligned WASM response schemas, and comprehensive Blood (`23/23`) + npm (`17/17`) conformance parity suites.
+
 ## [0.6.1] - 2026-12-23
 
 ### Fixed
