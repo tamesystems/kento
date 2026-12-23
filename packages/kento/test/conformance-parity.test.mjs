@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, writeFileSync, readFileSync, chmodSync, linkSync, unlinkSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import * as kento from "../src/node.mjs";
@@ -399,4 +399,75 @@ test("codex_reaudit_hardening: internal ref cycles, 400-group $extends depth, RF
   assert.equal(dp.ok, true);
   assert.ok(dp.diff.changes.find((c) => c.path === "color.a").dependents.includes("color.b"));
   assert.equal(dp.diff.changes.find((c) => c.path === "sp"), undefined);
+});
+
+test("native build preserves non-UTF-8/write-only files, rejects write-only/check hard links, and never clobbers sibling files", () => {
+  if (!HAS_NATIVE) return;
+
+  const mkProj = (name, extraTargets = "") => {
+    const dir = mkdtempSync(join(tmpdir(), `kento-safety-${name}-`));
+    writeFileSync(
+      join(dir, "kento.toml"),
+      `[project]\nname = "${name}"\nsources = ["t.json"]\n[targets.a]\nplugin = "css"\noutput = "out/a"\n[targets.b]\nplugin = "json"\noutput = "out/b"\n${extraTargets}`,
+    );
+    writeFileSync(join(dir, "t.json"), JSON.stringify({ x: { $type: "number", $value: 1 } }));
+    mkdirSync(join(dir, "out"), { recursive: true });
+    return dir;
+  };
+
+  // 1. Existing non-UTF-8 first output + read-only second output -> first file bytes preserved
+  const d1 = mkProj("nonutf8");
+  const badBytes = Buffer.from([0xff, 0xfe, 0x00, 0x41]);
+  writeFileSync(join(d1, "out/a"), badBytes);
+  writeFileSync(join(d1, "out/b"), "KEEP2");
+  chmodSync(join(d1, "out/b"), 0o444);
+  const r1 = spawnSync(NATIVE_BIN, ["build"], { cwd: d1, encoding: "utf8" });
+  assert.notEqual(r1.status, 0);
+  assert.deepEqual(readFileSync(join(d1, "out/a")), badBytes);
+  chmodSync(join(d1, "out/b"), 0o644);
+  rmSync(d1, { recursive: true, force: true });
+
+  // 2. Existing write-only first output + read-only second output -> first file preserved
+  const d2 = mkProj("writeonly");
+  writeFileSync(join(d2, "out/a"), "KEEP");
+  chmodSync(join(d2, "out/a"), 0o200);
+  writeFileSync(join(d2, "out/b"), "KEEP2");
+  chmodSync(join(d2, "out/b"), 0o444);
+  const r2 = spawnSync(NATIVE_BIN, ["build"], { cwd: d2, encoding: "utf8" });
+  assert.notEqual(r2.status, 0);
+  chmodSync(join(d2, "out/a"), 0o600);
+  assert.equal(readFileSync(join(d2, "out/a"), "utf8"), "KEEP");
+  chmodSync(join(d2, "out/b"), 0o644);
+  rmSync(d2, { recursive: true, force: true });
+
+  // 3. Two write-only hard links -> rejected before writing
+  const d3 = mkProj("wohardlink");
+  writeFileSync(join(d3, "out/a"), "KEEP");
+  chmodSync(join(d3, "out/a"), 0o200);
+  linkSync(join(d3, "out/a"), join(d3, "out/b"));
+  const r3 = spawnSync(NATIVE_BIN, ["build"], { cwd: d3, encoding: "utf8" });
+  assert.notEqual(r3.status, 0);
+  chmodSync(join(d3, "out/a"), 0o600);
+  assert.equal(readFileSync(join(d3, "out/a"), "utf8"), "KEEP");
+  rmSync(d3, { recursive: true, force: true });
+
+  // 4. Hard-linked identical outputs under `build --check` -> rejected
+  const d4 = mkdtempSync(join(tmpdir(), "kento-safety-checkhl-"));
+  writeFileSync(
+    join(d4, "kento.toml"),
+    `[project]\nname = "hlcheck"\nsources = ["t.json"]\n[targets.a]\nplugin = "css"\noutput = "out/a"\n[targets.b]\nplugin = "css"\noutput = "out/b"\n`,
+  );
+  writeFileSync(join(d4, "t.json"), JSON.stringify({ x: { $type: "number", $value: 1 } }));
+  assert.equal(spawnSync(NATIVE_BIN, ["build"], { cwd: d4, encoding: "utf8" }).status, 0);
+  unlinkSync(join(d4, "out/b"));
+  linkSync(join(d4, "out/a"), join(d4, "out/b"));
+  assert.notEqual(spawnSync(NATIVE_BIN, ["build", "--check", "--format", "json"], { cwd: d4, encoding: "utf8" }).status, 0);
+  rmSync(d4, { recursive: true, force: true });
+
+  // 5. Pre-existing `.kento-stage-0-a` sibling file is never clobbered or deleted
+  const d5 = mkProj("sibling");
+  writeFileSync(join(d5, "out/.kento-stage-0-a"), "USER_SIBLING");
+  assert.equal(spawnSync(NATIVE_BIN, ["build"], { cwd: d5, encoding: "utf8" }).status, 0);
+  assert.equal(readFileSync(join(d5, "out/.kento-stage-0-a"), "utf8"), "USER_SIBLING");
+  rmSync(d5, { recursive: true, force: true });
 });

@@ -223,12 +223,31 @@ fn canonical_output_key(path: str) -> str needs { std.sys.Fs } {
     resolve_path_with_symlinks(path)
 }
 
+fn os_inode_id(path: str) -> Option<str> needs { std.os.Libc } {
+    let pb = std.bytes.of_str(path)
+    let st_opt: Option<std.sys.CStat> = try { Option<std.sys.CStat>.Some(std.os.stat_bytes(pb.view_of())?) } catch {
+        std.os.Errno { .. } => .None,
+    }
+    match st_opt {
+        .Some(st) => .Some("${std.text.show(std.sys.stat_dev(st))}:${std.text.show(std.sys.stat_ino(st))}"),
+        .None => .None,
+    }
+}
+
+fn cleanup_paths(paths: [str]) needs { std.sys.Fs } {
+    let i = paths.len()
+    while i > 0 {
+        i -= 1
+        let _ = try { std.sys.Fs.remove(paths[i])? } catch { std.sys.IoError { .. } => () }
+    }
+}
+
 pub fn build_project(
     cfg: kento.Config,
     base_dir: str,
     ctx_overrides: Map<str, str>,
     check_only: bool,
-) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.os.Libc } {
     build_project_fmt(cfg, base_dir, ctx_overrides, check_only, "text")
 }
 
@@ -238,7 +257,7 @@ pub fn build_project_fmt(
     ctx_overrides: Map<str, str>,
     check_only: bool,
     format_mode: str,
-) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.os.Libc } {
     let check = kento.check_project(cfg, base_dir, ctx_overrides)
     if check.error_count() > 0 {
         for d in check.diagnostics {
@@ -316,64 +335,155 @@ pub fn build_project_fmt(
         }
     }
 
-    if !check_only {
-        // Atomic probe pass: snapshot existing files, detect hard-link / case-insensitive aliases & write permission errors BEFORE writing real contents; roll back cleanly on ANY error!
-        let backups: Vec<(str, Option<str>)> = []
-        let touched: Vec<u64> = []
-        let probe_err: Option<str> = .None
-        for si in 0..staged.len() {
-            let p = staged[si].1.clone()
-            let existing: Option<str> = try { Option<str>.Some(std.sys.Fs.read_text(p)?) } catch {
-                std.sys.IoError { .. } => .None,
-                std.Malformed { .. } => .None,
+    // Pre-flight OS inode identity check across all existing destinations (catches hard links & case-folded existing files in BOTH `build` and `build --check`!)
+    let seen_inodes: Map<str, str> = Map.new()
+    for si in 0..staged.len() {
+        let p = staged[si].1
+        if os_inode_id(p) is .Some(ino_id) {
+            if seen_inodes.get_view(ino_id) is .Some(first_p) {
+                std.sys.Stdio.eprintln("error: output files '${first_p.to_owned()}' and '$p' are one file on disk; no files were written")
+                return 1
             }
-            backups.push((p, existing))
+            seen_inodes.insert(ino_id, p.clone())
         }
+    }
+
+    if !check_only {
+        // Phase 1: Verify write permissions on existing files (O_WRONLY without O_TRUNC — never modifies bytes!)
+        // and create O_CREAT|O_EXCL placeholders for new files to catch case-insensitive collisions before writing.
+        let created_placeholders: Vec<str> = []
+        let phase1_err: Option<str> = .None
         for si in 0..staged.len() {
             let p = staged[si].1.clone()
-            // Check if a previous probe already wrote to this same underlying inode or case-folded path!
-            let cur_disk: Option<str> = try { Option<str>.Some(std.sys.Fs.read_text(p)?) } catch {
-                std.sys.IoError { .. } => .None,
-                std.Malformed { .. } => .None,
+            let exists_now = try { std.sys.Fs.exists(p)? } catch { std.sys.IoError { .. } => false }
+            if exists_now {
+                // Check inode again in case an earlier placeholder created this path on a case-insensitive volume!
+                if os_inode_id(p) is .Some(ino_id) {
+                    if seen_inodes.get_view(ino_id) is .Some(first_p) {
+                        if first_p.to_owned() != p {
+                            phase1_err = .Some("output files '${first_p.to_owned()}' and '$p' are one file on disk; no files were written")
+                            break
+                        }
+                    } else {
+                        seen_inodes.insert(ino_id, p.clone())
+                    }
+                }
+                let can_write = try {
+                    let fd = std.sys.Fs.open(p, .WriteOnly)?
+                    let _ = try { std.sys.Fs.close(move fd)? } catch { std.sys.IoError { .. } => () }
+                    true
+                } catch {
+                    std.sys.IoError { .. } => false,
+                }
+                if !can_write {
+                    phase1_err = .Some("failed to write '$p' (permission denied); no files were written")
+                    break
+                }
+            } else {
+                let parent = try { std.path.parent(p)? } catch { NotFound => "." }
+                if !parent.is_empty() && parent != "." {
+                    let mk_ok = try { std.sys.Fs.make_dir_all(parent)?; true } catch { std.sys.IoError { .. } => false }
+                    if !mk_ok {
+                        phase1_err = .Some("failed to create output directory '$parent'; no files were written")
+                        break
+                    }
+                }
+                let created_ok = try {
+                    let fd = std.sys.Fs.open(p, .CreateNew)?
+                    let _ = try { std.sys.Fs.close(move fd)? } catch { std.sys.IoError { .. } => () }
+                    true
+                } catch {
+                    std.sys.IoError { .. } => false,
+                }
+                if !created_ok {
+                    phase1_err = .Some("output file '$p' collides with another output or cannot be created; no files were written")
+                    break
+                }
+                created_placeholders.push(p.clone())
+                if os_inode_id(p) is .Some(ino_id) {
+                    if seen_inodes.get_view(ino_id) is .Some(first_p) {
+                        phase1_err = .Some("output files '${first_p.to_owned()}' and '$p' are one file on disk; no files were written")
+                        break
+                    }
+                    seen_inodes.insert(ino_id, p.clone())
+                }
             }
-            if cur_disk is .Some(cd) {
-                if cd.starts_with("__kento_atomic_probe_") && cd.ends_with("__") {
-                    probe_err = .Some("output file '$p' resolves to the same file on disk as another output (hard link or case-insensitive collision); no files were written")
+        }
+        if phase1_err is .Some(emsg) {
+            cleanup_paths(created_placeholders.view_of())
+            std.sys.Stdio.eprintln("error: $emsg")
+            return 1
+        }
+
+        // Phase 2: Write ALL complete contents to collision-free sibling temp files first so mid-build write
+        // errors (e.g. RLIMIT_FSIZE, ENOSPC) NEVER truncate or leave partial writes on any destination file!
+        let tmp_paths: Vec<str> = []
+        let phase2_err: Option<str> = .None
+        for si in 0..staged.len() {
+            let p = staged[si].1.clone()
+            let contents = staged[si].2
+            let parent = try { std.path.parent(p)? } catch { NotFound => "." }
+            let fname = try { std.path.file_name(p)? } catch { NotFound => "out" }
+            let chosen_tmp: Option<str> = .None
+            for attempt in 0..64 {
+                let tmp_name = if attempt == 0 {
+                    ".kento-stage-${std.text.show(si)}-$fname"
+                } else {
+                    ".kento-stage-${std.text.show(si)}-${std.text.show(attempt)}-$fname"
+                }
+                let cand = if parent.is_empty() || parent == "." { tmp_name } else { std.path.join(parent, tmp_name) }
+                let reserved = try {
+                    let fd = std.sys.Fs.open(cand, .CreateNew)?
+                    let _ = try { std.sys.Fs.close(move fd)? } catch { std.sys.IoError { .. } => () }
+                    true
+                } catch {
+                    std.sys.IoError { .. } => false,
+                }
+                if reserved {
+                    chosen_tmp = .Some(cand)
                     break
                 }
             }
-            let marker = "__kento_atomic_probe_${std.text.show(si)}__"
-            let write_ok = try {
-                write_output_file(p, marker)?
+            let .Some(tmp_p) = chosen_tmp else {
+                phase2_err = .Some("failed to allocate staging file for '$p' (permission denied or I/O error); no destination files were modified")
+                break
+            }
+            tmp_paths.push(tmp_p.clone())
+            let w_ok = try {
+                write_output_file(tmp_p, contents)?
                 true
             } catch {
                 std.sys.IoError { .. } => false,
             }
-            if !write_ok {
-                probe_err = .Some("failed to write '$p' (permission denied or invalid destination); no files were written")
+            if !w_ok {
+                phase2_err = .Some("failed to stage output '$p' (write limit or I/O error); no destination files were modified")
                 break
             }
-            touched.push(si)
         }
-        if probe_err is .Some(emsg) {
-            // Roll back every touched path in reverse order
-            let ri = touched.len()
-            while ri > 0 {
-                ri -= 1
-                let idx = touched[ri]
-                let bp = backups[idx].0
-                match backups[idx].1 {
-                    .Some(orig) => {
-                        let _ = try { write_output_file(bp, orig)? } catch { std.sys.IoError { .. } => () }
-                    },
-                    .None => {
-                        let _ = try { std.sys.Fs.remove(bp)? } catch { std.sys.IoError { .. } => () }
-                    },
-                }
-            }
+        if phase2_err is .Some(emsg) {
+            cleanup_paths(tmp_paths.view_of())
+            cleanup_paths(created_placeholders.view_of())
             std.sys.Stdio.eprintln("error: $emsg")
             return 1
         }
+
+        // Phase 3: Atomically rename every staged temp file into place.
+        for si in 0..staged.len() {
+            let p = staged[si].1
+            let tmp_p = tmp_paths[si]
+            let r_ok = try {
+                std.sys.Fs.rename(tmp_p, p)?
+                true
+            } catch {
+                std.sys.IoError { .. } => false,
+            }
+            if !r_ok {
+                cleanup_paths(tmp_paths.view_of())
+                std.sys.Stdio.eprintln("error: failed to commit staged output '$p'")
+                return 1
+            }
+        }
+        return 0
     }
 
     let drift_count: u64 = 0
@@ -386,74 +496,72 @@ pub fn build_project_fmt(
         let rel_path = item.0.clone()
         let out_path = item.1
         let contents = item.2
-        if check_only {
-            checked_count += 1
-            let disk: Option<str> = try { Option<str>.Some(std.sys.Fs.read_text(out_path)?) } catch {
+        checked_count += 1
+        let exists_now = try { std.sys.Fs.exists(out_path)? } catch { std.sys.IoError { .. } => false }
+        let disk: Option<str> = if exists_now {
+            try { Option<str>.Some(std.sys.Fs.read_text(out_path)?) } catch {
                 std.sys.IoError { .. } => .None,
                 std.Malformed { .. } => .None,
             }
-            match disk {
-                .None => {
-                    drift_count += 1
+        } else {
+            .None
+        }
+        match disk {
+            .None => {
+                drift_count += 1
+                if exists_now {
+                    stale_count += 1
+                    file_statuses.push((rel_path, "stale"))
+                    if format_mode != "json" { std.sys.Stdio.eprintln("DRIFT $out_path") }
+                } else {
                     missing_count += 1
                     file_statuses.push((rel_path, "missing"))
                     if format_mode != "json" { std.sys.Stdio.eprintln("MISSING $out_path") }
-                },
-                .Some(existing) => {
-                    if existing != contents {
-                        drift_count += 1
-                        stale_count += 1
-                        file_statuses.push((rel_path, "stale"))
-                        if format_mode != "json" { std.sys.Stdio.eprintln("DRIFT $out_path") }
-                    } else {
-                        up_to_date_count += 1
-                        file_statuses.push((rel_path, "up_to_date"))
-                    }
-                },
-            }
-        } else {
-            try {
-                write_output_file(out_path, contents)?
-            } catch {
-                std.sys.IoError { .. } => {
-                    std.sys.Stdio.eprintln("error: failed to write '$out_path'")
-                    return 1
-                },
-            }
+                }
+            },
+            .Some(existing) => {
+                if existing != contents {
+                    drift_count += 1
+                    stale_count += 1
+                    file_statuses.push((rel_path, "stale"))
+                    if format_mode != "json" { std.sys.Stdio.eprintln("DRIFT $out_path") }
+                } else {
+                    up_to_date_count += 1
+                    file_statuses.push((rel_path, "up_to_date"))
+                }
+            },
         }
     }
-    if check_only {
-        if format_mode == "json" {
-            let jb = std.bytes.Bytes.new()
-            jb.push_str("{\"ok\":")
-            jb.push_str(if drift_count == 0 { "true" } else { "false" })
-            jb.push_str(",\"checked\":")
-            jb.push_u64(checked_count)
-            jb.push_str(",\"up_to_date\":")
-            jb.push_u64(up_to_date_count)
-            jb.push_str(",\"stale\":")
-            jb.push_u64(stale_count)
-            jb.push_str(",\"missing\":")
-            jb.push_u64(missing_count)
-            jb.push_str(",\"files\":[")
-            for fi in 0..file_statuses.len() {
-                if fi > 0 { jb.push_byte(',') }
-                jb.push_str("{\"path\":")
-                std.json.push_str(mut jb, file_statuses[fi].0)
-                jb.push_str(",\"status\":\"${file_statuses[fi].1}\"}")
-            }
-            jb.push_str("]}\n")
-            let _ = try { std.sys.Stdio.write_out(jb.to_str() ?? "{}\n")? } catch { std.sys.IoError { .. } => () }
-            return if drift_count > 0 { 1 } else { 0 }
+    if format_mode == "json" {
+        let jb = std.bytes.Bytes.new()
+        jb.push_str("{\"ok\":")
+        jb.push_str(if drift_count == 0 { "true" } else { "false" })
+        jb.push_str(",\"checked\":")
+        jb.push_u64(checked_count)
+        jb.push_str(",\"up_to_date\":")
+        jb.push_u64(up_to_date_count)
+        jb.push_str(",\"stale\":")
+        jb.push_u64(stale_count)
+        jb.push_str(",\"missing\":")
+        jb.push_u64(missing_count)
+        jb.push_str(",\"files\":[")
+        for fi in 0..file_statuses.len() {
+            if fi > 0 { jb.push_byte(',') }
+            jb.push_str("{\"path\":")
+            std.json.push_str(mut jb, file_statuses[fi].0)
+            jb.push_str(",\"status\":\"${file_statuses[fi].1}\"}")
         }
-        if drift_count > 0 {
-            std.sys.Stdio.eprintln("build --check failed: ${std.text.show(drift_count)}/${std.text.show(checked_count)} files out of date")
-            return 1
-        }
-        let _ = try {
-            std.sys.Stdio.write_out("build --check passed: ${std.text.show(checked_count)} files up to date\n")?
-        } catch { std.sys.IoError { .. } => () }
+        jb.push_str("]}\n")
+        let _ = try { std.sys.Stdio.write_out(jb.to_str() ?? "{}\n")? } catch { std.sys.IoError { .. } => () }
+        return if drift_count > 0 { 1 } else { 0 }
     }
+    if drift_count > 0 {
+        std.sys.Stdio.eprintln("build --check failed: ${std.text.show(drift_count)}/${std.text.show(checked_count)} files out of date")
+        return 1
+    }
+    let _ = try {
+        std.sys.Stdio.write_out("build --check passed: ${std.text.show(checked_count)} files up to date\n")?
+    } catch { std.sys.IoError { .. } => () }
     0
 }
 
@@ -1486,7 +1594,8 @@ test "all 21 built-in platform targets compile cleanly in MemFs" {
 
 test "init, zero-config discovery, tests, build --check drift, and SARIF audit" {
     provide { std.sys.Host } {
-        provide { std.sys.MemFs } {
+        provide { std.os.Libc } {
+            provide { std.sys.MemFs } {
             let init_res = init_project(".", "acme-ds")
             assert init_res.is_ok()
             assert init_project(".", "acme-ds").is_err()
@@ -1518,6 +1627,7 @@ test "init, zero-config discovery, tests, build --check drift, and SARIF audit" 
             assert sarif.contains("\"version\":\"2.1.0\"")
             assert sarif.contains("KENTO-AUDIT-COLOR")
             assert sarif.contains("src/app.css")
+            }
         }
     }
 }
