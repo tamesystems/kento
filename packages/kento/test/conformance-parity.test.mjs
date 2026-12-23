@@ -490,4 +490,23 @@ test("native build preserves non-UTF-8/write-only files, rejects write-only/chec
   assert.equal(spawnSync(NATIVE_BIN, ["build"], { cwd: d7, encoding: "utf8" }).status, 0);
   assert.equal(statSync(join(d7, "out/a")).mode & 0o077, 0);
   rmSync(d7, { recursive: true, force: true });
+
+  // 8. Unsearchable dir (`out/no-search/../a`, 0600) and non-dir (`out/file/../a`) fail closed on BOTH native & npm
+  const npmBin = resolve(REPO_ROOT, "packages", "kento", "bin", "kento.mjs");
+  for (const kind of ["file", "no-search"]) {
+    const d8 = mkdtempSync(join(tmpdir(), `kento-safety-${kind}-`));
+    mkdirSync(join(d8, "out"), { recursive: true });
+    writeFileSync(join(d8, "t.json"), JSON.stringify({ x: { $type: "number", $value: 1 } }));
+    writeFileSync(join(d8, "kento.toml"), `[project]\nname = "${kind}"\nsources = ["t.json"]\n[targets.a]\nplugin = "css"\noutput = "out/${kind}/../a"\n`);
+    writeFileSync(join(d8, "out/a"), "KEEP");
+    if (kind === "file") writeFileSync(join(d8, "out/file"), "FILE");
+    else mkdirSync(join(d8, "out/no-search"), { mode: 0o600 });
+    assert.notEqual(spawnSync(NATIVE_BIN, ["build"], { cwd: d8, encoding: "utf8" }).status, 0);
+    assert.notEqual(spawnSync(NATIVE_BIN, ["build", "--check", "--format", "json"], { cwd: d8, encoding: "utf8" }).status, 0);
+    assert.notEqual(spawnSync(process.execPath, [npmBin, "build"], { cwd: d8, encoding: "utf8" }).status, 0);
+    assert.notEqual(spawnSync(process.execPath, [npmBin, "build", "--check", "--format", "json"], { cwd: d8, encoding: "utf8" }).status, 0);
+    assert.equal(readFileSync(join(d8, "out/a"), "utf8"), "KEEP");
+    if (kind === "no-search") chmodSync(join(d8, "out/no-search"), 0o700);
+    rmSync(d8, { recursive: true, force: true });
+  }
 });

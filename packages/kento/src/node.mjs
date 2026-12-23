@@ -2,19 +2,20 @@ import {
   closeSync,
   constants,
   existsSync,
+  fchmodSync,
   fstatSync,
-  ftruncateSync,
   lstatSync,
   mkdirSync,
   openSync,
   readdirSync,
   readFileSync,
   realpathSync,
+  renameSync,
   statSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, posix, relative, resolve, sep } from "node:path";
+import { basename, dirname, posix, relative, resolve, sep } from "node:path";
 import {
   auditProject,
   buildProject,
@@ -228,6 +229,14 @@ function resolvePreservingSymlinks(baseDir, relPath) {
     if (seg === "..") {
       try {
         cur = realpathSync(cur);
+        const st = statSync(cur);
+        if (!st.isDirectory()) {
+          const err = new Error(`ENOTDIR: not a directory, traverse '${cur}'`);
+          err.code = "ENOTDIR";
+          throw err;
+        }
+        // Verify directory search (+x) permission by asking the kernel to stat `cur/..` literally.
+        statSync(`${cur}/..`);
       } catch (err) {
         if (err && err.code !== "ENOENT") throw err;
         // non-existent prefix; keep lexical path
@@ -240,50 +249,131 @@ function resolvePreservingSymlinks(baseDir, relPath) {
   return cur;
 }
 
+function findFreeSiblingPath(targetPath, prefix, idx) {
+  const dir = dirname(targetPath);
+  const name = basename(targetPath);
+  for (let attempt = 0; attempt < 64; attempt++) {
+    const cand = resolve(
+      dir,
+      attempt === 0 ? `${prefix}-${idx}-${name}` : `${prefix}-${idx}-${attempt}-${name}`,
+    );
+    try {
+      lstatSync(cand);
+    } catch (err) {
+      if (err && err.code === "ENOENT") return cand;
+    }
+  }
+  return null;
+}
+
 export function writeOutputs(baseDir, files) {
   const identity = (st) => `${st.dev}:${st.ino}`;
   const outputs = [];
-  let written = 0;
+  const tmpPaths = [];
+  const movedOriginals = [];
+  const committedNew = [];
+  let committed = false;
   try {
     const seen = new Map();
     const collisions = [];
-    for (const file of files) {
+    // Phase 0/1: Resolve paths fail-closed, validate existing files (O_WRONLY without O_TRUNC + reversible rename
+    // check), reserve new files with O_CREAT|O_EXCL, and verify unique (dev, ino) identities across all outputs.
+    const resolvedItems = [];
+    for (let i = 0; i < files.length; i++) {
+      const file = files[i];
       const path = resolvePreservingSymlinks(baseDir, file.path);
-      mkdirSync(dirname(path), { recursive: true });
       let existing = null;
       try {
-        existing = statSync(path);
+        existing = statSync(path, { bigint: true });
       } catch (err) {
         if (err.code !== "ENOENT") throw err;
       }
-      let fd;
       if (existing) {
-        // Checked before opening: opening a FIFO blocks.
         if (!existing.isFile()) {
           throw new Error(`output '${path}' exists and is not a regular file`);
         }
-        fd = openSync(path, constants.O_WRONLY); // no O_TRUNC; write access only
-      } else {
-        try {
-          fd = openSync(path, "wx");
-        } catch (err) {
-          if (err.code !== "EEXIST") throw err;
-          throw new Error(
-            `output '${path}' is a dangling symbolic link, or appeared while the outputs were being checked; it was left untouched`,
+        const fd = openSync(path, constants.O_WRONLY); // no O_TRUNC; write access only
+        const st = fstatSync(fd, { bigint: true });
+        closeSync(fd);
+        const origMode = Number(st.mode) & 0o777;
+        const id = identity(st);
+        const first = seen.get(id);
+        if (first === undefined) {
+          seen.set(id, path);
+        } else {
+          collisions.push(
+            first === path
+              ? `output file '${path}' is written twice`
+              : `output files '${first}' and '${path}' are one file on disk`,
           );
         }
+        resolvedItems.push({ path, contents: file.contents, existing: true, id, origMode });
+      } else {
+        resolvedItems.push({ path, contents: file.contents, existing: false, id: null, origMode: null });
       }
-      const output = { path, fd, created: !existing, contents: file.contents };
+    }
+    if (collisions.length) {
+      throw new Error(
+        `${collisions.length} output collision(s); no files were written:\n` +
+          collisions.map((c) => `  - ${c}; the second write would replace the first.`).join("\n"),
+      );
+    }
+
+    // Verify existing files can be replaced cleanly BEFORE creating any placeholders or staging files.
+    for (let i = 0; i < resolvedItems.length; i++) {
+      const item = resolvedItems[i];
+      if (!item.existing) continue;
+      const testBak = findFreeSiblingPath(item.path, ".kento-bak", i);
+      if (!testBak) {
+        throw new Error(`failed to allocate backup path for '${item.path}'; no files were written`);
+      }
+      renameSync(item.path, testBak);
+      renameSync(testBak, item.path);
+    }
+
+    // Reserve new placeholders exclusively (catches case-insensitive / symlink collisions among new files).
+    for (const item of resolvedItems) {
+      if (item.existing) {
+        outputs.push({ path: item.path, created: false, id: item.id, origMode: item.origMode, contents: item.contents });
+        continue;
+      }
+      mkdirSync(dirname(item.path), { recursive: true });
+      let fd;
+      try {
+        fd = openSync(item.path, "wx");
+      } catch (err) {
+        if (err.code !== "EEXIST") throw err;
+        // Could be a case-folded alias to an already-seen file!
+        let st;
+        try {
+          st = statSync(item.path, { bigint: true });
+        } catch {
+          throw new Error(
+            `output '${item.path}' is a dangling symbolic link, or appeared while the outputs were being checked; it was left untouched`,
+          );
+        }
+        const first = seen.get(identity(st));
+        if (first !== undefined) {
+          throw new Error(
+            `1 output collision(s); no files were written:\n  - output files '${first}' and '${item.path}' are one file on disk; the second write would replace the first.`,
+          );
+        }
+        throw new Error(
+          `output '${item.path}' appeared while the outputs were being checked; it was left untouched`,
+        );
+      }
+      const id = identity(fstatSync(fd, { bigint: true }));
+      closeSync(fd);
+      const output = { path: item.path, created: true, id, origMode: null, contents: item.contents };
       outputs.push(output);
-      output.id = identity(fstatSync(fd, { bigint: true }));
-      const first = seen.get(output.id);
+      const first = seen.get(id);
       if (first === undefined) {
-        seen.set(output.id, path);
+        seen.set(id, item.path);
       } else {
         collisions.push(
-          first === path
-            ? `output file '${path}' is written twice`
-            : `output files '${first}' and '${path}' are one file on disk`,
+          first === item.path
+            ? `output file '${item.path}' is written twice`
+            : `output files '${first}' and '${item.path}' are one file on disk`,
         );
       }
     }
@@ -293,41 +383,115 @@ export function writeOutputs(baseDir, files) {
           collisions.map((c) => `  - ${c}; the second write would replace the first.`).join("\n"),
       );
     }
-    for (const output of outputs) {
-      ftruncateSync(output.fd, 0);
-      writeFileSync(output.fd, output.contents);
-      written += 1;
+
+    // Phase 2: Write ALL complete contents to collision-free O_CREAT|O_EXCL sibling staging files
+    // so mid-build write errors (e.g. RLIMIT_FSIZE / EFBIG / ENOSPC) never touch any destination!
+    for (let i = 0; i < outputs.length; i++) {
+      const output = outputs[i];
+      const dir = dirname(output.path);
+      const name = basename(output.path);
+      let tmpFd = -1;
+      let tmpPath = null;
+      for (let attempt = 0; attempt < 64; attempt++) {
+        const cand = resolve(
+          dir,
+          attempt === 0 ? `.kento-stage-${i}-${name}` : `.kento-stage-${i}-${attempt}-${name}`,
+        );
+        try {
+          tmpFd = openSync(cand, "wx", output.origMode !== null ? (output.origMode | 0o200) : 0o666);
+          tmpPath = cand;
+          break;
+        } catch (err) {
+          if (err && err.code === "EEXIST") continue;
+          throw err;
+        }
+      }
+      if (tmpPath === null) {
+        throw new Error(`failed to allocate staging file for '${output.path}'; no destination files were modified`);
+      }
+      tmpPaths.push(tmpPath);
+      try {
+        if (output.origMode !== null) {
+          fchmodSync(tmpFd, output.origMode | 0o200);
+        }
+        writeFileSync(tmpFd, output.contents);
+        if (output.origMode !== null) {
+          fchmodSync(tmpFd, output.origMode);
+        }
+      } finally {
+        closeSync(tmpFd);
+      }
+    }
+
+    // Phase 3A: Move pre-existing destinations aside to collision-free sibling backups.
+    for (let i = 0; i < outputs.length; i++) {
+      const output = outputs[i];
+      if (output.created) continue;
+      const bakPath = findFreeSiblingPath(output.path, ".kento-bak", i);
+      if (!bakPath) {
+        throw new Error(`failed to allocate backup path for '${output.path}'`);
+      }
+      renameSync(output.path, bakPath);
+      movedOriginals.push({ bakPath, origPath: output.path });
+    }
+
+    // Phase 3B: Atomically rename staged files into place.
+    for (let i = 0; i < outputs.length; i++) {
+      renameSync(tmpPaths[i], outputs[i].path);
+      committedNew.push(outputs[i].path);
+    }
+    committed = true;
+
+    // Phase 3C: Remove backup files after full commit.
+    for (const { bakPath } of movedOriginals) {
+      try {
+        unlinkSync(bakPath);
+      } catch {
+        // best-effort backup cleanup after successful commit
+      }
     }
     return outputs.map((o) => o.path);
   } catch (err) {
-    for (const output of outputs.slice(written)) {
-      if (!output.created) continue;
-      let why = null;
-      try {
-        const ours =
-          output.id !== undefined &&
-          (() => {
-            // Inspect the entry itself: a symlink that replaced the placeholder is never ours.
-            const entry = lstatSync(output.path, { bigint: true });
-            return entry.isFile() && identity(entry) === output.id;
-          })() &&
-          fstatSync(output.fd).size === 0;
-        if (ours) unlinkSync(output.path);
-        else why = "it changed after it was created";
-      } catch (cleanupErr) {
-        why = cleanupErr.message;
+    if (!committed) {
+      for (let i = committedNew.length - 1; i >= 0; i--) {
+        try {
+          unlinkSync(committedNew[i]);
+        } catch (cleanupErr) {
+          err.message += `\nnote: could not remove committed file '${committedNew[i]}': ${cleanupErr.message}`;
+        }
       }
-      if (why) err.message += `\nnote: the placeholder '${output.path}' was left in place: ${why}`;
+      for (let i = movedOriginals.length - 1; i >= 0; i--) {
+        const { bakPath, origPath } = movedOriginals[i];
+        try {
+          renameSync(bakPath, origPath);
+        } catch (restoreErr) {
+          err.message += `\nnote: could not restore '${origPath}' from '${bakPath}': ${restoreErr.message}`;
+        }
+      }
+      for (let i = tmpPaths.length - 1; i >= 0; i--) {
+        try {
+          unlinkSync(tmpPaths[i]);
+        } catch (cleanupErr) {
+          if (cleanupErr && cleanupErr.code !== "ENOENT") {
+            err.message += `\nnote: could not remove staging file '${tmpPaths[i]}': ${cleanupErr.message}`;
+          }
+        }
+      }
+      for (const output of outputs) {
+        if (!output.created) continue;
+        let why = null;
+        try {
+          const entry = lstatSync(output.path, { bigint: true });
+          const ours = entry.isFile() && identity(entry) === output.id && entry.size === 0n;
+          if (ours) unlinkSync(output.path);
+          else why = "it changed after it was created";
+        } catch (cleanupErr) {
+          if (cleanupErr && cleanupErr.code !== "ENOENT") why = cleanupErr.message;
+        }
+        if (why) err.message += `\nnote: the placeholder '${output.path}' was left in place: ${why}`;
+      }
     }
     throw err;
-  } finally {
-    for (const output of outputs) {
-      try {
-        closeSync(output.fd);
-      } catch {
-        // Nothing more can be done for a descriptor that will not close.
-      }
-    }
   }
 }
 
@@ -374,11 +538,20 @@ export function checkBuild(manifestOrOptions, maybeOptions) {
   const seen = new Map();
   const problems = [];
   for (const file of built.files) {
-    const absOut = resolvePreservingSymlinks(baseDir, file.path);
+    let absOut;
+    try {
+      absOut = resolvePreservingSymlinks(baseDir, file.path);
+    } catch (err) {
+      problems.push(`output '${file.path}' could not be resolved: ${err.message}`);
+      continue;
+    }
     let st;
     try {
       st = statSync(absOut, { bigint: true });
-    } catch {
+    } catch (err) {
+      if (err && err.code !== "ENOENT") {
+        problems.push(`output '${file.path}' could not be accessed: ${err.message}`);
+      }
       continue;
     }
     if (!st.isFile()) {
