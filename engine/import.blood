@@ -1,0 +1,398 @@
+namespace kento
+
+/// Imports Figma Variables JSON into canonical DTCG 2025.10 JSON, preserving `scopes`
+/// in `$extensions["org.kento.figmaScopes"]`.
+pub fn import_figma_variables(raw: str) -> Result<str, str> {
+    let doc = try { std.json.Value.parse(raw)? } catch { std.json.Bad { .. } => return .Err("invalid Figma JSON") }
+    let entries: Vec<(str, str)> = []
+
+    if doc.get_view("collections") is .Some(cols) {
+        if cols is .List { items: clist } {
+            for ci in 0..clist.len() {
+                let col = clist.get(ci)
+                let .Some(vars) = col.get_view("variables") else { continue }
+                let .List { items: vlist } = vars else { continue }
+                for vi in 0..vlist.len() {
+                    let v = vlist.get(vi)
+                    let .Some(nv) = v.get_view("name") else { continue }
+                    let .Some(name) = nv.as_str() else { continue }
+                    let .Some(tv) = v.get_view("type") else { continue }
+                    let .Some(vtype) = tv.as_str() else { continue }
+                    let .Some(vbm) = v.get_view("valuesByMode") else { continue }
+                    let .Object { values: mode_vals, .. } = vbm else { continue }
+                    if mode_vals.len() == 0 { continue }
+                    let scopes_ext = extract_figma_scopes_ext(v)
+                    let token_path = name.replace("/", ".").replace(" ", "-")
+                    if figma_var_to_dtcg_leaf(vtype, mode_vals.get(0), scopes_ext) is .Some(leaf) {
+                        entries.push((token_path, leaf))
+                    }
+                }
+            }
+        }
+    } else if doc.get_view("meta") is .Some(meta) {
+        if meta.get_view("variables") is .Some(vars_obj) {
+            if vars_obj is .Object { values: vvals, .. } {
+                let id_to_path: Map<str, str> = Map.new()
+                for i in 0..vvals.len() {
+                    let v = vvals.get(i)
+                    let id_s = match v.get_view("id") { .Some(iv) => iv.as_str() ?? "", .None => "" }
+                    let name_s = match v.get_view("name") { .Some(nv) => nv.as_str() ?? "", .None => "" }
+                    if !id_s.is_empty() && !name_s.is_empty() {
+                        id_to_path.insert(id_s, name_s.replace("/", ".").replace(" ", "-"))
+                    }
+                }
+                for i in 0..vvals.len() {
+                    let v = vvals.get(i)
+                    let .Some(nv) = v.get_view("name") else { continue }
+                    let .Some(name) = nv.as_str() else { continue }
+                    let .Some(tv) = v.get_view("resolvedType") else { continue }
+                    let .Some(vtype) = tv.as_str() else { continue }
+                    let .Some(vbm) = v.get_view("valuesByMode") else { continue }
+                    let .Object { values: mode_vals, .. } = vbm else { continue }
+                    if mode_vals.len() == 0 { continue }
+                    let scopes_ext = extract_figma_scopes_ext(v)
+                    let token_path = name.replace("/", ".").replace(" ", "-")
+                    let first_v = mode_vals.get(0)
+                    if figma_var_to_dtcg_leaf_ex(vtype, token_path, first_v, scopes_ext, id_to_path) is .Some(leaf) {
+                        entries.push((token_path, leaf))
+                    }
+                }
+            }
+        }
+    }
+
+    entries.sort_by { a, b => std.text.cmp(a.0, b.0) }
+    .Ok(emit_nested_json_tree(entries.view_of()))
+}
+
+fn is_dimension_figma_var(path: str, scopes_json: Option<str>) -> bool {
+    if scopes_json is .Some(sj) {
+        if sj.contains("GAP") || sj.contains("CORNER_RADIUS") || sj.contains("FONT_SIZE") || sj.contains("WIDTH_HEIGHT") || sj.contains("STROKE_FLOAT") || sj.contains("EFFECT_FLOAT") {
+            return true
+        }
+    }
+    let p = path.replace("-", ".").replace("_", ".")
+    for seg in p.split(".") {
+        let lower = std.bytes.Bytes.with_capacity(seg.len())
+        for i in 0..seg.len() {
+            let b = seg.byte(i)
+            if b >= 'A' && b <= 'Z' { lower.push_byte(b + 32) } else { lower.push_byte(b) }
+        }
+        let s = lower.to_str() ?? ""
+        if s == "spacing" || s == "space" || s == "radius" || s == "radii" || s == "size" || s == "width" || s == "height" || s == "gap" || s == "padding" || s == "margin" || s == "blur" {
+            return true
+        }
+    }
+    false
+}
+
+fn figma_var_to_dtcg_leaf_ex(vtype: str, path: str, val: std.json.Value, scopes_json: Option<str>, id_to_path: Map<str, str>) -> Option<str> {
+    if val.is_object() {
+        if val.get_view("type") is .Some(tv) {
+            if tv.as_str() == .Some("VARIABLE_ALIAS") {
+                if val.get_view("id") is .Some(iv) {
+                    if iv.as_str() is .Some(target_id) {
+                        if id_to_path.get_view(target_id) is .Some(tp) {
+                            let ext_suffix = match scopes_json {
+                                .Some(sj) => ", \"$$extensions\": { \"org.kento.figmaScopes\": $sj }",
+                                .None => "",
+                            }
+                            return .Some("{ \"$$value\": \"{${tp.to_owned()}}\"$ext_suffix }")
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if vtype == "FLOAT" && is_dimension_figma_var(path, scopes_json) {
+        let n = val.as_f64() ?? 0.0
+        let ext_suffix = match scopes_json {
+            .Some(sj) => ", \"$$extensions\": { \"org.kento.figmaScopes\": $sj }",
+            .None => "",
+        }
+        return .Some("{ \"$$type\": \"dimension\", \"$$value\": { \"value\": ${fmt_f64(n)}, \"unit\": \"px\" }$ext_suffix }")
+    }
+    figma_var_to_dtcg_leaf(vtype, val, scopes_json)
+}
+
+fn extract_figma_scopes_ext(v: std.json.Value) -> Option<str> {
+    let .Some(sv) = v.get_view("scopes") else { return .None }
+    if sv is .List { items } {
+        if items.len() == 0 { return .None }
+        return .Some(sv.to_owned().encode())
+    }
+    .None
+}
+
+fn figma_var_to_dtcg_leaf(vtype: str, val: std.json.Value, scopes_json: Option<str>) -> Option<str> {
+    let ext_suffix = match scopes_json {
+        .Some(sj) => ", \"$$extensions\": { \"org.kento.figmaScopes\": $sj }",
+        .None => "",
+    }
+    match vtype {
+        "COLOR" => {
+            let r = match val.get_view("r") { .Some(x) => x.as_f64() ?? 0.0, .None => 0.0 }
+            let g = match val.get_view("g") { .Some(x) => x.as_f64() ?? 0.0, .None => 0.0 }
+            let b = match val.get_view("b") { .Some(x) => x.as_f64() ?? 0.0, .None => 0.0 }
+            let a = match val.get_view("a") { .Some(x) => x.as_f64() ?? 1.0, .None => 1.0 }
+            let col = ColorValue {
+                color_space: .Srgb,
+                c0: .Number { v: r },
+                c1: .Number { v: g },
+                c2: .Number { v: b },
+                alpha: a,
+            }
+            let hex_part = if col.is_opaque() {
+                let hx = try { col.to_hex()? } catch { ColorError { .. } => "" }
+                if !hx.is_empty() { ", \"hex\": \"$hx\"" } else { "" }
+            } else { "" }
+            .Some("{ \"$$type\": \"color\", \"$$value\": { \"colorSpace\": \"srgb\", \"components\": [${fmt_f64(r)}, ${fmt_f64(g)}, ${fmt_f64(b)}], \"alpha\": ${fmt_f64(a)}$hex_part }$ext_suffix }")
+        },
+        "FLOAT" => {
+            let n = val.as_f64() ?? 0.0
+            .Some("{ \"$$type\": \"number\", \"$$value\": ${fmt_f64(n)}$ext_suffix }")
+        },
+        "STRING" => {
+            let s = val.as_str() ?? ""
+            .Some("{ \"$$type\": \"fontFamily\", \"$$value\": ${json_quote(s)}$ext_suffix }")
+        },
+        _ => .None,
+    }
+}
+
+/// Imports legacy Tokens Studio JSON (`value`/`type`/`description`) into canonical DTCG 2025.10.
+pub fn import_tokens_studio(raw: str) -> Result<str, str> {
+    import_tokens_studio_with_root_key(raw, .None)
+}
+
+/// Imports legacy Tokens Studio JSON with optional `--root-key` (e.g. `"DEFAULT"` -> `"$root"`),
+/// composite typography/border/shadow conversion, and percentage/pixel `lineHeight` ratios.
+pub fn import_tokens_studio_with_root_key(raw: str, root_key: Option<str>) -> Result<str, str> {
+    let doc = try { std.json.Value.parse(raw)? } catch { std.json.Bad { .. } => return .Err("invalid Tokens Studio JSON") }
+    let converted = convert_legacy_node(doc, root_key)
+    let pretty = try { std.json.format_pretty(converted.encode())? } catch { std.json.Bad { .. } => converted.encode() }
+    .Ok("$pretty\n")
+}
+
+/// Imports Style Dictionary JSON (`value` + category inference) into canonical DTCG 2025.10.
+pub fn import_style_dictionary(raw: str) -> Result<str, str> {
+    import_tokens_studio_with_root_key(raw, .None)
+}
+
+fn convert_legacy_scalar(val: std.json.Value) -> std.json.Value {
+    if val.as_str() is .Some(s) {
+        if s.starts_with("{") && s.ends_with("}") {
+            return val.clone()
+        }
+        if parse_hex_to_color_json(s) is .Some(cv) {
+            return cv
+        }
+        if parse_dim_str_to_json(s) is .Some(dv) {
+            return dv
+        }
+        if s.ends_with("%") && s.len() > 1 {
+            let nv: view str = s[0..s.len() - 1]
+            let pct = try { std.num.parse_f64(nv.to_owned())? } catch { std.Malformed { .. } => -1.0 }
+            if pct >= 0.0 {
+                return std.json.Value.from_f64(pct / 100.0)
+            }
+        }
+    }
+    val.clone()
+}
+
+fn parse_px_opt(val: std.json.Value) -> Option<f64> {
+    if val.as_f64() is .Some(n) { return .Some(n) }
+    if val.as_str() is .Some(s) {
+        let t = s.trim()
+        if t.ends_with("px") {
+            let nv: view str = t[0..t.len() - 2]
+            let v = try { std.num.parse_f64(nv.to_owned().trim())? } catch { std.Malformed { .. } => return .None }
+            return .Some(v)
+        }
+    }
+    .None
+}
+
+fn convert_legacy_composite(dtcg_type: str, val: std.json.Value) -> std.json.Value {
+    if !val.is_object() { return convert_legacy_scalar(val) }
+    if dtcg_type == "typography" {
+        let ob = std.json.object()
+        let fs_px: Option<f64> = match val.get_view("fontSize") { .Some(x) => parse_px_opt(x.to_owned()), .None => .None }
+        if val.get_view("fontFamily") is .Some(v) { ob.push("fontFamily", v.to_owned()) }
+        if val.get_view("fontSize") is .Some(v) { ob.push("fontSize", convert_legacy_scalar(v.to_owned())) }
+        if val.get_view("fontWeight") is .Some(v) { ob.push("fontWeight", v.to_owned()) }
+        if val.get_view("letterSpacing") is .Some(v) { ob.push("letterSpacing", convert_legacy_scalar(v.to_owned())) }
+        if val.get_view("lineHeight") is .Some(lhv) {
+            let lh_own = lhv.to_owned()
+            let lh_out = if lh_own.as_str() is .Some(s) {
+                let st = s.trim()
+                if st.starts_with("{") && st.ends_with("}") {
+                    lh_own
+                } else if st.ends_with("%") && st.len() > 1 {
+                    let nv: view str = st[0..st.len() - 1]
+                    let pct = try { std.num.parse_f64(nv.to_owned())? } catch { std.Malformed { .. } => -1.0 }
+                    if pct >= 0.0 { std.json.Value.from_f64(pct / 100.0) } else { lh_own }
+                } else if st.ends_with("px") {
+                    match (parse_px_opt(lh_own), fs_px) {
+                        (.Some(lh_px), .Some(fpx)) if fpx > 0.0 => std.json.Value.from_f64(lh_px / fpx),
+                        _ => lh_own,
+                    }
+                } else {
+                    let parsed_num = try { std.num.parse_f64(st)? } catch { std.Malformed { .. } => -1.0 }
+                    if parsed_num >= 0.0 { std.json.Value.from_f64(parsed_num) } else { lh_own }
+                }
+            } else { lh_own }
+            ob.push("lineHeight", lh_out)
+        }
+        return ob.finish()
+    }
+    if dtcg_type == "shadow" {
+        let ob = std.json.object()
+        if val.get_view("color") is .Some(v) { ob.push("color", convert_legacy_scalar(v.to_owned())) }
+        if val.get_view("x") is .Some(v) { ob.push("offsetX", convert_legacy_scalar(v.to_owned())) }
+        else if val.get_view("offsetX") is .Some(v) { ob.push("offsetX", convert_legacy_scalar(v.to_owned())) }
+        if val.get_view("y") is .Some(v) { ob.push("offsetY", convert_legacy_scalar(v.to_owned())) }
+        else if val.get_view("offsetY") is .Some(v) { ob.push("offsetY", convert_legacy_scalar(v.to_owned())) }
+        if val.get_view("blur") is .Some(v) { ob.push("blur", convert_legacy_scalar(v.to_owned())) }
+        if val.get_view("spread") is .Some(v) { ob.push("spread", convert_legacy_scalar(v.to_owned())) }
+        if val.get_view("type") is .Some(tv) {
+            if tv.as_str() == .Some("innerShadow") { ob.push("inset", .Bool { value: true }) }
+        }
+        return ob.finish()
+    }
+    if dtcg_type == "border" {
+        let ob = std.json.object()
+        if val.get_view("color") is .Some(v) { ob.push("color", convert_legacy_scalar(v.to_owned())) }
+        if val.get_view("width") is .Some(v) { ob.push("width", convert_legacy_scalar(v.to_owned())) }
+        if val.get_view("style") is .Some(v) { ob.push("style", v.to_owned()) }
+        return ob.finish()
+    }
+    convert_legacy_scalar(val)
+}
+
+fn convert_legacy_node(v: std.json.Value, root_key: Option<str>) -> std.json.Value {
+    let .Object { keys, values } = v else { return v.clone() }
+    if v.get_view("value").is_some() && !v.get_view("$$value").is_some() {
+        let ob = std.json.object()
+        let raw_type: Option<str> = match v.get_view("type") {
+            .Some(tv) => tv.as_str(),
+            .None => .None,
+        }
+        let dtcg_type: Option<str> = match raw_type {
+            .Some("color") => .Some("color"),
+            .Some("spacing") | .Some("sizing") | .Some("borderRadius") | .Some("borderWidth") | .Some("fontSizes") | .Some("letterSpacing") | .Some("dimension") => .Some("dimension"),
+            .Some("fontFamilies") | .Some("fontFamily") => .Some("fontFamily"),
+            .Some("fontWeights") | .Some("fontWeight") => .Some("fontWeight"),
+            .Some("lineHeights") | .Some("opacity") | .Some("number") => .Some("number"),
+            .Some("boxShadow") | .Some("shadow") => .Some("shadow"),
+            .Some("border") => .Some("border"),
+            .Some("typography") => .Some("typography"),
+            .Some("duration") => .Some("duration"),
+            .Some(other) => .Some(other),
+            .None => .None,
+        }
+        if dtcg_type is .Some(t) {
+            ob.push("$$type", .Str { value: t.clone() })
+        }
+        if v.get_view("value") is .Some(vv) {
+            let val_out = match dtcg_type {
+                .Some(dt) if dt == "typography" || dt == "shadow" || dt == "border" =>
+                    convert_legacy_composite(dt, vv.to_owned()),
+                _ => convert_legacy_scalar(vv.to_owned()),
+            }
+            ob.push("$$value", val_out)
+        }
+        if v.get_view("description") is .Some(dv) {
+            if dv.as_str() is .Some(ds) {
+                ob.push("$$description", .Str { value: ds })
+            }
+        }
+        return ob.finish()
+    }
+
+    let ob = std.json.object()
+    let n = if keys.len() < values.len() { keys.len() } else { values.len() }
+    for i in 0..n {
+        let k = keys.get(i)
+        let out_key = match root_key {
+            .Some(rk) if k == rk => "$$root",
+            _ => k.clone(),
+        }
+        let child = convert_legacy_node(values.get(i), root_key)
+        ob.push(out_key, child)
+    }
+    ob.finish()
+}
+
+/// Imports CSS custom properties (`--foo-bar: #2563eb; --btn: var(--foo-bar);`) into DTCG 2025.10.
+pub fn import_css_variables(raw: str) -> Result<str, str> {
+    let entries: Vec<(str, str)> = []
+    let decl_re = try { regex.Matcher.compile("--([a-zA-Z0-9_-]+)\\s*:\\s*([^;\\n}]+)", regex.CompileOptions {})? } catch {
+        regex.Refused { .. } => return .Err("failed to compile CSS regex"),
+    }
+    let caps = decl_re.captures_all(raw)
+    for c in caps {
+        let .Some(name_s) = c.text(raw, 1) else { continue }
+        let .Some(val_s) = c.text(raw, 2) else { continue }
+        let token_path = name_s.replace("-", ".")
+        let val_str = val_s.trim()
+        if val_str.starts_with("var(--") && val_str.ends_with(")") {
+            let inner_v: view str = val_str[6..val_str.len() - 1]
+            let target = inner_v.to_owned().trim().replace("-", ".")
+            entries.push((token_path, "{ \"$$value\": \"{$target}\" }"))
+        } else if parse_hex_to_color_json(val_str) is .Some(cv) {
+            entries.push((token_path, "{ \"$$type\": \"color\", \"$$value\": ${cv.encode()} }"))
+        } else if parse_dim_str_to_json(val_str) is .Some(dv) {
+            entries.push((token_path, "{ \"$$type\": \"dimension\", \"$$value\": ${dv.encode()} }"))
+        } else {
+            entries.push((token_path, "{ \"$$value\": ${json_quote(val_str)} }"))
+        }
+    }
+    entries.sort_by { a, b => std.text.cmp(a.0, b.0) }
+    .Ok(emit_nested_json_tree(entries.view_of()))
+}
+
+test "interop edge cases: Tokens Studio root_key, composite typography lineHeight ratio, and Figma scopes" {
+    let ts_raw = """
+{
+  "color": {
+    "brand": {
+      "DEFAULT": { "value": "#2563eb", "type": "color" }
+    }
+  },
+  "text": {
+    "body": {
+      "type": "typography",
+      "value": { "fontFamily": "Inter", "fontSize": "16px", "fontWeight": "400", "lineHeight": "24px" }
+    }
+  }
+}
+"""
+    let out = import_tokens_studio_with_root_key(ts_raw, .Some("DEFAULT"))
+    assert out.is_ok()
+    if out is .Ok(js) {
+        assert js.contains("\"$$root\"")
+        assert js.contains("1.5")
+    }
+
+    let figma_raw = """
+{
+  "collections": [{
+    "name": "Tokens",
+    "variables": [{
+      "name": "space/md",
+      "type": "FLOAT",
+      "scopes": ["GAP"],
+      "valuesByMode": { "default": 16 }
+    }]
+  }]
+}
+"""
+    let fout = import_figma_variables(figma_raw)
+    assert fout.is_ok()
+    if fout is .Ok(fjs) {
+        assert fjs.contains("org.kento.figmaScopes")
+        assert fjs.contains("GAP")
+    }
+}

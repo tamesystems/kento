@@ -1,0 +1,65 @@
+namespace kento_cli
+
+pub fn run_watch_loop(
+    manifest_opt: Option<str>,
+    base_dir: str,
+    ctx_overrides: Map<str, str>,
+    max_rebuilds: u64,
+) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.os.Libc } {
+    let loaded = try { kento.Config.load_or_discover(manifest_opt)? } catch {
+        kento.ConfigError { message } => {
+            std.sys.Stdio.eprintln("error: $message")
+            return 1
+        },
+    }
+    let cfg = loaded.0
+    let dir = loaded.1
+    let rc = build_project(cfg, dir, ctx_overrides, false)
+    let _ = try {
+        std.sys.Stdio.write_out("kento watch: initial build finished (exit $rc); watching '$base_dir'...\n")?
+    } catch { std.sys.IoError { .. } => () }
+
+    let wcfg = watch.Config {
+        ignore: ["dist", "node_modules", ".git", ".blood", "target"],
+        coalesce_ms: 100,
+        gitignore: true,
+    }
+    let watcher = try { watch.Watch.open(move wcfg)? } catch {
+        std.sys.IoError { .. } => {
+            std.sys.Stdio.eprintln("error: failed to open native filesystem watcher")
+            return 1
+        },
+    }
+    let _ = watcher.attach(base_dir)
+
+    let events: Vec<watch.Event> = []
+    let rebuilds: u64 = 0
+    while max_rebuilds == 0 || rebuilds < max_rebuilds {
+        events.clear()
+        let count = try { watcher.next_batch(mut events, 250)? } catch {
+            std.sys.IoError { .. } => break,
+        }
+        if count == 0 { continue }
+        let relevant = false
+        for ev in events {
+            let p = ev.path
+            if p.ends_with(".json") || p.ends_with(".toml") {
+                relevant = true
+            }
+        }
+        if !relevant { continue }
+        rebuilds += 1
+        let loaded2 = try { kento.Config.load_or_discover(manifest_opt)? } catch {
+            kento.ConfigError { message } => {
+                std.sys.Stdio.eprintln("watch reload error: $message")
+                continue
+            },
+        }
+        let brc = build_project(loaded2.0, loaded2.1, ctx_overrides, false)
+        let _ = try {
+            std.sys.Stdio.write_out("kento watch: rebuild #$rebuilds complete (exit $brc)\n")?
+        } catch { std.sys.IoError { .. } => () }
+    }
+    watch.Watch.close(move watcher)
+    0
+}

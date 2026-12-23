@@ -1,0 +1,10 @@
+Package {
+    name: "kento_wasm"
+    version: "0.6.0"
+    ffi: Ffi {
+        symbols: ["kento_call"]
+    }
+    deps: [
+        Dep { name: "kento" }
+    ]
+}

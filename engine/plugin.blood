@@ -1,0 +1,141 @@
+namespace kento
+
+/// Error returned by a capability-enforced Blood generator plugin.
+@derive(Eq)
+pub struct PluginError {
+    pub plugin: str,
+    pub message: str,
+}
+
+/// Read-only snapshot delivered to a pure Blood plugin.
+pub struct GenerateContext {
+    pub graph: TokenGraph,
+    pub resolved: Map<str, ResolvedToken>,
+    pub target: TargetConfig,
+}
+
+/// Capability-enforced generator plugin contract.
+///
+/// Notice the **absent `needs { ... }` clause**: Blood's effect & capability system
+/// guarantees at compile time that any `Generator` implementation is pure — it cannot
+/// touch `std.sys.Fs`, `std.sys.Net`, `std.sys.Env`, `std.sys.Process`, or `std.Unsafe`.
+/// External Blood packages also default to `caps: []`, replacing runtime `wasmi` sandboxing
+/// with zero-overhead compile-time capability isolation.
+pub trait Generator {
+    fn name(g: Self) -> str;
+    fn generate(g: Self, ctx: GenerateContext) -> Vec<GeneratedFile> fails { PluginError };
+}
+
+/// Capability-enforced validator plugin contract (zero host capabilities at compile time).
+pub trait Validator {
+    fn name(v: Self) -> str;
+    fn validate(v: Self, ctx: GenerateContext) -> Vec<Diagnostic>;
+}
+
+/// Executes any pure Blood `Generator` plugin with zero host capabilities.
+pub fn run_generator<G: Generator>(gen: G, ctx: GenerateContext) -> Vec<GeneratedFile> fails { PluginError } {
+    gen.generate(ctx)?
+}
+
+/// Executes any pure Blood `Validator` plugin with zero host capabilities.
+pub fn run_validator<V: Validator>(val: V, ctx: GenerateContext) -> Vec<Diagnostic> {
+    val.validate(ctx)
+}
+
+/// Example capability-enforced validator plugin: enforces lowercase kebab-case token segments.
+pub struct KebabCaseValidator {
+    pub rule_name: str = "naming-kebab-case",
+}
+
+impl Validator for KebabCaseValidator {
+    fn name(v: KebabCaseValidator) -> str {
+        v.rule_name.clone()
+    }
+
+    fn validate(v: KebabCaseValidator, ctx: GenerateContext) -> Vec<Diagnostic> {
+        let diags: Vec<Diagnostic> = []
+        let keys = ctx.resolved.keys_view()
+        for path in keys {
+            let segs = path.split(".")
+            for seg in segs {
+                if seg == "$$root" { continue }
+                let bad = false
+                for i in 0..seg.len() {
+                    let b = seg.byte(i)
+                    let ok = (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '-'
+                    if !ok { bad = true }
+                }
+                if bad {
+                    diags.push(Diagnostic {
+                        severity: .Warning,
+                        code: "P001",
+                        message: "[${v.rule_name}] token segment '$seg' is not lowercase kebab-case",
+                        token_path: .Some(path.clone()),
+                    })
+                }
+            }
+        }
+        diags
+    }
+}
+
+/// Example capability-enforced generator plugin: emits a custom CSS banner + token count summary.
+pub struct TokenSummaryGenerator {
+    pub banner: str = "Kento Pure Blood Plugin",
+}
+
+impl Generator for TokenSummaryGenerator {
+    fn name(g: TokenSummaryGenerator) -> str {
+        "token-summary"
+    }
+
+    fn generate(g: TokenSummaryGenerator, ctx: GenerateContext) -> Vec<GeneratedFile> fails { PluginError } {
+        let out = std.bytes.Bytes.new()
+        out.push_str("# ")
+        out.push_str(g.banner)
+        out.push_str("\n\nTotal tokens: ")
+        out.push_u64(ctx.resolved.len())
+        out.push_byte('\n')
+        let keys = ctx.resolved.keys_view()
+        for k in keys {
+            if ctx.resolved.get_view(k) is .Some(tok) {
+                out.push_str("- `")
+                out.push_str(k)
+                out.push_str("`: `")
+                out.push_str(format_css_value(tok))
+                out.push_str("`\n")
+            }
+        }
+        let files: Vec<GeneratedFile> = []
+        files.push(GeneratedFile {
+            path: ctx.target.output.clone(),
+            contents: out.to_str() ?? "",
+        })
+        files
+    }
+}
+
+test "capability-enforced pure Blood plugins run without host effects" {
+    let raw = """
+{
+  "color": {
+    "$$type": "color",
+    "brandPrimary": { "$$value": { "colorSpace": "srgb", "components": [0.1, 0.2, 0.9], "alpha": 1, "hex": "#1a33e6" } },
+    "surface-base": { "$$value": { "colorSpace": "srgb", "components": [1, 1, 1], "alpha": 1, "hex": "#ffffff" } }
+  }
+}
+"""
+    let parsed = parse_str(raw, .None)
+    let res = resolve_graph(parsed.graph, true)
+    let target = TargetConfig { name: "summary", plugin: "token-summary", output: "dist/summary.md" }
+    let ctx = GenerateContext { graph: parsed.graph, resolved: res.tokens, target }
+
+    let diags = run_validator(KebabCaseValidator {}, ctx)
+    assert diags.len() == 1
+    assert diags[0].code == "P001"
+
+    let files = run_generator(TokenSummaryGenerator {}, ctx)?
+    assert files.len() == 1
+    assert files[0].contents.contains("Total tokens: 2")
+    assert files[0].contents.contains("#1a33e6")
+}

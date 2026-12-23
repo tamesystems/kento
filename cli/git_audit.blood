@@ -1,0 +1,197 @@
+namespace kento_cli
+
+/// Reads a file directly from a local Git revision (`HEAD`, `main`, etc.) via pure-Blood `pkg/git`.
+pub fn read_git_file_at_rev(start_dir: str, rev: str, rel_path: str) -> Result<str, str> needs { std.sys.Fs } {
+    let repo = try { git.discover(start_dir)? } catch {
+        std.sys.IoError { .. } => return .Err("I/O error discovering git repository"),
+        _ => return .Err("not inside a git repository"),
+    }
+    let store = try { git.object.Store.open(repo)? } catch {
+        std.sys.IoError { .. } => return .Err("I/O error opening git object store"),
+        _ => return .Err("failed to open git object store"),
+    }
+    let oid = try { git.rev.rev_parse(repo, mut store, rev)? } catch {
+        std.sys.IoError { .. } => return .Err("I/O error resolving git revision '$rev'"),
+        _ => return .Err("failed to resolve git revision '$rev'"),
+    }
+    let tree_oid = try { store.peel_to_tree(oid)? } catch {
+        std.sys.IoError { .. } => return .Err("I/O error peeling commit to tree"),
+        _ => return .Err("revision '$rev' does not point to a tree"),
+    }
+    let entry = try { store.read_tree_path(tree_oid, rel_path)? } catch {
+        std.sys.IoError { .. } => return .Err("I/O error reading tree entry"),
+        _ => return .Err("path '$rel_path' not found at git revision '$rev'"),
+    }
+    let blob = try { store.read_blob(entry.oid)? } catch {
+        std.sys.IoError { .. } => return .Err("I/O error reading blob"),
+        _ => return .Err("failed to read blob for '$rel_path'"),
+    }
+    let text = try { std.text.from_utf8(blob)? } catch {
+        std.Malformed { .. } => return .Err("git blob '$rel_path' is not valid UTF-8"),
+    }
+    .Ok(text)
+}
+
+pub struct AuditFinding {
+    pub file: str,
+    pub line: u64,
+    pub raw_value: str,
+    pub suggestion: Option<str> = .None,
+}
+
+fn is_auditable_ext(path: str) -> bool {
+    path.ends_with(".css") || path.ends_with(".scss") || path.ends_with(".ts")
+        || path.ends_with(".tsx") || path.ends_with(".js") || path.ends_with(".jsx")
+        || path.ends_with(".swift") || path.ends_with(".kt") || path.ends_with(".dart")
+}
+
+fn lower_ascii(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b >= 'A' && b <= 'Z' { out.push_byte(b + 32) } else { out.push_byte(b) }
+    }
+    out.to_str() ?? s.clone()
+}
+
+/// Scans a source directory using `.gitignore`-aware `pkg/walk` + SIMD `pkg/regex`.
+pub fn audit_directory(
+    root_dir: str,
+    resolved: Map<str, kento.ResolvedToken>,
+) -> Vec<AuditFinding> needs { std.sys.Fs } {
+    let findings: Vec<AuditFinding> = []
+    let hex_to_token: Map<str, str> = Map.new()
+    for path in resolved.keys_view() {
+        if resolved.get_view(path) is .Some(tok) {
+            if tok.typed is .Some(.Color { v }) {
+                let hx = try { v.to_hex()? } catch { kento.ColorError { .. } => "" }
+                if !hx.is_empty() {
+                    let lower = lower_ascii(hx)
+                    if !hex_to_token.contains(lower) {
+                        hex_to_token.insert(lower, path.clone())
+                    }
+                }
+            }
+        }
+    }
+
+    let hex_re = try { regex.Matcher.compile("#[0-9a-fA-F]{6}", regex.CompileOptions {})? } catch {
+        regex.Refused { .. } => return findings,
+    }
+    let opts = walk.Options {
+        roots: [root_dir.clone()],
+        hidden: false,
+        no_ignore: false,
+        gitignore: .RepoOnly,
+        max_depth: 0,
+        excludes: [],
+        enter_git: false,
+    }
+    let w = walk.Walk.new(opts)
+    let spans: buf<regex.Span> = std.buf.new()
+    loop {
+        let .Some(entry) = w.next() else { break }
+        if entry.kind != .File { continue }
+        if !is_auditable_ext(entry.path) { continue }
+        let text = try { std.sys.Fs.read_text(entry.path)? } catch {
+            std.sys.IoError { .. } => continue,
+            std.Malformed { .. } => continue,
+        }
+        let lines = text.lines()
+        for li in 0..lines.len() {
+            let line = lines[li]
+            let lbytes = std.bytes.of_str(line)
+            std.buf.clear(mut spans)
+            hex_re.find_all_bytes_into(lbytes.view_of(), mut spans)
+            for si in 0..spans.len() {
+                let sp = spans.get(si)
+                if sp.hi <= line.len() {
+                    let found_v: view str = line[sp.lo..sp.hi]
+                    let raw = found_v.to_owned()
+                    let lower = lower_ascii(raw)
+                    let sug: Option<str> = match hex_to_token.get_view(lower) {
+                        .Some(tp) => .Some(tp.to_owned()),
+                        .None => .None,
+                    }
+                    findings.push(AuditFinding {
+                        file: entry.rel.clone(),
+                        line: li + 1,
+                        raw_value: raw,
+                        suggestion: sug,
+                    })
+                }
+            }
+        }
+    }
+    findings
+}
+
+pub fn render_audit_json(findings: [AuditFinding]) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("{\"total\":")
+    out.push_u64(findings.len())
+    out.push_str(",\"findings\":[")
+    for i in 0..findings.len() {
+        let f = findings[i]
+        if i > 0 { out.push_byte(',') }
+        out.push_str("{\"file\":")
+        std.json.push_str(mut out, f.file)
+        out.push_str(",\"line\":")
+        out.push_u64(f.line)
+        out.push_str(",\"value\":")
+        std.json.push_str(mut out, f.raw_value)
+        if f.suggestion is .Some(s) {
+            out.push_str(",\"suggestion\":")
+            std.json.push_str(mut out, s)
+        }
+        out.push_byte('}')
+    }
+    out.push_str("]}\n")
+    out.to_str() ?? "{}\n"
+}
+
+pub fn render_audit_markdown(findings: [AuditFinding]) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("## Kento Audit Report\n\n- **Hardcoded color findings:** ")
+    out.push_u64(findings.len())
+    out.push_str("\n\n")
+    if !findings.is_empty() {
+        out.push_str("| File | Line | Value | Suggested Token |\n| --- | --- | --- | --- |\n")
+        for f in findings {
+            let sug = match f.suggestion { .Some(s) => "`{$s}`", .None => "—" }
+            out.push_str("| `")
+            out.push_str(f.file)
+            out.push_str("` | ")
+            out.push_u64(f.line)
+            out.push_str(" | `")
+            out.push_str(f.raw_value)
+            out.push_str("` | ")
+            out.push_str(sug)
+            out.push_str(" |\n")
+        }
+    }
+    out.to_str() ?? ""
+}
+
+/// Renders audit findings in SARIF 2.1.0 format for GitHub Code Scanning / CI annotations.
+pub fn render_audit_sarif(findings: [AuditFinding]) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("{\"$$schema\":\"https://json.schemastore.org/sarif-2.1.0.json\",\"version\":\"2.1.0\",\"runs\":[{\"tool\":{\"driver\":{\"name\":\"kento\",\"version\":\"0.6.0\",\"rules\":[{\"id\":\"KENTO-AUDIT-COLOR\",\"name\":\"HardcodedColorValue\",\"shortDescription\":{\"text\":\"Hardcoded color value should use a design token\"}}]}},\"results\":[")
+    for i in 0..findings.len() {
+        let f = findings[i]
+        if i > 0 { out.push_byte(',') }
+        let msg = match f.suggestion {
+            .Some(s) => "Hardcoded color ${f.raw_value}; replace with design token {$s}",
+            .None => "Hardcoded color ${f.raw_value} is not backed by a design token",
+        }
+        out.push_str("{\"ruleId\":\"KENTO-AUDIT-COLOR\",\"level\":\"warning\",\"message\":{\"text\":")
+        std.json.push_str(mut out, msg)
+        out.push_str("},\"locations\":[{\"physicalLocation\":{\"artifactLocation\":{\"uri\":")
+        std.json.push_str(mut out, f.file)
+        out.push_str("},\"region\":{\"startLine\":")
+        out.push_u64(f.line)
+        out.push_str("}}}]}")
+    }
+    out.push_str("]}]}\n")
+    out.to_str() ?? "{}\n"
+}

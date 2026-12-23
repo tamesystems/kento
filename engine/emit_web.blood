@@ -1,0 +1,645 @@
+namespace kento
+
+/// Filters a resolved token map using `target.include` and `target.exclude` globs.
+pub fn filter_resolved(resolved: Map<str, ResolvedToken>, target: TargetConfig) -> Map<str, ResolvedToken> {
+    if target.include.is_empty() && target.exclude.is_empty() {
+        return resolved.clone()
+    }
+    let out: Map<str, ResolvedToken> = Map.new()
+    let keys = resolved.keys_view()
+    for k in keys {
+        if matches_target_filters(k, target) {
+            if resolved.get_view(k) is .Some(tok) {
+                out.insert(k.clone(), tok.to_owned())
+            }
+        }
+    }
+    out
+}
+
+fn strip_any_prefix(s: str, prefixes: [str]) -> str {
+    for p in prefixes {
+        if s.starts_with(p) {
+            let tail: view str = s[p.len()..s.len()]
+            return tail.to_owned()
+        }
+    }
+    s.clone()
+}
+
+fn ascii_lower(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b >= 'A' && b <= 'Z' {
+            out.push_byte(b + 32)
+        } else {
+            out.push_byte(b)
+        }
+    }
+    out.to_str() ?? s.clone()
+}
+
+pub fn to_camel_ident(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len() + 2)
+    let cap_next = false
+    let first = true
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        let is_alnum = (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')
+        if !is_alnum {
+            if !first { cap_next = true }
+            continue
+        }
+        if first && b >= '0' && b <= '9' {
+            out.push_byte('_')
+        }
+        if first {
+            if b >= 'A' && b <= 'Z' { out.push_byte(b + 32) } else { out.push_byte(b) }
+            first = false
+            cap_next = false
+        } else if cap_next {
+            if b >= 'a' && b <= 'z' { out.push_byte(b - 32) } else { out.push_byte(b) }
+            cap_next = false
+        } else {
+            out.push_byte(b)
+        }
+    }
+    let res = out.to_str() ?? "token"
+    if res.is_empty() { "token" } else { res }
+}
+
+pub fn to_snake_ident(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len() + 4)
+    let prev_sep = true
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b >= 'A' && b <= 'Z' {
+            if !prev_sep { out.push_byte('_') }
+            out.push_byte(b + 32)
+            prev_sep = false
+        } else if (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') {
+            if out.is_empty() && b >= '0' && b <= '9' { out.push_byte('_') }
+            out.push_byte(b)
+            prev_sep = false
+        } else {
+            if !prev_sep {
+                out.push_byte('_')
+                prev_sep = true
+            }
+        }
+    }
+    let raw = out.to_str() ?? "token"
+    if raw.ends_with("_") && raw.len() > 1 {
+        let trimmed: view str = raw[0..raw.len() - 1]
+        return trimmed.to_owned()
+    }
+    if raw.is_empty() { "token" } else { raw }
+}
+
+// ---------------------------------------------------------------------------
+// 4. Tailwind CSS v4 (`plugin = "tailwind"` / `"tailwindcss"`)
+// ---------------------------------------------------------------------------
+
+pub fn to_tailwind_var(path: str, token_type: Option<TokenType>, target: TargetConfig) -> str {
+    let transformed = transform_token_path(path, target)
+    let slug = transformed.replace(".", "-")
+    if target.prefix.is_some() || target.strip_prefix.is_some() {
+        return match token_type {
+            .Some(.Color) => "--color-$slug",
+            .Some(.Dimension) => "--spacing-$slug",
+            _ => "--$slug",
+        }
+    }
+    match token_type {
+        .Some(.Color) => "--color-${strip_any_prefix(transformed, ["color."]).replace(".", "-")}",
+        .Some(.Dimension) => {
+            if transformed.starts_with("spacing.") {
+                let tail: view str = transformed[8..transformed.len()]
+                "--spacing-${tail.to_owned().replace(".", "-")}"
+            } else {
+                "--$slug"
+            }
+        },
+        .Some(.FontFamily) => "--font-${strip_any_prefix(transformed, ["font.family.", "font."]).replace(".", "-")}",
+        .Some(.FontWeight) => "--font-weight-${strip_any_prefix(transformed, ["font.weight.", "fontWeight."]).replace(".", "-")}",
+        .Some(.Shadow) => "--shadow-${strip_any_prefix(transformed, ["elevation.", "shadow."]).replace(".", "-")}",
+        .Some(.CubicBezier) => "--ease-${strip_any_prefix(transformed, ["motion.easing.", "easing."]).replace(".", "-")}",
+        .Some(.Duration) => "--duration-${strip_any_prefix(transformed, ["motion.duration.", "duration."]).replace(".", "-")}",
+        _ => "--$slug",
+    }
+}
+
+pub fn to_tailwind_var_with_role(path: str, tok: ResolvedToken, resolved: Map<str, ResolvedToken>, target: TargetConfig) -> str {
+    if target.roles {
+        let r = classify_token_role(tok, resolved).0
+        if r.tailwind_v4_prefix() is .Some(pref) {
+            let transformed = transform_token_path(path, target)
+            let stripped = strip_any_prefix(transformed, ["$pref.", "color.", "spacing.", "radius.", "font.size.", "font.family.", "font.weight.", "font.", "motion.duration.", "motion.easing.", "elevation.", "shadow."])
+            return "--$pref-${stripped.replace(".", "-")}"
+        }
+    }
+    to_tailwind_var(path, tok.token_type, target)
+}
+
+pub fn render_tailwind(graph: TokenGraph, resolved: Map<str, ResolvedToken>, target: TargetConfig) -> str {
+    let entries: Map<str, str> = Map.new()
+    let wide: Vec<(str, str)> = []
+    let forced: Vec<(str, str)> = []
+    let keys = resolved.keys_view()
+    for path in keys {
+        let .Some(tok) = resolved.get_view(path) else { continue }
+        let tok_own = tok.to_owned()
+        let var_name = to_tailwind_var_with_role(path, tok_own, resolved, target)
+        if target.forced_colors {
+            if forced_color_for_token(tok_own) is .Some(sys_col) {
+                forced.push((var_name.clone(), sys_col))
+            }
+        }
+        let is_alias_ref = false
+        let val = ""
+        if target.preserve_references {
+            if graph.nodes.get_view(path) is .Some(node) {
+                if node.value is .Alias { target: at } {
+                    if resolved.get_view(at) is .Some(target_tok) {
+                        val = "var(${to_tailwind_var_with_role(at, target_tok.to_owned(), resolved, target)})"
+                        is_alias_ref = true
+                    }
+                }
+            }
+        }
+        if !is_alias_ref {
+            if format_fluid_clamp(tok_own, target.rem_base) is .Some(clamp_expr) {
+                val = clamp_expr
+            } else if target.gamut_fallbacks {
+                if tok_own.typed is .Some(.Color { v }) {
+                    if v.is_wide_gamut() {
+                        val = v.format_srgb_fallback()
+                        wide.push((var_name.clone(), v.to_css()))
+                    } else {
+                        val = format_css_value(tok_own)
+                    }
+                } else {
+                    val = format_css_value(tok_own)
+                }
+            } else {
+                val = format_css_value(tok_own)
+            }
+        }
+        entries.insert(move var_name, move val)
+    }
+
+    let sorted: Vec<str> = []
+    for k in entries.keys_view() { sorted.push(k.clone()) }
+    sorted.sort()
+
+    let out = std.bytes.Bytes.with_capacity(sorted.len() * 64 + 128)
+    out.push_str("/* Generated by Kento (Tailwind CSS v4) — do not edit manually */\n@theme {\n")
+    for k in sorted {
+        if entries.get_view(k) is .Some(v) {
+            out.push_str("  ")
+            out.push_str(k)
+            out.push_str(": ")
+            out.push_str(v.to_owned())
+            out.push_str(";\n")
+        }
+    }
+    out.push_str("}\n")
+    if target.gamut_fallbacks && !wide.is_empty() {
+        out.push_str("\n@supports (color: oklch(0 0 0)) {\n  :root {\n")
+        for p in wide {
+            out.push_str("    ")
+            out.push_str(p.0)
+            out.push_str(": ")
+            out.push_str(p.1)
+            out.push_str(";\n")
+        }
+        out.push_str("  }\n}\n")
+    }
+    if target.forced_colors && !forced.is_empty() {
+        out.push_str("\n@media (forced-colors: active) {\n  :root {\n")
+        for p in forced {
+            out.push_str("    ")
+            out.push_str(p.0)
+            out.push_str(": ")
+            out.push_str(p.1)
+            out.push_str(";\n")
+        }
+        out.push_str("  }\n}\n")
+    }
+    wrap_layer(out.to_str() ?? "", target.layer)
+}
+
+// ---------------------------------------------------------------------------
+// 5. Tailwind CSS v3 (`plugin = "tailwind-v3"` / `"tailwind3"`)
+// ---------------------------------------------------------------------------
+
+pub fn render_tailwind_v3(resolved: Map<str, ResolvedToken>, target: TargetConfig) -> str {
+    let colors: Vec<(str, str)> = []
+    let spacing: Vec<(str, str)> = []
+    let border_radius: Vec<(str, str)> = []
+    let font_size: Vec<(str, str)> = []
+    let font_family: Vec<(str, str)> = []
+    let font_weight: Vec<(str, str)> = []
+    let box_shadow: Vec<(str, str)> = []
+    let transition_duration: Vec<(str, str)> = []
+    let transition_timing: Vec<(str, str)> = []
+
+    let keys = resolved.keys_view()
+    for path in keys {
+        let .Some(tok) = resolved.get_view(path) else { continue }
+        let raw_key = transform_token_path(path, target)
+        let val = if target.preserve_references {
+            "var(${to_css_var_for_target(path, target)})"
+        } else {
+            format_css_value(tok)
+        }
+        match tok.token_type {
+            .Some(.Color) => colors.push((strip_any_prefix(raw_key, ["color."]).replace(".", "-"), val)),
+            .Some(.Dimension) => {
+                if raw_key.starts_with("radius.") || raw_key.starts_with("borderRadius.") || raw_key.starts_with("border.radius.") {
+                    border_radius.push((strip_any_prefix(raw_key, ["radius.", "borderRadius.", "border.radius."]).replace(".", "-"), val))
+                } else if raw_key.starts_with("font.size.") || raw_key.starts_with("fontSize.") {
+                    font_size.push((strip_any_prefix(raw_key, ["font.size.", "fontSize."]).replace(".", "-"), val))
+                } else {
+                    spacing.push((strip_any_prefix(raw_key, ["spacing.", "space."]).replace(".", "-"), val))
+                }
+            },
+            .Some(.FontFamily) => font_family.push((strip_any_prefix(raw_key, ["font.family.", "fontFamily.", "font."]).replace(".", "-"), val)),
+            .Some(.FontWeight) => font_weight.push((strip_any_prefix(raw_key, ["font.weight.", "fontWeight."]).replace(".", "-"), val)),
+            .Some(.Shadow) => box_shadow.push((strip_any_prefix(raw_key, ["shadow.", "elevation."]).replace(".", "-"), val)),
+            .Some(.Duration) => transition_duration.push((strip_any_prefix(raw_key, ["motion.duration.", "duration."]).replace(".", "-"), val)),
+            .Some(.CubicBezier) => transition_timing.push((strip_any_prefix(raw_key, ["motion.easing.", "easing."]).replace(".", "-"), val)),
+            _ => (),
+        }
+    }
+
+    let out = std.bytes.Bytes.with_capacity(resolved.len() * 64 + 256)
+    out.push_str("// Generated by Kento (Tailwind CSS v3 Preset) — do not edit manually\nexport const kentoPreset = {\n  \"theme\": {\n    \"extend\": {\n")
+    let wrote = false
+    write_json_section(mut out, "colors", colors.view_of(), "      ", mut wrote)
+    write_json_section(mut out, "spacing", spacing.view_of(), "      ", mut wrote)
+    write_json_section(mut out, "borderRadius", border_radius.view_of(), "      ", mut wrote)
+    write_json_section(mut out, "fontSize", font_size.view_of(), "      ", mut wrote)
+    write_json_section(mut out, "fontFamily", font_family.view_of(), "      ", mut wrote)
+    write_json_section(mut out, "fontWeight", font_weight.view_of(), "      ", mut wrote)
+    write_json_section(mut out, "boxShadow", box_shadow.view_of(), "      ", mut wrote)
+    write_json_section(mut out, "transitionDuration", transition_duration.view_of(), "      ", mut wrote)
+    write_json_section(mut out, "transitionTimingFunction", transition_timing.view_of(), "      ", mut wrote)
+    out.push_str("\n    }\n  }\n} as const;\n\nexport default kentoPreset;\n")
+    out.to_str() ?? ""
+}
+
+fn write_json_section(mut out: std.bytes.Bytes, name: str, items: [(str, str)], indent: str, mut wrote: bool) {
+    if items.len() == 0 { return }
+    if wrote { out.push_str(",\n") }
+    wrote = true
+    out.push_str(indent)
+    std.json.push_str(mut out, name)
+    out.push_str(": {\n")
+    for i in 0..items.len() {
+        let item = items[i]
+        out.push_str(indent)
+        out.push_str("  ")
+        std.json.push_str(mut out, item.0)
+        out.push_str(": ")
+        std.json.push_str(mut out, item.1)
+        if i + 1 < items.len() { out.push_byte(',') }
+        out.push_byte('\n')
+    }
+    out.push_str(indent)
+    out.push_byte('}')
+}
+
+// ---------------------------------------------------------------------------
+// 6. SCSS / Sass (`plugin = "scss"` / `"sass"`)
+// ---------------------------------------------------------------------------
+
+fn to_scss_name(path: str, target: TargetConfig) -> str {
+    let transformed = transform_token_path(path, target)
+    let out = std.bytes.Bytes.with_capacity(transformed.len())
+    for i in 0..transformed.len() {
+        let b = transformed.byte(i)
+        let ok = (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '-' || b == '_'
+        if ok { out.push_byte(b) } else { out.push_byte('-') }
+    }
+    out.to_str() ?? transformed
+}
+
+pub fn render_scss(graph: TokenGraph, resolved: Map<str, ResolvedToken>, target: TargetConfig) -> str {
+    let entries: Map<str, str> = Map.new()
+    let keys = resolved.keys_view()
+    for path in keys {
+        let .Some(tok) = resolved.get_view(path) else { continue }
+        let name = to_scss_name(path, target)
+        let val = ""
+        if target.preserve_references {
+            if graph.nodes.get_view(path) is .Some(node) {
+                if node.value is .Alias { target: at } {
+                    let at_owned = at.clone()
+                    if resolved.contains(at_owned) {
+                        val = "$$${to_scss_name(at_owned, target)}"
+                    }
+                }
+            }
+        }
+        if val.is_empty() {
+            if target.gamut_fallbacks {
+                if tok.typed is .Some(.Color { v }) {
+                    if v.is_wide_gamut() { val = v.format_srgb_fallback() }
+                }
+            }
+        }
+        if val.is_empty() { val = format_css_value(tok) }
+        entries.insert(move name, move val)
+    }
+
+    let sorted: Vec<str> = []
+    for k in entries.keys_view() { sorted.push(k.clone()) }
+    sorted.sort()
+
+    let out = std.bytes.Bytes.with_capacity(sorted.len() * 80 + 256)
+    out.push_str("// Generated by Kento (SCSS) — do not edit manually\n\n")
+    for name in sorted {
+        if entries.get_view(name) is .Some(v) {
+            out.push_byte('$')
+            out.push_str(name)
+            out.push_str(": ")
+            out.push_str(v.to_owned())
+            out.push_str(" !default;\n")
+        }
+    }
+    out.push_str("\n$$kento-tokens: (\n")
+    for name in sorted {
+        out.push_str("  '")
+        out.push_str(name)
+        out.push_str("': $$")
+        out.push_str(name)
+        out.push_str(",\n")
+    }
+    out.push_str(") !default;\n")
+    if target.mixins {
+        out.push_str("\n@mixin kento-tokens {\n")
+        for name in sorted {
+            if entries.get_view(name) is .Some(v) {
+                out.push_str("  --")
+                out.push_str(name)
+                out.push_str(": ")
+                out.push_str(v.to_owned())
+                out.push_str(";\n")
+            }
+        }
+        out.push_str("}\n")
+    }
+    out.to_str() ?? ""
+}
+
+// ---------------------------------------------------------------------------
+// 7. Web Components / Lit Constructable CSSStyleSheet (`plugin = "lit"`)
+// ---------------------------------------------------------------------------
+
+pub fn render_lit(css: str) -> str {
+    let escaped = css.replace("\\", "\\\\").replace("`", "\\`").replace("$${", "\\$${")
+    let out = std.bytes.Bytes.with_capacity(escaped.len() + 400)
+    out.push_str("// Generated by Kento (Web Components / Lit Constructable CSSStyleSheet) — do not edit manually\n")
+    out.push_str("export const tokensCss = `")
+    out.push_str(escaped)
+    out.push_str("`;\n\nexport const tokensSheet = typeof CSSStyleSheet !== \"undefined\"\n  ? (() => {\n    const sheet = new CSSStyleSheet();\n    if (typeof sheet.replaceSync === \"function\") {\n      sheet.replaceSync(tokensCss);\n    }\n    return sheet;\n  })()\n  : null;\n\nexport default tokensSheet;\n")
+    out.to_str() ?? ""
+}
+
+// ---------------------------------------------------------------------------
+// 8. Panda CSS (`plugin = "panda"` / `"pandacss"` / `"panda-css"`)
+// ---------------------------------------------------------------------------
+
+fn panda_category(path: str, tok: ResolvedToken) -> str {
+    match tok.token_type {
+        .Some(.Color) => "colors",
+        .Some(.Dimension) => {
+            let lower = ascii_lower(path)
+            if lower.contains("radius") || lower.contains("radii") { "radii" }
+            else if lower.contains("font") && lower.contains("size") { "fontSizes" }
+            else if lower.contains("border") && lower.contains("width") { "borderWidths" }
+            else { "spacing" }
+        },
+        .Some(.FontFamily) => "fonts",
+        .Some(.FontWeight) => "fontWeights",
+        .Some(.Duration) => "durations",
+        .Some(.CubicBezier) => "easings",
+        .Some(.Shadow) => "shadows",
+        .Some(.Border) => "borders",
+        .Some(.Gradient) => "gradients",
+        _ => "tokens",
+    }
+}
+
+pub fn render_panda(resolved: Map<str, ResolvedToken>, target: TargetConfig) -> str {
+    let blurs: Vec<(str, str)> = []
+    let borders: Vec<(str, str)> = []
+    let border_widths: Vec<(str, str)> = []
+    let colors: Vec<(str, str)> = []
+    let durations: Vec<(str, str)> = []
+    let easings: Vec<(str, str)> = []
+    let font_sizes: Vec<(str, str)> = []
+    let font_weights: Vec<(str, str)> = []
+    let fonts: Vec<(str, str)> = []
+    let gradients: Vec<(str, str)> = []
+    let letter_spacings: Vec<(str, str)> = []
+    let line_heights: Vec<(str, str)> = []
+    let opacities: Vec<(str, str)> = []
+    let radii: Vec<(str, str)> = []
+    let shadows: Vec<(str, str)> = []
+    let sizes: Vec<(str, str)> = []
+    let spacing: Vec<(str, str)> = []
+    let z_indices: Vec<(str, str)> = []
+    let other: Vec<(str, str)> = []
+
+    let keys = resolved.keys_view()
+    for path in keys {
+        let .Some(tok) = resolved.get_view(path) else { continue }
+        let tok_own = tok.to_owned()
+        let cat = if target.roles {
+            classify_token_role(tok_own, resolved).0.panda_category()
+        } else {
+            panda_category(path, tok_own)
+        }
+        let key = transform_token_path(path, target)
+        let val = format_css_value(tok_own)
+        match cat {
+            "blurs" => blurs.push((key, val)),
+            "borders" => borders.push((key, val)),
+            "borderWidths" => border_widths.push((key, val)),
+            "colors" => colors.push((key, val)),
+            "durations" => durations.push((key, val)),
+            "easings" => easings.push((key, val)),
+            "fontSizes" => font_sizes.push((key, val)),
+            "fontWeights" => font_weights.push((key, val)),
+            "fonts" => fonts.push((key, val)),
+            "gradients" => gradients.push((key, val)),
+            "letterSpacings" => letter_spacings.push((key, val)),
+            "lineHeights" => line_heights.push((key, val)),
+            "opacity" => opacities.push((key, val)),
+            "radii" => radii.push((key, val)),
+            "shadows" => shadows.push((key, val)),
+            "sizes" => sizes.push((key, val)),
+            "spacing" => spacing.push((key, val)),
+            "zIndex" => z_indices.push((key, val)),
+            _ => other.push((key, val)),
+        }
+    }
+
+    let out = std.bytes.Bytes.with_capacity(resolved.len() * 72 + 256)
+    out.push_str("// Generated by Kento (Panda CSS) — do not edit manually\nexport const tokens = {\n")
+    let wrote = false
+    write_panda_section(mut out, "blurs", blurs.view_of(), mut wrote)
+    write_panda_section(mut out, "borders", borders.view_of(), mut wrote)
+    write_panda_section(mut out, "borderWidths", border_widths.view_of(), mut wrote)
+    write_panda_section(mut out, "colors", colors.view_of(), mut wrote)
+    write_panda_section(mut out, "durations", durations.view_of(), mut wrote)
+    write_panda_section(mut out, "easings", easings.view_of(), mut wrote)
+    write_panda_section(mut out, "fontSizes", font_sizes.view_of(), mut wrote)
+    write_panda_section(mut out, "fontWeights", font_weights.view_of(), mut wrote)
+    write_panda_section(mut out, "fonts", fonts.view_of(), mut wrote)
+    write_panda_section(mut out, "gradients", gradients.view_of(), mut wrote)
+    write_panda_section(mut out, "letterSpacings", letter_spacings.view_of(), mut wrote)
+    write_panda_section(mut out, "lineHeights", line_heights.view_of(), mut wrote)
+    write_panda_section(mut out, "opacity", opacities.view_of(), mut wrote)
+    write_panda_section(mut out, "radii", radii.view_of(), mut wrote)
+    write_panda_section(mut out, "shadows", shadows.view_of(), mut wrote)
+    write_panda_section(mut out, "sizes", sizes.view_of(), mut wrote)
+    write_panda_section(mut out, "spacing", spacing.view_of(), mut wrote)
+    write_panda_section(mut out, "zIndex", z_indices.view_of(), mut wrote)
+    write_panda_section(mut out, "tokens", other.view_of(), mut wrote)
+    out.push_str("\n} as const;\n\nexport const presetKento = {\n  name: \"kento\",\n  theme: { extend: { tokens } },\n} as const;\n\nexport const kentoPandaPreset = presetKento;\nexport default presetKento;\n")
+    out.to_str() ?? ""
+}
+
+fn write_panda_section(mut out: std.bytes.Bytes, name: str, items: [(str, str)], mut wrote: bool) {
+    if items.len() == 0 { return }
+    if wrote { out.push_str(",\n") }
+    wrote = true
+    out.push_str("  ")
+    std.json.push_str(mut out, name)
+    out.push_str(": {\n")
+    for i in 0..items.len() {
+        let item = items[i]
+        out.push_str("    ")
+        std.json.push_str(mut out, item.0)
+        out.push_str(": { \"value\": ")
+        std.json.push_str(mut out, item.1)
+        out.push_str(" }")
+        if i + 1 < items.len() { out.push_byte(',') }
+        out.push_byte('\n')
+    }
+    out.push_str("  }")
+}
+
+// ---------------------------------------------------------------------------
+// 9. UnoCSS (`plugin = "unocss"` / `"uno"`)
+// ---------------------------------------------------------------------------
+
+pub fn render_unocss(resolved: Map<str, ResolvedToken>, target: TargetConfig) -> str {
+    let colors: Vec<(str, str)> = []
+    let spacing: Vec<(str, str)> = []
+    let border_radius: Vec<(str, str)> = []
+    let font_family: Vec<(str, str)> = []
+    let font_size: Vec<(str, str)> = []
+    let box_shadow: Vec<(str, str)> = []
+    let duration: Vec<(str, str)> = []
+    let easing: Vec<(str, str)> = []
+
+    let keys = resolved.keys_view()
+    for path in keys {
+        let .Some(tok) = resolved.get_view(path) else { continue }
+        let key = transform_token_path(path, target).replace(".", "-")
+        let val = if target.preserve_references {
+            "var(${to_css_var_for_target(path, target)})"
+        } else {
+            format_css_value(tok)
+        }
+        match tok.token_type {
+            .Some(.Color) => colors.push((strip_any_prefix(key, ["color-", "colors-"]), val)),
+            .Some(.Dimension) => {
+                let lower = ascii_lower(path)
+                if lower.contains("radius") || lower.contains("radii") {
+                    border_radius.push((strip_any_prefix(key, ["radius-", "border-radius-"]), val))
+                } else if lower.contains("font") && lower.contains("size") {
+                    font_size.push((strip_any_prefix(key, ["font-size-", "typography-"]), val))
+                } else {
+                    spacing.push((strip_any_prefix(key, ["spacing-", "space-"]), val))
+                }
+            },
+            .Some(.FontFamily) => font_family.push((strip_any_prefix(key, ["font-family-", "font-"]), val)),
+            .Some(.Shadow) => box_shadow.push((strip_any_prefix(key, ["shadow-", "elevation-"]), val)),
+            .Some(.Duration) => duration.push((strip_any_prefix(key, ["motion-duration-", "duration-"]), val)),
+            .Some(.CubicBezier) => easing.push((strip_any_prefix(key, ["motion-easing-", "easing-"]), val)),
+            _ => (),
+        }
+    }
+
+    let out = std.bytes.Bytes.with_capacity(resolved.len() * 64 + 256)
+    out.push_str("// Generated by Kento (UnoCSS Preset) — do not edit manually\nexport const kentoUnoTheme = {\n")
+    let wrote = false
+    write_json_section(mut out, "colors", colors.view_of(), "  ", mut wrote)
+    write_json_section(mut out, "spacing", spacing.view_of(), "  ", mut wrote)
+    write_json_section(mut out, "borderRadius", border_radius.view_of(), "  ", mut wrote)
+    write_json_section(mut out, "fontFamily", font_family.view_of(), "  ", mut wrote)
+    write_json_section(mut out, "fontSize", font_size.view_of(), "  ", mut wrote)
+    write_json_section(mut out, "boxShadow", box_shadow.view_of(), "  ", mut wrote)
+    write_json_section(mut out, "duration", duration.view_of(), "  ", mut wrote)
+    write_json_section(mut out, "easing", easing.view_of(), "  ", mut wrote)
+    out.push_str("\n} as const;\n\nexport function presetKento() {\n  return {\n    name: \"kento\",\n    theme: kentoUnoTheme,\n  };\n}\n\nexport default presetKento;\n")
+    out.to_str() ?? ""
+}
+
+// ---------------------------------------------------------------------------
+// 10. StyleX (`plugin = "stylex"`) & 11. vanilla-extract (`plugin = "vanilla-extract"`)
+// ---------------------------------------------------------------------------
+
+pub fn render_stylex(resolved: Map<str, ResolvedToken>, target: TargetConfig) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("// Generated by Kento (StyleX) — do not edit manually\nimport * as stylex from '@stylexjs/stylex';\n\nexport const tokens = stylex.defineVars({\n")
+    let keys = resolved.keys_view()
+    for i in 0..keys.len() {
+        let path = keys[i]
+        let .Some(tok) = resolved.get_view(path) else { continue }
+        let k = to_camel_ident(transform_token_path(path, target))
+        out.push_str("  ")
+        std.json.push_str(mut out, k)
+        out.push_str(": ")
+        std.json.push_str(mut out, format_css_value(tok))
+        if i + 1 < keys.len() { out.push_byte(',') }
+        out.push_byte('\n')
+    }
+    out.push_str("});\n")
+    out.to_str() ?? ""
+}
+
+pub fn render_vanilla_extract(resolved: Map<str, ResolvedToken>, target: TargetConfig) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("// Generated by Kento (vanilla-extract) — do not edit manually\nimport { createThemeContract, createTheme } from '@vanilla-extract/css';\n\nexport const vars = createThemeContract({\n")
+    let keys = resolved.keys_view()
+    for i in 0..keys.len() {
+        let path = keys[i]
+        let k = to_camel_ident(transform_token_path(path, target))
+        out.push_str("  ")
+        std.json.push_str(mut out, k)
+        out.push_str(": null")
+        if i + 1 < keys.len() { out.push_byte(',') }
+        out.push_byte('\n')
+    }
+    out.push_str("});\n\nexport const defaultTheme = createTheme(vars, {\n")
+    for i in 0..keys.len() {
+        let path = keys[i]
+        let .Some(tok) = resolved.get_view(path) else { continue }
+        let k = to_camel_ident(transform_token_path(path, target))
+        out.push_str("  ")
+        std.json.push_str(mut out, k)
+        out.push_str(": ")
+        std.json.push_str(mut out, format_css_value(tok))
+        if i + 1 < keys.len() { out.push_byte(',') }
+        out.push_byte('\n')
+    }
+    out.push_str("});\n")
+    out.to_str() ?? ""
+}

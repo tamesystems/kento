@@ -1,0 +1,449 @@
+namespace kento
+
+fn dimension_to_dp(d: DimensionValue, rem_base: f64) -> f64 {
+    match d.unit {
+        .Px => d.value,
+        .Rem => d.value * rem_base,
+    }
+}
+
+fn duration_to_ms(d: DurationValue) -> f64 {
+    match d.unit {
+        .Ms => d.value,
+        .S => d.value * 1000.0,
+    }
+}
+
+fn primary_font_name(ff: FontFamilyValue) -> str {
+    match ff {
+        .Single { name } => name.clone(),
+        .Stack { names } => if !names.is_empty() { names[0].clone() } else { "System" },
+    }
+}
+
+fn color_to_argb_hex(c: ColorValue) -> str {
+    let rgb: (f64, f64, f64) = try { c.to_srgb_gamut_mapped()? } catch { ColorError { .. } => (0.0, 0.0, 0.0) }
+    let a = (std.f64.clamp(c.alpha, 0.0, 1.0) * 255.0).round().to_u8()
+    let r = (std.f64.clamp(rgb.0, 0.0, 1.0) * 255.0).round().to_u8()
+    let g = (std.f64.clamp(rgb.1, 0.0, 1.0) * 255.0).round().to_u8()
+    let b = (std.f64.clamp(rgb.2, 0.0, 1.0) * 255.0).round().to_u8()
+    let out = std.bytes.Bytes.with_capacity(8)
+    push_hex_u8_upper(mut out, a)
+    push_hex_u8_upper(mut out, r)
+    push_hex_u8_upper(mut out, g)
+    push_hex_u8_upper(mut out, b)
+    out.to_str() ?? "FF000000"
+}
+
+fn push_hex_u8_upper(mut out: std.bytes.Bytes, v: u8) {
+    let hi = (v >> 4) & 0x0f
+    let lo = v & 0x0f
+    out.push_byte(if hi < 10 { '0' + hi } else { 'A' + (hi - 10) })
+    out.push_byte(if lo < 10 { '0' + lo } else { 'A' + (lo - 10) })
+}
+
+fn fmt_float_dot(v: f64) -> str {
+    let s = fmt_f64(v)
+    if s.contains(".") || s.contains("e") || s.contains("E") { s } else { "$s.0" }
+}
+
+fn json_quote(s: str) -> str {
+    let b = std.bytes.Bytes.with_capacity(s.len() + 2)
+    std.json.push_str(mut b, s)
+    b.to_str() ?? "\"\""
+}
+
+fn xml_escape(s: str) -> str {
+    s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;").replace("'", "\\'")
+}
+
+// ---------------------------------------------------------------------------
+// 12. React Native (`plugin = "react-native"` / `"rn"`)
+// ---------------------------------------------------------------------------
+
+fn format_rn_color(c: ColorValue) -> str {
+    if c.is_opaque() {
+        let hex = try { c.to_hex()? } catch { ColorError { .. } => "#000000" }
+        return json_quote(hex)
+    }
+    let rgb: (f64, f64, f64) = try { c.to_srgb_gamut_mapped()? } catch { ColorError { .. } => (0.0, 0.0, 0.0) }
+    let r = (std.f64.clamp(rgb.0, 0.0, 1.0) * 255.0).round().to_u64()
+    let g = (std.f64.clamp(rgb.1, 0.0, 1.0) * 255.0).round().to_u64()
+    let b = (std.f64.clamp(rgb.2, 0.0, 1.0) * 255.0).round().to_u64()
+    json_quote("rgba($r, $g, $b, ${fmt_f64(c.alpha)})")
+}
+
+fn format_rn_value(tok: ResolvedToken, rem_base: f64) -> str {
+    let .Some(typed) = tok.typed else {
+        return json_quote(format_css_value(tok))
+    }
+    match typed {
+        .Color { v } => format_rn_color(v),
+        .Dimension { v } => fmt_f64(dimension_to_dp(v, rem_base)),
+        .Duration { v } => fmt_f64(duration_to_ms(v)),
+        .FontFamily { v } => json_quote(primary_font_name(v)),
+        .FontWeight { v } => json_quote(std.text.show(v)),
+        .Number { v } => fmt_f64(v),
+        .CubicBezier { x1, y1, x2, y2 } => "[${fmt_f64(x1)}, ${fmt_f64(y1)}, ${fmt_f64(x2)}, ${fmt_f64(y2)}]",
+        .StrokeStyle { v } => json_quote(match v { .Keyword { kind } => kind.as_str(), .Object { .. } => "dashed" }),
+        .Border { v } => "{ borderWidth: ${fmt_f64(dimension_to_dp(v.width, rem_base))}, borderColor: ${format_rn_color(v.color)} }",
+        .Transition { v } => fmt_f64(duration_to_ms(v.duration)),
+        .Shadow { layers } => {
+            if layers.is_empty() { "{}" }
+            else {
+                let l = layers[0]
+                let blur_dp = dimension_to_dp(l.blur, rem_base)
+                let elev = (blur_dp / 2.0).round().to_i64()
+                "{ shadowColor: ${format_rn_color(l.color)}, shadowOffset: { width: ${fmt_f64(dimension_to_dp(l.offset_x, rem_base))}, height: ${fmt_f64(dimension_to_dp(l.offset_y, rem_base))} }, shadowRadius: ${fmt_f64(blur_dp)}, shadowOpacity: ${fmt_f64(l.color.alpha)}, elevation: ${std.text.show(elev)} }"
+            }
+        },
+        .Gradient { stops } => {
+            let parts: Vec<str> = []
+            for s in stops { parts.push(format_rn_color(s.color)) }
+            "[${std.text.join(parts, ", ")}]"
+        },
+        .Typography { v } => {
+            let fs = dimension_to_dp(v.font_size, rem_base)
+            let lh = fs * v.line_height
+            "{ fontFamily: ${json_quote(primary_font_name(v.font_family))}, fontSize: ${fmt_f64(fs)}, fontWeight: ${json_quote(std.text.show(v.font_weight))}, letterSpacing: ${fmt_f64(dimension_to_dp(v.letter_spacing, rem_base))}, lineHeight: ${fmt_f64(lh)} }"
+        },
+    }
+}
+
+pub fn render_react_native(resolved: Map<str, ResolvedToken>, target: TargetConfig) -> str {
+    let out = std.bytes.Bytes.with_capacity(resolved.len() * 64 + 256)
+    out.push_str("// Generated by Kento (React Native) — do not edit manually\nimport { StyleSheet } from \"react-native\";\n\nexport const tokens = {\n")
+    let keys = resolved.keys_view()
+    for path in keys {
+        let .Some(tok) = resolved.get_view(path) else { continue }
+        out.push_str("  ")
+        std.json.push_str(mut out, path)
+        out.push_str(": ")
+        out.push_str(format_rn_value(tok, target.rem_base))
+        out.push_str(",\n")
+    }
+    out.push_str("} as const;\n\nexport type TokenName = keyof typeof tokens;\nexport const styles = StyleSheet.create({});\nexport function createStyles(factory: (t: typeof tokens) => Record<string, any>) {\n  return StyleSheet.create(factory(tokens));\n}\n")
+    out.to_str() ?? ""
+}
+
+// ---------------------------------------------------------------------------
+// 13. Flutter / Dart (`plugin = "flutter"` / `"dart"`)
+// ---------------------------------------------------------------------------
+
+fn dart_color(c: ColorValue) -> str {
+    "Color(0x${color_to_argb_hex(c)})"
+}
+
+fn dart_font_weight(w: u16) -> str {
+    if w <= 150 { "FontWeight.w100" }
+    else if w <= 250 { "FontWeight.w200" }
+    else if w <= 350 { "FontWeight.w300" }
+    else if w <= 450 { "FontWeight.w400" }
+    else if w <= 550 { "FontWeight.w500" }
+    else if w <= 650 { "FontWeight.w600" }
+    else if w <= 750 { "FontWeight.w700" }
+    else if w <= 850 { "FontWeight.w800" }
+    else { "FontWeight.w900" }
+}
+
+fn dart_type_and_expr(tok: ResolvedToken, rem_base: f64) -> (str, str) {
+    let .Some(typed) = tok.typed else {
+        return ("String", json_quote(format_css_value(tok)))
+    }
+    match typed {
+        .Color { v } => ("Color", dart_color(v)),
+        .Dimension { v } => ("double", fmt_float_dot(dimension_to_dp(v, rem_base))),
+        .Duration { v } => ("Duration", "Duration(milliseconds: ${duration_to_ms(v).round().to_i64()})"),
+        .FontFamily { v } => ("String", json_quote(primary_font_name(v))),
+        .FontWeight { v } => ("FontWeight", dart_font_weight(v)),
+        .CubicBezier { x1, y1, x2, y2 } => ("Cubic", "Cubic(${fmt_float_dot(x1)}, ${fmt_float_dot(y1)}, ${fmt_float_dot(x2)}, ${fmt_float_dot(y2)})"),
+        .Number { v } => ("double", fmt_float_dot(v)),
+        .StrokeStyle { v } => ("String", json_quote(match v { .Keyword { kind } => kind.as_str(), .Object { .. } => "dashed" })),
+        .Border { v } => ("BorderSide", "BorderSide(color: ${dart_color(v.color)}, width: ${fmt_float_dot(dimension_to_dp(v.width, rem_base))})"),
+        .Transition { v } => ("Duration", "Duration(milliseconds: ${duration_to_ms(v.duration).round().to_i64()})"),
+        .Shadow { layers } => {
+            let parts: Vec<str> = []
+            for l in layers {
+                parts.push("BoxShadow(color: ${dart_color(l.color)}, offset: Offset(${fmt_float_dot(dimension_to_dp(l.offset_x, rem_base))}, ${fmt_float_dot(dimension_to_dp(l.offset_y, rem_base))}), blurRadius: ${fmt_float_dot(dimension_to_dp(l.blur, rem_base))}, spreadRadius: ${fmt_float_dot(dimension_to_dp(l.spread, rem_base))})")
+            }
+            ("List<BoxShadow>", "[${std.text.join(parts, ", ")}]")
+        },
+        .Gradient { stops } => {
+            let cols: Vec<str> = []
+            let poss: Vec<str> = []
+            for s in stops {
+                cols.push(dart_color(s.color))
+                poss.push(fmt_float_dot(s.position))
+            }
+            ("LinearGradient", "LinearGradient(colors: [${std.text.join(cols, ", ")}], stops: [${std.text.join(poss, ", ")}])")
+        },
+        .Typography { v } => ("TextStyle", "TextStyle(fontFamily: ${json_quote(primary_font_name(v.font_family))}, fontSize: ${fmt_float_dot(dimension_to_dp(v.font_size, rem_base))}, fontWeight: ${dart_font_weight(v.font_weight)}, letterSpacing: ${fmt_float_dot(dimension_to_dp(v.letter_spacing, rem_base))}, height: ${fmt_float_dot(v.line_height)})"),
+    }
+}
+
+pub fn render_flutter(resolved: Map<str, ResolvedToken>, target: TargetConfig) -> str {
+    let out = std.bytes.Bytes.with_capacity(resolved.len() * 80 + 256)
+    out.push_str("// Generated by Kento (Flutter / Dart) — do not edit manually\nimport 'package:flutter/material.dart';\n\nabstract final class KentoTokens {\n")
+    let keys = resolved.keys_view()
+    for path in keys {
+        let .Some(tok) = resolved.get_view(path) else { continue }
+        let ident = to_camel_ident(transform_token_path(path, target))
+        let pair = dart_type_and_expr(tok, target.rem_base)
+        out.push_str("  static const ")
+        out.push_str(pair.0)
+        out.push_byte(' ')
+        out.push_str(ident)
+        out.push_str(" = ")
+        out.push_str(pair.1)
+        out.push_str(";\n")
+    }
+    out.push_str("}\n")
+    out.to_str() ?? ""
+}
+
+// ---------------------------------------------------------------------------
+// 14. SwiftUI (`plugin = "swift"` / `"swiftui"` / `"ios"`)
+// ---------------------------------------------------------------------------
+
+fn swift_color(c: ColorValue) -> str {
+    let rgb: (f64, f64, f64) = try { c.to_srgb_gamut_mapped()? } catch { ColorError { .. } => (0.0, 0.0, 0.0) }
+    "Color(red: ${fmt_float_dot(rgb.0)}, green: ${fmt_float_dot(rgb.1)}, blue: ${fmt_float_dot(rgb.2)}, opacity: ${fmt_float_dot(c.alpha)})"
+}
+
+fn swift_font_weight(w: u16) -> str {
+    if w <= 150 { ".ultraLight" }
+    else if w <= 250 { ".thin" }
+    else if w <= 350 { ".light" }
+    else if w <= 450 { ".regular" }
+    else if w <= 550 { ".medium" }
+    else if w <= 650 { ".semibold" }
+    else if w <= 750 { ".bold" }
+    else if w <= 850 { ".heavy" }
+    else { ".black" }
+}
+
+fn swift_type_and_expr(tok: ResolvedToken, rem_base: f64) -> (str, str) {
+    let .Some(typed) = tok.typed else {
+        return ("String", json_quote(format_css_value(tok)))
+    }
+    match typed {
+        .Color { v } => ("Color", swift_color(v)),
+        .Dimension { v } => ("CGFloat", fmt_float_dot(dimension_to_dp(v, rem_base))),
+        .Duration { v } => ("TimeInterval", fmt_float_dot(duration_to_ms(v) / 1000.0)),
+        .FontFamily { v } => ("String", json_quote(primary_font_name(v))),
+        .FontWeight { v } => ("Font.Weight", swift_font_weight(v)),
+        .CubicBezier { x1, y1, x2, y2 } => ("(Double, Double, Double, Double)", "(${fmt_float_dot(x1)}, ${fmt_float_dot(y1)}, ${fmt_float_dot(x2)}, ${fmt_float_dot(y2)})"),
+        .Number { v } => ("Double", fmt_float_dot(v)),
+        .StrokeStyle { v } => ("String", json_quote(match v { .Keyword { kind } => kind.as_str(), .Object { .. } => "dashed" })),
+        .Border { v } => ("KentoBorder", "KentoBorder(color: ${swift_color(v.color)}, width: ${fmt_float_dot(dimension_to_dp(v.width, rem_base))})"),
+        .Transition { v } => ("TimeInterval", fmt_float_dot(duration_to_ms(v.duration) / 1000.0)),
+        .Shadow { layers } => {
+            if layers.is_empty() {
+                ("KentoShadow", "KentoShadow(color: .clear, x: 0.0, y: 0.0, radius: 0.0)")
+            } else {
+                let l = layers[0]
+                ("KentoShadow", "KentoShadow(color: ${swift_color(l.color)}, x: ${fmt_float_dot(dimension_to_dp(l.offset_x, rem_base))}, y: ${fmt_float_dot(dimension_to_dp(l.offset_y, rem_base))}, radius: ${fmt_float_dot(dimension_to_dp(l.blur, rem_base))})")
+            }
+        },
+        .Gradient { stops } => {
+            let parts: Vec<str> = []
+            for s in stops { parts.push("Gradient.Stop(color: ${swift_color(s.color)}, location: ${fmt_float_dot(s.position)})") }
+            ("Gradient", "Gradient(stops: [${std.text.join(parts, ", ")}])")
+        },
+        .Typography { v } => ("KentoTypography", "KentoTypography(fontFamily: ${json_quote(primary_font_name(v.font_family))}, fontSize: ${fmt_float_dot(dimension_to_dp(v.font_size, rem_base))}, fontWeight: ${swift_font_weight(v.font_weight)}, letterSpacing: ${fmt_float_dot(dimension_to_dp(v.letter_spacing, rem_base))}, lineHeight: ${fmt_float_dot(v.line_height)})"),
+    }
+}
+
+pub fn render_swift(resolved: Map<str, ResolvedToken>, target: TargetConfig) -> str {
+    let out = std.bytes.Bytes.with_capacity(resolved.len() * 88 + 512)
+    out.push_str("// Generated by Kento — do not edit manually\nimport SwiftUI\n\npublic struct KentoBorder: Sendable {\n  public let color: Color\n  public let width: CGFloat\n}\n\npublic struct KentoShadow: Sendable {\n  public let color: Color\n  public let x: CGFloat\n  public let y: CGFloat\n  public let radius: CGFloat\n}\n\npublic struct KentoTypography: Sendable {\n  public let fontFamily: String\n  public let fontSize: CGFloat\n  public let fontWeight: Font.Weight\n  public let letterSpacing: CGFloat\n  public let lineHeight: CGFloat\n}\n\npublic enum KentoTokens {\n")
+    let keys = resolved.keys_view()
+    for path in keys {
+        let .Some(tok) = resolved.get_view(path) else { continue }
+        let ident = to_camel_ident(transform_token_path(path, target))
+        let pair = swift_type_and_expr(tok, target.rem_base)
+        out.push_str("  public static let ")
+        out.push_str(ident)
+        out.push_str(": ")
+        out.push_str(pair.0)
+        out.push_str(" = ")
+        out.push_str(pair.1)
+        out.push_byte('\n')
+    }
+    out.push_str("}\n")
+    out.to_str() ?? ""
+}
+
+// ---------------------------------------------------------------------------
+// 15. iOS .xcassets (`plugin = "xcassets"` / `"ios-xcassets"`)
+// ---------------------------------------------------------------------------
+
+pub fn render_xcassets(resolved: Map<str, ResolvedToken>, target: TargetConfig) -> Vec<GeneratedFile> {
+    let files: Vec<GeneratedFile> = []
+    let root_contents = "{\n  \"info\": {\n    \"author\": \"kento\",\n    \"version\": 1\n  }\n}\n"
+    files.push(GeneratedFile {
+        path: std.path.join(target.output, "Contents.json"),
+        contents: root_contents,
+    })
+
+    let keys = resolved.keys_view()
+    for path in keys {
+        let .Some(tok) = resolved.get_view(path) else { continue }
+        let .Some(.Color { v: c }) = tok.typed else { continue }
+        let set_name = transform_token_path(path, target).replace(".", "-")
+        let cs = if c.color_space == .DisplayP3 { "display-p3" } else { "srgb" }
+        let rgb: (f64, f64, f64) = if c.color_space == .DisplayP3 {
+            (c.c0.as_f64_or_zero(), c.c1.as_f64_or_zero(), c.c2.as_f64_or_zero())
+        } else {
+            try { c.to_srgb_gamut_mapped()? } catch { ColorError { .. } => (0.0, 0.0, 0.0) }
+        }
+        let body = "{\n  \"colors\": [\n    {\n      \"color\": {\n        \"color-space\": \"$cs\",\n        \"components\": {\n          \"alpha\": \"${fmt_f64(c.alpha)}\",\n          \"blue\": \"${fmt_f64(rgb.2)}\",\n          \"green\": \"${fmt_f64(rgb.1)}\",\n          \"red\": \"${fmt_f64(rgb.0)}\"\n        }\n      },\n      \"idiom\": \"universal\"\n    }\n  ],\n  \"info\": {\n    \"author\": \"kento\",\n    \"version\": 1\n  }\n}\n"
+        let rel = std.path.join(target.output, "$set_name.colorset/Contents.json")
+        files.push(GeneratedFile { path: rel, contents: body })
+    }
+    files
+}
+
+// ---------------------------------------------------------------------------
+// 16. Kotlin / Jetpack Compose (`plugin = "kotlin"` / `"compose"` / `"android"`)
+// ---------------------------------------------------------------------------
+
+fn kotlin_color(c: ColorValue) -> str {
+    "Color(0x${color_to_argb_hex(c)})"
+}
+
+fn kotlin_type_and_expr(tok: ResolvedToken, rem_base: f64) -> (str, str) {
+    let .Some(typed) = tok.typed else {
+        return ("String", json_quote(format_css_value(tok)))
+    }
+    match typed {
+        .Color { v } => ("Color", kotlin_color(v)),
+        .Dimension { v } => ("Dp", "${fmt_f64(dimension_to_dp(v, rem_base))}.dp"),
+        .Duration { v } => ("Long", "${duration_to_ms(v).round().to_i64()}L"),
+        .FontFamily { v } => ("String", json_quote(primary_font_name(v))),
+        .FontWeight { v } => ("FontWeight", "FontWeight(${std.text.show(v)})"),
+        .CubicBezier { x1, y1, x2, y2 } => ("List<Float>", "listOf(${fmt_f64(x1)}f, ${fmt_f64(y1)}f, ${fmt_f64(x2)}f, ${fmt_f64(y2)}f)"),
+        .Number { v } => ("Double", fmt_float_dot(v)),
+        .StrokeStyle { v } => ("String", json_quote(match v { .Keyword { kind } => kind.as_str(), .Object { .. } => "dashed" })),
+        .Border { v } => ("KentoBorder", "KentoBorder(color = ${kotlin_color(v.color)}, width = ${fmt_f64(dimension_to_dp(v.width, rem_base))}.dp)"),
+        .Transition { v } => ("Long", "${duration_to_ms(v.duration).round().to_i64()}L"),
+        .Shadow { layers } => {
+            if layers.is_empty() {
+                ("KentoShadow", "KentoShadow(color = Color.Transparent, offsetX = 0.dp, offsetY = 0.dp, blur = 0.dp)")
+            } else {
+                let l = layers[0]
+                ("KentoShadow", "KentoShadow(color = ${kotlin_color(l.color)}, offsetX = ${fmt_f64(dimension_to_dp(l.offset_x, rem_base))}.dp, offsetY = ${fmt_f64(dimension_to_dp(l.offset_y, rem_base))}.dp, blur = ${fmt_f64(dimension_to_dp(l.blur, rem_base))}.dp)")
+            }
+        },
+        .Gradient { stops } => {
+            let cols: Vec<str> = []
+            for s in stops { cols.push(kotlin_color(s.color)) }
+            ("List<Color>", "listOf(${std.text.join(cols, ", ")})")
+        },
+        .Typography { v } => {
+            let fs = dimension_to_dp(v.font_size, rem_base)
+            ("KentoTypography", "KentoTypography(fontFamily = ${json_quote(primary_font_name(v.font_family))}, fontSize = ${fmt_f64(fs)}.sp, fontWeight = FontWeight(${std.text.show(v.font_weight)}), letterSpacing = ${fmt_f64(dimension_to_dp(v.letter_spacing, rem_base))}.sp, lineHeight = ${fmt_f64(fs * v.line_height)}.sp)")
+        },
+    }
+}
+
+pub fn render_kotlin(resolved: Map<str, ResolvedToken>, target: TargetConfig) -> str {
+    let out = std.bytes.Bytes.with_capacity(resolved.len() * 88 + 600)
+    out.push_str("// Generated by Kento — do not edit manually\npackage com.kento.tokens\n\nimport androidx.compose.ui.graphics.Color\nimport androidx.compose.ui.text.font.FontWeight\nimport androidx.compose.ui.unit.Dp\nimport androidx.compose.ui.unit.TextUnit\nimport androidx.compose.ui.unit.dp\nimport androidx.compose.ui.unit.sp\n\ndata class KentoBorder(val color: Color, val width: Dp)\ndata class KentoShadow(val color: Color, val offsetX: Dp, val offsetY: Dp, val blur: Dp)\ndata class KentoTypography(\n  val fontFamily: String,\n  val fontSize: TextUnit,\n  val fontWeight: FontWeight,\n  val letterSpacing: TextUnit,\n  val lineHeight: TextUnit,\n)\n\nobject KentoTokens {\n")
+    let keys = resolved.keys_view()
+    for path in keys {
+        let .Some(tok) = resolved.get_view(path) else { continue }
+        let tok_own = tok.to_owned()
+        let ident = to_camel_ident(transform_token_path(path, target))
+        let pair = if target.roles && tok_own.typed is .Some(.Dimension { v }) {
+            let role = classify_token_role(tok_own, resolved).0
+            let dp = fmt_f64(dimension_to_dp(v, target.rem_base))
+            if role.is_text_measure() {
+                ("TextUnit", "$dp.sp")
+            } else {
+                ("Dp", "$dp.dp")
+            }
+        } else {
+            kotlin_type_and_expr(tok_own, target.rem_base)
+        }
+        out.push_str("  val ")
+        out.push_str(ident)
+        out.push_str(": ")
+        out.push_str(pair.0)
+        out.push_str(" = ")
+        out.push_str(pair.1)
+        out.push_byte('\n')
+    }
+    out.push_str("}\n")
+    out.to_str() ?? ""
+}
+
+// ---------------------------------------------------------------------------
+// 17. Android XML (`plugin = "android-xml"` / `"android_xml"` / `"xml"`)
+// ---------------------------------------------------------------------------
+
+pub fn render_android_xml(resolved: Map<str, ResolvedToken>, target: TargetConfig) -> str {
+    let out = std.bytes.Bytes.with_capacity(resolved.len() * 72 + 128)
+    out.push_str("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<!-- Generated by Kento — do not edit manually -->\n<resources>\n")
+    let keys = resolved.keys_view()
+    for path in keys {
+        let .Some(tok) = resolved.get_view(path) else { continue }
+        let .Some(typed) = tok.typed else { continue }
+        let name = to_snake_ident(transform_token_path(path, target))
+        match typed {
+            .Color { v } => {
+                out.push_str("  <color name=\"")
+                out.push_str(name)
+                out.push_str("\">#")
+                out.push_str(color_to_argb_hex(v))
+                out.push_str("</color>\n")
+            },
+            .Dimension { v } => {
+                let is_text = if target.roles {
+                    classify_token_role(tok.to_owned(), resolved).0.is_text_measure()
+                } else {
+                    let lower = ascii_lower(path)
+                    lower.contains("font") && (lower.contains("size") || lower.contains("line") || lower.contains("letter"))
+                }
+                let unit = if is_text { "sp" } else { "dp" }
+                out.push_str("  <dimen name=\"")
+                out.push_str(name)
+                out.push_str("\">")
+                out.push_str(fmt_f64(dimension_to_dp(v, target.rem_base)))
+                out.push_str(unit)
+                out.push_str("</dimen>\n")
+            },
+            .Duration { v } => {
+                out.push_str("  <integer name=\"")
+                out.push_str(name)
+                out.push_str("\">")
+                out.push_i64(duration_to_ms(v).round().to_i64())
+                out.push_str("</integer>\n")
+            },
+            .FontWeight { v } => {
+                out.push_str("  <integer name=\"")
+                out.push_str(name)
+                out.push_str("\">")
+                out.push_str(std.text.show(v))
+                out.push_str("</integer>\n")
+            },
+            .FontFamily { v } => {
+                out.push_str("  <string name=\"")
+                out.push_str(name)
+                out.push_str("\">")
+                out.push_str(xml_escape(primary_font_name(v)))
+                out.push_str("</string>\n")
+            },
+            .Number { v } => {
+                out.push_str("  <item name=\"")
+                out.push_str(name)
+                out.push_str("\" format=\"float\" type=\"dimen\">")
+                out.push_str(fmt_f64(v))
+                out.push_str("</item>\n")
+            },
+            _ => (),
+        }
+    }
+    out.push_str("</resources>\n")
+    out.to_str() ?? ""
+}

@@ -1,0 +1,728 @@
+namespace kento_cli
+
+fn write_output_file(path: str, contents: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let parent = try { std.path.parent(path)? } catch { NotFound => "." }
+    if !parent.is_empty() && parent != "." {
+        std.sys.Fs.make_dir_all(parent)?
+    }
+    let fd = std.sys.Fs.open(path, .Truncate)?
+    let bytes = std.bytes.Bytes.with_capacity(contents.len())
+    bytes.push_str(contents)
+    let res = try std.sys.Fs.write_all(fd, bytes.view_of())
+    std.sys.Fs.close(move fd)?
+    if res is .Err(e) {
+        fail e
+    }
+}
+
+pub fn init_project(dir: str, project_name: str) -> Result<str, str> needs { std.sys.Fs } {
+    let manifest_path = std.path.join(dir, "kento.toml")
+    let exists = try { std.sys.Fs.exists(manifest_path)? } catch { std.sys.IoError { .. } => false }
+    if exists {
+        return .Err("'$manifest_path' already exists")
+    }
+    let tokens_rel = "tokens/base.tokens.json"
+    let tokens_path = std.path.join(dir, tokens_rel)
+
+    let toml_text = """
+[project]
+name = "$project_name"
+sources = ["$tokens_rel"]
+
+[validation]
+strict = true
+
+[validation.rules]
+naming_case = "kebab-case"
+
+[targets.css]
+plugin = "css"
+output = "dist/css/tokens.css"
+preserve_references = true
+
+[targets.typescript]
+plugin = "typescript"
+output = "dist/typescript/tokens.ts"
+
+[targets.json]
+plugin = "json"
+output = "dist/json/tokens.resolved.json"
+
+[tests]
+no_deprecated_refs = true
+
+[[tests.contrast]]
+name = "body text on surface"
+foreground = "color.semantic.text"
+background = "color.semantic.surface"
+min_ratio = 4.5
+"""
+    let starter_tokens = """
+{
+  "color": {
+    "$$type": "color",
+    "brand": {
+      "primary": {
+        "$$value": { "colorSpace": "srgb", "components": [0.145, 0.388, 0.922], "alpha": 1, "hex": "#2563eb" },
+        "$$description": "Primary brand accent color"
+      }
+    },
+    "neutral": {
+      "900": {
+        "$$value": { "colorSpace": "srgb", "components": [0.067, 0.094, 0.153], "alpha": 1, "hex": "#111827" }
+      },
+      "0": {
+        "$$value": { "colorSpace": "srgb", "components": [1, 1, 1], "alpha": 1, "hex": "#ffffff" }
+      }
+    },
+    "semantic": {
+      "text": { "$$value": "{color.neutral.900}" },
+      "surface": { "$$value": "{color.neutral.0}" },
+      "action": { "$$value": "{color.brand.primary}" }
+    }
+  },
+  "spacing": {
+    "$$type": "dimension",
+    "sm": { "$$value": { "value": 8, "unit": "px" } },
+    "md": { "$$value": { "value": 16, "unit": "px" } },
+    "lg": { "$$value": { "value": 24, "unit": "px" } }
+  },
+  "radius": {
+    "$$type": "dimension",
+    "md": { "$$value": { "value": 8, "unit": "px" } }
+  }
+}
+"""
+    try {
+        write_output_file(manifest_path, toml_text)?
+        write_output_file(tokens_path, starter_tokens)?
+    } catch {
+        std.sys.IoError { .. } => return .Err("failed to write starter project files in '$dir'"),
+    }
+    .Ok("initialized Kento project '$project_name' ($manifest_path, $tokens_path)")
+}
+
+fn format_diagnostic(d: kento.Diagnostic) -> str {
+    let tag = if d.severity == .Error { "error" } else { "warning" }
+    let loc = match (d.source, d.span) {
+        (.Some(src), .Some(sp)) => "$src:${std.text.show(sp.line)}:${std.text.show(sp.col)}: ",
+        (.Some(src), .None) => "$src: ",
+        (.None, .Some(sp)) => "line ${std.text.show(sp.line)}:${std.text.show(sp.col)}: ",
+        (.None, .None) => "",
+    }
+    "$loc$tag[${d.code}]: ${d.message}"
+}
+
+pub fn generate_target_files(
+    cfg: kento.Config,
+    base_dir: str,
+    check: kento.CheckOutput,
+    target: kento.TargetConfig,
+) -> Result<Vec<kento.GeneratedFile>, str> needs { std.sys.Fs } {
+    if target.contexts && cfg.project.resolver is .Some(rel) {
+        let ir = kento.build_multi_axis_ir(std.path.join(base_dir, rel), cfg.strict)?
+        return kento.render_multi_context_target(target.plugin, ir, target)
+    }
+    if target.plugin == "docs" || target.plugin == "html" || target.plugin == "html-docs" {
+        let filtered = kento.filter_resolved(check.resolved, target)
+        let html = kento.render_web_studio_html(cfg.project.name, check.graph, filtered, target, false)
+        let files: Vec<kento.GeneratedFile> = [kento.GeneratedFile { path: target.output.clone(), contents: html }]
+        return .Ok(files)
+    }
+    kento.compile_single_target(target.plugin, check.graph, check.resolved, target)
+}
+
+pub fn build_project(
+    cfg: kento.Config,
+    base_dir: str,
+    ctx_overrides: Map<str, str>,
+    check_only: bool,
+) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let check = kento.check_project(cfg, base_dir, ctx_overrides)
+    if check.error_count() > 0 {
+        for d in check.diagnostics {
+            if d.severity == .Error {
+                std.sys.Stdio.eprintln(format_diagnostic(d))
+            }
+        }
+        return 1
+    }
+    // EmitLedger collision check across all targets BEFORE writing any files.
+    let all_collisions: Vec<kento.Collision> = []
+    for target in cfg.targets {
+        let cols = kento.check_target_collisions(target, check.resolved)
+        for c in move cols { all_collisions.push(move c) }
+    }
+    if !all_collisions.is_empty() {
+        std.sys.Stdio.eprintln("error: output identifier collision(s) detected; no files were written:")
+        std.sys.Stdio.eprintln(kento.format_collisions(all_collisions.view_of()))
+        return 1
+    }
+    let drift_count: u64 = 0
+    let checked_count: u64 = 0
+    for target in cfg.targets {
+        let gen = generate_target_files(cfg, base_dir, check, target)
+        let .Ok(files) = gen else {
+            if gen is .Err(msg) { std.sys.Stdio.eprintln("error: $msg") }
+            return 1
+        }
+        for f in files {
+            let out_path = std.path.join(base_dir, f.path)
+            if check_only {
+                checked_count += 1
+                let disk: Option<str> = try { Option<str>.Some(std.sys.Fs.read_text(out_path)?) } catch {
+                    std.sys.IoError { .. } => .None,
+                    std.Malformed { .. } => .None,
+                }
+                match disk {
+                    .None => {
+                        drift_count += 1
+                        std.sys.Stdio.eprintln("MISSING $out_path")
+                    },
+                    .Some(existing) => {
+                        if existing != f.contents {
+                            drift_count += 1
+                            std.sys.Stdio.eprintln("DRIFT $out_path")
+                        }
+                    },
+                }
+            } else {
+                try {
+                    write_output_file(out_path, f.contents)?
+                } catch {
+                    std.sys.IoError { .. } => {
+                        std.sys.Stdio.eprintln("error: failed to write '$out_path'")
+                        return 1
+                    },
+                }
+            }
+        }
+    }
+    if check_only {
+        if drift_count > 0 {
+            std.sys.Stdio.eprintln("build --check failed: ${std.text.show(drift_count)}/${std.text.show(checked_count)} files out of date")
+            return 1
+        }
+        let _ = try {
+            std.sys.Stdio.write_out("build --check passed: ${std.text.show(checked_count)} files up to date\n")?
+        } catch { std.sys.IoError { .. } => () }
+    }
+    0
+}
+
+fn write_or_stdout(out_path: Option<str>, contents: str) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    if out_path is .Some(p) {
+        try {
+            write_output_file(p, contents)?
+        } catch {
+            std.sys.IoError { .. } => {
+                std.sys.Stdio.eprintln("error: failed to write '$p'")
+                return 1
+            },
+        }
+        return 0
+    }
+    let _ = try { std.sys.Stdio.write_out(contents)? } catch { std.sys.IoError { .. } => () }
+    0
+}
+
+fn effective_lint_rules(cfg: kento.Config) -> kento.LintRules {
+    let r = cfg.lint_rules
+    let any_configured = r.naming_case.is_some()
+        || !r.require_description.is_empty()
+        || !r.no_raw_values_in.is_empty()
+        || !r.allowed_color_spaces.is_empty()
+        || r.max_alias_depth.is_some()
+    if any_configured {
+        r.clone()
+    } else {
+        kento.LintRules { naming_case: .Some("kebab-case") }
+    }
+}
+
+fn print_usage() needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("usage: kento <init|check|resolve|build|test|docs|serve|export|import|inspect|diff|lint|fix|format|audit|watch|lsp|mcp|tui> [options]")
+}
+
+fn run_cli() -> u8 needs {
+    std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock, std.sys.Net, std.sys.Poll,
+    terminal.HostSys, terminal.TermWakeCtlSys, std.os.Libc, std.os.ExitCleanup
+} {
+    let args = std.os.args()
+    if args.is_empty() {
+        print_usage()
+        return 2
+    }
+    let cmd = args[0]
+    let manifest_opt: Option<str> = .None
+    let ctx_overrides: Map<str, str> = Map.new()
+    let pos_args: Vec<str> = []
+    let fail_on_breaking = false
+    let check_only = false
+    let snapshot_mode = false
+    let current_ver: Option<str> = .None
+    let out_path: Option<str> = .None
+    let root_key: Option<str> = .None
+    let init_name = "design-system"
+    let format_mode = "text"
+    let port: u16 = 4321
+
+    let i: u64 = 1
+    while i < args.len() {
+        let a = args[i]
+        if (a == "--manifest" || a == "-m") && i + 1 < args.len() {
+            manifest_opt = .Some(args[i + 1].clone())
+            i += 2
+        } else if (a == "--context" || a == "-c") && i + 1 < args.len() {
+            let pair = args[i + 1]
+            let eq = try { pair.find("=")? } catch { NotFound => pair.len() }
+            if eq < pair.len() {
+                let kv: view str = pair[0..eq]
+                let vv: view str = pair[eq + 1..pair.len()]
+                ctx_overrides.insert(kv.to_owned(), vv.to_owned())
+            }
+            i += 2
+        } else if (a == "--port" || a == "-p") && i + 1 < args.len() {
+            let parsed_p = try { std.num.parse_u64(args[i + 1])? } catch {
+                std.Malformed { .. } => 4321,
+                std.Overflow { .. } => 4321,
+            }
+            if parsed_p > 0 && parsed_p <= 65535 { port = parsed_p.to_u16() }
+            i += 2
+        } else if (a == "--out" || a == "-o" || a == "--output") && i + 1 < args.len() {
+            out_path = .Some(args[i + 1].clone())
+            i += 2
+        } else if a == "--root-key" && i + 1 < args.len() {
+            root_key = .Some(args[i + 1].clone())
+            i += 2
+        } else if a == "--name" && i + 1 < args.len() {
+            init_name = args[i + 1].clone()
+            i += 2
+        } else if (a == "--format" || a == "-f") && i + 1 < args.len() {
+            format_mode = args[i + 1].clone()
+            i += 2
+        } else if a == "--check" {
+            check_only = true
+            i += 1
+        } else if a == "--snapshot" {
+            snapshot_mode = true
+            i += 1
+        } else if a == "--fail-on-breaking" {
+            fail_on_breaking = true
+            i += 1
+        } else if a == "--version" && i + 1 < args.len() {
+            current_ver = .Some(args[i + 1].clone())
+            i += 2
+        } else if a == "--help" || a == "-h" {
+            print_usage()
+            return 0
+        } else {
+            pos_args.push(a.clone())
+            i += 1
+        }
+    }
+
+    if cmd == "init" {
+        let dir = if !pos_args.is_empty() { pos_args[0].clone() } else { "." }
+        return match init_project(dir, init_name) {
+            .Ok(msg) => {
+                let _ = try { std.sys.Stdio.write_out("$msg\n")? } catch { std.sys.IoError { .. } => () }
+                0
+            },
+            .Err(e) => { std.sys.Stdio.eprintln("error: $e"); 1 },
+        }
+    }
+
+    if cmd == "fix" && !pos_args.is_empty() {
+        let raw = try { std.sys.Fs.read_text(pos_args[0])? } catch {
+            std.sys.IoError { .. } => { std.sys.Stdio.eprintln("error: failed to read '${pos_args[0]}'"); return 1 },
+            std.Malformed { .. } => { std.sys.Stdio.eprintln("error: invalid UTF-8"); return 1 },
+        }
+        match kento.fix_dtcg_str(raw) {
+            .Ok(pair) => return write_or_stdout(out_path, pair.0),
+            .Err(e) => { std.sys.Stdio.eprintln("error: $e"); return 1 },
+        }
+    }
+
+    if cmd == "format" && !pos_args.is_empty() {
+        let raw = try { std.sys.Fs.read_text(pos_args[0])? } catch {
+            std.sys.IoError { .. } => { std.sys.Stdio.eprintln("error: failed to read '${pos_args[0]}'"); return 1 },
+            std.Malformed { .. } => { std.sys.Stdio.eprintln("error: invalid UTF-8"); return 1 },
+        }
+        match kento.format_dtcg_str(raw) {
+            .Ok(fmt) => return write_or_stdout(out_path, fmt),
+            .Err(e) => { std.sys.Stdio.eprintln("error: $e"); return 1 },
+        }
+    }
+
+    if cmd == "import" && pos_args.len() >= 2 {
+        let fmt_kind = pos_args[0]
+        let src_path = pos_args[1]
+        let raw = try { std.sys.Fs.read_text(src_path)? } catch {
+            std.sys.IoError { .. } => { std.sys.Stdio.eprintln("error: failed to read '$src_path'"); return 1 },
+            std.Malformed { .. } => { std.sys.Stdio.eprintln("error: invalid UTF-8"); return 1 },
+        }
+        let imported: Result<str, str> = match fmt_kind {
+            "figma" => kento.import_figma_variables(raw),
+            "tokens-studio" => kento.import_tokens_studio_with_root_key(raw, root_key),
+            "css" => kento.import_css_variables(raw),
+            "style-dictionary" => kento.import_style_dictionary(raw),
+            _ => .Err("unknown import format '$fmt_kind'"),
+        }
+        match imported {
+            .Ok(out_json) => return write_or_stdout(out_path, out_json),
+            .Err(e) => { std.sys.Stdio.eprintln("error: $e"); return 1 },
+        }
+    }
+
+    if cmd == "diff" && pos_args.len() >= 2 {
+        let base_spec = pos_args[0]
+        let head_path = pos_args[1]
+        let base_raw = ""
+        let colon_pos = try { base_spec.find(":")? } catch { NotFound => base_spec.len() }
+        if colon_pos < base_spec.len() && !base_spec.starts_with("/") {
+            let rev_v: view str = base_spec[0..colon_pos]
+            let rel_v: view str = base_spec[colon_pos + 1..base_spec.len()]
+            match read_git_file_at_rev(".", rev_v.to_owned(), rel_v.to_owned()) {
+                .Ok(s) => base_raw = s,
+                .Err(e) => { std.sys.Stdio.eprintln("error: $e"); return 1 },
+            }
+        } else {
+            base_raw = try { std.sys.Fs.read_text(base_spec)? } catch {
+                std.sys.IoError { .. } => { std.sys.Stdio.eprintln("error: failed to read '$base_spec'"); return 1 },
+                std.Malformed { .. } => { std.sys.Stdio.eprintln("error: invalid UTF-8"); return 1 },
+            }
+        }
+        let head_raw = try { std.sys.Fs.read_text(head_path)? } catch {
+            std.sys.IoError { .. } => { std.sys.Stdio.eprintln("error: failed to read '$head_path'"); return 1 },
+            std.Malformed { .. } => { std.sys.Stdio.eprintln("error: invalid UTF-8"); return 1 },
+        }
+        let r_base = kento.resolve_graph(kento.parse_str(base_raw, .None).graph, false)
+        let r_head = kento.resolve_graph(kento.parse_str(head_raw, .None).graph, false)
+        let diff = kento.diff_snapshots(r_base.tokens, r_head.tokens)
+        let md = kento.render_diff_markdown(diff, current_ver)
+        let _ = write_or_stdout(out_path, md)
+        if fail_on_breaking && diff.breaking_count > 0 { return 1 }
+        return 0
+    }
+
+    if cmd == "serve" {
+        return run_serve(manifest_opt, ctx_overrides, port)
+    }
+
+    let loaded = try { kento.Config.load_or_discover(manifest_opt)? } catch {
+        kento.ConfigError { message } => {
+            std.sys.Stdio.eprintln("error: $message")
+            return 1
+        },
+    }
+    let cfg = loaded.0
+    let base_dir = loaded.1
+
+    match cmd {
+        "check" => {
+            let out = kento.check_project(cfg, base_dir, ctx_overrides)
+            let errs = out.error_count()
+            let warns = out.warning_count()
+            if format_mode == "json" {
+                let js = kento.render_diagnostics_json(out.diagnostics.view_of(), out.resolved.len())
+                let _ = write_or_stdout(out_path, js)
+            } else {
+                for d in out.diagnostics {
+                    std.sys.Stdio.eprintln(format_diagnostic(d))
+                }
+                let _ = try {
+                    std.sys.Stdio.write_out("checked ${std.text.show(out.resolved.len())} tokens ($errs errors, $warns warnings)\n")?
+                } catch { std.sys.IoError { .. } => () }
+            }
+            if errs > 0 { 1 } else { 0 }
+        },
+        "resolve" => {
+            let out = kento.check_project(cfg, base_dir, ctx_overrides)
+            if out.error_count() > 0 {
+                for d in out.diagnostics {
+                    if d.severity == .Error {
+                        std.sys.Stdio.eprintln("error[${d.code}]: ${d.message}")
+                    }
+                }
+                return 1
+            }
+            write_or_stdout(out_path, kento.render_json(out.resolved))
+        },
+        "build" => build_project(cfg, base_dir, ctx_overrides, check_only),
+        "test" => {
+            let out = kento.check_project(cfg, base_dir, ctx_overrides)
+            if out.error_count() > 0 {
+                for d in out.diagnostics {
+                    if d.severity == .Error {
+                        std.sys.Stdio.eprintln("error[${d.code}]: ${d.message}")
+                    }
+                }
+                return 1
+            }
+            let results = kento.evaluate_tests(out.resolved, cfg.tests)
+            let failed: u64 = 0
+            for r in results { if !r.passed { failed += 1 } }
+            if format_mode == "json" {
+                let _ = write_or_stdout(out_path, kento.render_test_json(results.view_of()))
+            } else if format_mode == "markdown" || format_mode == "md" {
+                let _ = write_or_stdout(out_path, kento.render_test_markdown(results.view_of()))
+            } else {
+                for r in results {
+                    let badge = if r.passed { "PASS" } else { "FAIL" }
+                    let _ = try {
+                        std.sys.Stdio.write_out("[$badge] ${r.name}: ${r.detail}\n")?
+                    } catch { std.sys.IoError { .. } => () }
+                }
+                let passed = results.len() - failed
+                let _ = try {
+                    std.sys.Stdio.write_out("tests: ${std.text.show(passed)}/${std.text.show(results.len())} passed\n")?
+                } catch { std.sys.IoError { .. } => () }
+            }
+            if failed > 0 { 1 } else { 0 }
+        },
+        "docs" => {
+            let out = kento.check_project(cfg, base_dir, ctx_overrides)
+            if out.error_count() > 0 {
+                for d in out.diagnostics {
+                    if d.severity == .Error {
+                        std.sys.Stdio.eprintln("error[${d.code}]: ${d.message}")
+                    }
+                }
+                return 1
+            }
+            let default_target = kento.TargetConfig {
+                name: "docs",
+                plugin: "docs",
+                output: "dist/docs/index.html",
+                preserve_references: true,
+            }
+            let html = kento.render_web_studio_html(cfg.project.name, out.graph, out.resolved, default_target, false)
+            let dest = match out_path {
+                .Some(p) => p,
+                .None => std.path.join(base_dir, "dist/docs/index.html"),
+            }
+            let rc = write_or_stdout(.Some(dest.clone()), html)
+            if rc == 0 {
+                let _ = try {
+                    std.sys.Stdio.write_out("wrote static Web Studio to $dest (${std.text.show(out.resolved.len())} tokens)\n")?
+                } catch { std.sys.IoError { .. } => () }
+            }
+            rc
+        },
+        "export" => {
+            if pos_args.is_empty() {
+                std.sys.Stdio.eprintln("usage: kento export <figma|tokens-studio> [-o <path>]")
+                return 2
+            }
+            let fmt_kind = pos_args[0]
+            let out = kento.check_project(cfg, base_dir, ctx_overrides)
+            if out.error_count() > 0 {
+                for d in out.diagnostics {
+                    if d.severity == .Error {
+                        std.sys.Stdio.eprintln("error[${d.code}]: ${d.message}")
+                    }
+                }
+                return 1
+            }
+            let tcfg = kento.TargetConfig {
+                name: fmt_kind.clone(),
+                plugin: fmt_kind.clone(),
+                output: "export.json",
+                preserve_references: true,
+                root_key: root_key.clone(),
+            }
+            let exported: Result<str, str> = match fmt_kind {
+                "figma" => .Ok(kento.render_figma(out.graph, out.resolved, tcfg)),
+                "figma-variables" => .Ok(kento.render_figma(out.graph, out.resolved, tcfg)),
+                "tokens-studio" => .Ok(kento.render_tokens_studio(out.graph, out.resolved, tcfg)),
+                "dtcg-bundle" => .Ok(kento.render_dtcg_bundle(out.graph, out.resolved, tcfg)),
+                _ => .Err("unknown export format '$fmt_kind' (expected 'figma', 'tokens-studio', or 'dtcg-bundle')"),
+            }
+            match exported {
+                .Ok(payload) => write_or_stdout(out_path, payload),
+                .Err(e) => { std.sys.Stdio.eprintln("error: $e"); 1 },
+            }
+        },
+        "watch" => run_watch_loop(manifest_opt, base_dir, ctx_overrides, 0),
+        "lint" => {
+            let out = kento.check_project(cfg, base_dir, ctx_overrides)
+            let rules = effective_lint_rules(cfg)
+            let diags = kento.run_lints(out.graph, out.resolved, rules)
+            if format_mode == "json" {
+                let _ = write_or_stdout(out_path, kento.render_diagnostics_json(diags.view_of(), out.resolved.len()))
+            } else {
+                for d in diags { std.sys.Stdio.eprintln("warning[${d.code}]: ${d.message}") }
+                let _ = try { std.sys.Stdio.write_out("lint complete: ${std.text.show(diags.len())} findings\n")? } catch { std.sys.IoError { .. } => () }
+            }
+            0
+        },
+        "audit" => {
+            let scan_dir = if !pos_args.is_empty() { pos_args[0].clone() } else { base_dir.clone() }
+            let out = kento.check_project(cfg, base_dir, ctx_overrides)
+            let findings = audit_directory(scan_dir, out.resolved)
+            if format_mode == "sarif" {
+                return write_or_stdout(out_path, render_audit_sarif(findings.view_of()))
+            }
+            if format_mode == "json" {
+                return write_or_stdout(out_path, render_audit_json(findings.view_of()))
+            }
+            if format_mode == "markdown" || format_mode == "md" {
+                return write_or_stdout(out_path, render_audit_markdown(findings.view_of()))
+            }
+            for f in findings {
+                let sug = match f.suggestion { .Some(s) => " -> use {$s}", .None => "" }
+                let _ = try { std.sys.Stdio.write_out("${f.file}:${std.text.show(f.line)}: hardcoded ${f.raw_value}$sug\n")? } catch { std.sys.IoError { .. } => () }
+            }
+            let _ = try { std.sys.Stdio.write_out("audit complete: ${std.text.show(findings.len())} hardcoded color findings\n")? } catch { std.sys.IoError { .. } => () }
+            0
+        },
+        "inspect" => {
+            let inspect_target = if !pos_args.is_empty() { pos_args[0].clone() } else { "" }
+            let out = kento.check_project(cfg, base_dir, ctx_overrides)
+            if out.resolved.get_view(inspect_target) is .Some(tok) {
+                let css = kento.format_css_value(tok)
+                let _ = try { std.sys.Stdio.write_out("${tok.path} = $css\n")? } catch { std.sys.IoError { .. } => () }
+                0
+            } else {
+                std.sys.Stdio.eprintln("token '$inspect_target' not found")
+                1
+            }
+        },
+        "lsp" => {
+            let out = kento.check_project(cfg, base_dir, ctx_overrides)
+            run_lsp_stdio(out.resolved)
+        },
+        "mcp" => {
+            let out = kento.check_project(cfg, base_dir, ctx_overrides)
+            run_mcp_stdio(cfg.project.name, out.resolved)
+        },
+        "tui" => {
+            let out = kento.check_project(cfg, base_dir, ctx_overrides)
+            let st = kento.build_tui_state(cfg.project.name, out.resolved)
+            if snapshot_mode {
+                let _ = try { std.sys.Stdio.write_out(render_tui_snapshot(st))? } catch { std.sys.IoError { .. } => () }
+                0
+            } else {
+                run_tui_interactive(mut st)
+            }
+        },
+        _ => {
+            std.sys.Stdio.eprintln("unknown command '$cmd'")
+            2
+        },
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        provide { std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys } {
+            run_cli()
+        }
+    }
+}
+
+test "all 21 built-in platform targets compile cleanly in MemFs" {
+    provide { std.sys.MemFs } {
+        let tokens_json = """
+{
+  "color": {
+    "$$type": "color",
+    "brand": {
+      "primary": { "$$value": { "colorSpace": "srgb", "components": [0.145, 0.388, 0.922], "alpha": 1, "hex": "#2563eb" } },
+      "accent": { "$$value": { "colorSpace": "display-p3", "components": [0.9, 0.2, 0.1], "alpha": 1 } }
+    },
+    "button": { "$$value": "{color.brand.primary}" }
+  },
+  "spacing": {
+    "$$type": "dimension",
+    "md": { "$$value": { "value": 16, "unit": "px" } }
+  },
+  "radius": {
+    "$$type": "dimension",
+    "sm": { "$$value": { "value": 4, "unit": "px" } }
+  },
+  "font": {
+    "family": { "sans": { "$$type": "fontFamily", "$$value": ["Inter", "sans-serif"] } },
+    "weight": { "bold": { "$$type": "fontWeight", "$$value": "bold" } }
+  },
+  "motion": {
+    "duration": { "fast": { "$$type": "duration", "$$value": { "value": 150, "unit": "ms" } } },
+    "easing": { "standard": { "$$type": "cubicBezier", "$$value": [0.2, 0, 0, 1] } }
+  },
+  "opacity": { "half": { "$$type": "number", "$$value": 0.5 } }
+}
+"""
+        std.sys.write_text("tokens.json", tokens_json)?
+        let plugins = [
+            "css", "tailwind", "tailwind-v3", "scss", "lit", "panda", "unocss", "stylex",
+            "vanilla-extract", "typescript", "json", "dtcg-bundle", "react-native",
+            "flutter", "swift", "xcassets", "kotlin", "android-xml", "figma",
+            "tokens-studio", "docs",
+        ]
+        let targets: Vec<kento.TargetConfig> = []
+        for p in plugins {
+            targets.push(kento.TargetConfig {
+                name: p.clone(),
+                plugin: p.clone(),
+                output: "dist/$p.out",
+                preserve_references: true,
+                gamut_fallbacks: true,
+            })
+        }
+        let cfg = kento.Config {
+            project: kento.ProjectConfig { name: "all21", sources: ["tokens.json"] },
+            targets,
+            strict: true,
+        }
+        let check = kento.check_project(cfg, ".", Map.new())
+        assert check.error_count() == 0
+        assert check.resolved.len() == 10
+        for t in cfg.targets {
+            let gen = generate_target_files(cfg, ".", check, t)
+            assert gen.is_ok()
+            if gen is .Ok(files) {
+                assert !files.is_empty()
+                assert !files[0].contents.is_empty()
+            }
+        }
+    }
+}
+
+test "init, zero-config discovery, tests, build --check drift, and SARIF audit" {
+    provide { std.sys.Host } {
+        provide { std.sys.MemFs } {
+            let init_res = init_project(".", "acme-ds")
+            assert init_res.is_ok()
+            assert init_project(".", "acme-ds").is_err()
+
+            let loaded = kento.Config.load_or_discover(.None)?
+            let cfg = loaded.0
+            assert cfg.project.name == "acme-ds"
+            assert cfg.tests.no_deprecated_refs
+            assert cfg.tests.contrast.len() == 1
+
+            let out = kento.check_project(cfg, ".", Map.new())
+            assert out.error_count() == 0
+            let tres = kento.evaluate_tests(out.resolved, cfg.tests)
+            assert tres.len() == 2
+            assert tres[0].passed
+            assert tres[1].passed
+            assert kento.render_test_json(tres.view_of()).contains("\"ok\":true")
+            assert kento.render_test_markdown(tres.view_of()).contains("PASS")
+
+            assert build_project(cfg, ".", Map.new(), false) == 0
+            assert build_project(cfg, ".", Map.new(), true) == 0
+
+            std.sys.write_text("dist/css/tokens.css", "/* drifted */\n")?
+            assert build_project(cfg, ".", Map.new(), true) == 1
+
+            let sarif = render_audit_sarif([
+                AuditFinding { file: "src/app.css", line: 12, raw_value: "#2563eb", suggestion: .Some("color.brand.primary") },
+            ])
+            assert sarif.contains("\"version\":\"2.1.0\"")
+            assert sarif.contains("KENTO-AUDIT-COLOR")
+            assert sarif.contains("src/app.css")
+        }
+    }
+}

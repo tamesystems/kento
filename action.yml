@@ -30,7 +30,7 @@ inputs:
     required: false
     default: "${{ github.token }}"
   kento-bin:
-    description: "Path to preinstalled kento binary (falls back to `cargo run --release` or `npx @tamesystems/kento`)"
+    description: "Path to preinstalled kento binary (falls back to `kento` on PATH or building with `blood build`)"
     required: false
     default: ""
 
@@ -50,9 +50,9 @@ runs:
           echo "bin=${{ inputs.kento-bin }}" >> "$GITHUB_OUTPUT"
         elif command -v kento >/dev/null 2>&1; then
           echo "bin=$(command -v kento)" >> "$GITHUB_OUTPUT"
-        elif [ -f "${{ github.action_path }}/Cargo.toml" ]; then
-          cargo build --release --manifest-path "${{ github.action_path }}/Cargo.toml" --bin kento
-          echo "bin=${{ github.action_path }}/target/release/kento" >> "$GITHUB_OUTPUT"
+        elif [ -f "${{ github.action_path }}/workspace.blood" ] && command -v blood >/dev/null 2>&1; then
+          (cd "${{ github.action_path }}" && blood pkg fetch && blood build kento_cli.main --release -o ./kento)
+          echo "bin=${{ github.action_path }}/kento" >> "$GITHUB_OUTPUT"
         else
           echo "error: kento binary not found on PATH; install kento or pass kento-bin" >&2
           exit 1

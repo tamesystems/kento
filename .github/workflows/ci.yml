@@ -5,62 +5,71 @@ on:
     branches: [main]
   pull_request:
 
-env:
-  CARGO_TERM_COLOR: always
-
 jobs:
-  check:
-    name: Clippy, Test & Conformance
+  blood:
+    name: Blood Check, Test & Conformance
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy, rustfmt
-          targets: wasm32-unknown-unknown
-
-      - name: Check formatting
-        run: cargo fmt --all -- --check
-
-      - name: Clippy (native + wasm32)
+      - name: Install LLVM 23 & Blood toolchain
         run: |
-          cargo clippy --workspace --all-targets -- -D warnings
-          cargo clippy -p kento-wasm --target wasm32-unknown-unknown -- -D warnings
+          curl -fsSL https://apt.llvm.org/llvm.sh -o /tmp/llvm.sh
+          sudo bash /tmp/llvm.sh 23
+          curl -fsSL https://blood-lang.org/install.sh | sh -s -- --version 0.0.19
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+          echo "BLOOD_WASM_LD=/usr/bin/wasm-ld-23" >> "$GITHUB_ENV"
 
-      - name: Build WebAssembly target
-        run: cargo build -p kento-wasm --target wasm32-unknown-unknown
+      - name: Fetch Blood packages
+        run: blood pkg fetch
 
-      - name: Verify crate packaging metadata
-        run: cargo package --workspace --exclude kento-conformance --no-verify
+      - name: Check Blood workspace
+        run: blood check --all-errors
 
-      - name: Test & Tear properties
-        env:
-          PBT_PROFILE: pr
-        run: cargo test --workspace
+      - name: Run Blood unit & conformance tests
+        run: blood test
 
-  npm:
-    name: WASM Bundle & @tamesystems/kento Tests
+      - name: Build native Kento CLI
+        run: blood build kento_cli.main --release -o ./kento
+
+      - name: Build pure-Blood WASM target (0 host imports)
+        run: blood build kento_wasm --target wasm32 --emit cdylib --opt z -o ./kento_wasm.wasm
+
+  npm-and-apps:
+    name: Pure-Blood WASM Bundle, Figma Plugin & Playground
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: wasm32-unknown-unknown
+      - name: Install LLVM 23 & Blood toolchain
+        run: |
+          curl -fsSL https://apt.llvm.org/llvm.sh -o /tmp/llvm.sh
+          sudo bash /tmp/llvm.sh 23
+          curl -fsSL https://blood-lang.org/install.sh | sh -s -- --version 0.0.19
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+          echo "BLOOD_WASM_LD=/usr/bin/wasm-ld-23" >> "$GITHUB_ENV"
 
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
 
-      - name: Install wasm-bindgen-cli
-        run: cargo install --locked wasm-bindgen-cli --version 0.2.130
+      - name: Fetch Blood packages
+        run: blood pkg fetch
 
-      - name: Build WASM bundle
-        run: npm --prefix packages/kento run build:wasm
+      - name: Build pure-Blood WASM bundle & test @tamesystems/kento
+        run: |
+          npm --prefix packages/kento run build:wasm
+          npm --prefix packages/kento test
 
-      - name: Test @tamesystems/kento & npx kento CLI
-        run: npm --prefix packages/kento test
+      - name: Build & test offline Figma plugin
+        run: |
+          node apps/figma-plugin/scripts/build.mjs
+          node --test apps/figma-plugin/test/*.test.mjs
+
+      - name: Build Playground & 25 standalone catalogs
+        run: |
+          npm --prefix apps/playground install --no-audit --no-fund
+          node apps/playground/scripts/build.mjs
 
       - name: Verify npm tarball contents
         run: cd packages/kento && npm pack --dry-run

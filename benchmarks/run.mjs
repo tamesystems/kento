@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Reproducible head-to-head benchmark comparing:
- *   - Kento native CLI (`./target/release/kento build`)
+ *   - Kento native CLI (`./kento build`)
  *   - Kento WASM (`@tamesystems/kento/node`, in-process)
  *   - Terrazzo CLI (`tz build` with `@terrazzo/plugin-css`)
  *   - Style Dictionary v4 (`style-dictionary build`, `usesDtcg: true`, `css/variables`)
@@ -21,12 +21,12 @@ import * as kentoWasm from "../packages/kento/src/node.mjs";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, "..");
 const tmpDir = path.join(__dirname, ".tmp");
-const kentoBin = path.join(repoRoot, "target/release/kento");
+const kentoBin = path.join(repoRoot, "kento");
 const tzBin = path.join(__dirname, "node_modules/.bin/tz");
 const sdBin = path.join(__dirname, "node_modules/.bin/style-dictionary");
 
 if (!existsSync(kentoBin)) {
-  console.error("Missing release binary. Run `cargo build --release --bin kento` first.");
+  console.error("Missing release binary. Run `blood build kento_cli.main -o ./kento` first.");
   process.exit(1);
 }
 
@@ -297,7 +297,7 @@ function fmt(r) {
 console.log(`Hardware: ${os.cpus()[0]?.model ?? "unknown"} (${os.cpus().length} cores, ${os.platform()}/${os.arch()})`);
 console.log(`Node: ${process.version} | Terrazzo CLI: ${tzPkg.version} | Style Dictionary: ${sdPkg.version}`);
 console.log(`Runs: ${RUNS} measured after ${WARMUP} warmup (median wall-clock, single CSS target)\n`);
-console.log("| Corpus | Tokens | Kento CLI (Rust) | Kento WASM (Node) | Terrazzo CLI | Style Dictionary v4 | Speedup vs Terrazzo | Speedup vs SD |");
+console.log("| Corpus | Tokens | Kento CLI (Blood) | Kento WASM (Node) | Terrazzo CLI | Style Dictionary v4 | Speedup vs Terrazzo | Speedup vs SD |");
 console.log("| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |");
 for (const row of results) {
   const vsTz =
