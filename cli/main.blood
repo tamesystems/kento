@@ -160,15 +160,23 @@ fn normalize_lex_path(p: str) -> str {
     if is_abs { "/$joined" } else if joined.is_empty() { "." } else { joined }
 }
 
+fn has_terminal_dir_syntax(s: str) -> bool {
+    s.is_empty() || s == "." || s == ".." || s.ends_with("/") || s.ends_with("/.") || s.ends_with("/..")
+}
+
 /// Walks path segments left-to-right, resolving existing symlinks BEFORE collapsing `..`,
 /// so `out/link/../t.css` follows `out/link` first and targets the real parent directory.
-/// Fails closed on symlink loops (ELOOP), non-directory segments (ENOTDIR), or unsearchable
+/// Fails closed on terminal directory syntax (`/` or `/.`), symlink loops (ELOOP),
+/// nonexistent paths (ENOENT), non-directory segments (ENOTDIR), or unsearchable
 /// directories (EACCES) traversed via `..`.
 fn resolve_path_with_symlinks(path: str) -> Result<str, str> needs { std.sys.Fs, std.os.Libc } {
     let cur = path.replace("\\", "/")
     let hops: u64 = 0
     while hops < 32 {
         hops += 1
+        if has_terminal_dir_syntax(cur) {
+            return .Err("output path '$path' names a directory; no files were written")
+        }
         let is_abs = cur.starts_with("/")
         let parts = cur.split("/")
         let stack: Vec<str> = []
@@ -182,16 +190,17 @@ fn resolve_path_with_symlinks(path: str) -> Result<str, str> needs { std.sys.Fs,
                     let prev_kind: Option<std.sys.FileKind> = try { Option<std.sys.FileKind>.Some(std.sys.Fs.stat(prev_str)?.kind) } catch {
                         std.sys.IoError { .. } => .None,
                     }
-                    if prev_kind is .Some(pk) {
-                        if pk != .Dir {
-                            return .Err("output path '$path' traverses non-directory '$prev_str'; no files were written")
-                        }
-                        // Verify kernel traversal (+x search) permission on `prev_str` itself:
-                        // `stat(prev_str)` succeeds on a `0600` dir, whereas `stat(prev_str/..)` enforces EACCES!
-                        if os_inode_id(prev_str) is .Some(_) {
-                            if os_inode_id("$prev_str/..") is .None {
-                                return .Err("output path '$path' cannot traverse '$prev_str' (permission denied); no files were written")
-                            }
+                    let .Some(pk) = prev_kind else {
+                        return .Err("output path '$path' traverses nonexistent path '$prev_str'; no files were written")
+                    }
+                    if pk != .Dir {
+                        return .Err("output path '$path' traverses non-directory '$prev_str'; no files were written")
+                    }
+                    // Verify kernel traversal (+x search) permission on `prev_str` itself:
+                    // `stat(prev_str)` succeeds on a `0600` dir, whereas `stat(prev_str/..)` enforces EACCES!
+                    if os_inode_id(prev_str) is .Some(_) {
+                        if os_inode_id("$prev_str/..") is .None {
+                            return .Err("output path '$path' cannot traverse '$prev_str' (permission denied); no files were written")
                         }
                     }
                     let _ = try { stack.pop()? } catch { NotFound => "" }
@@ -209,6 +218,13 @@ fn resolve_path_with_symlinks(path: str) -> Result<str, str> needs { std.sys.Fs,
                 std.sys.IoError { .. } => .None,
             }
             if link_opt is .Some(target) {
+                let rest: Vec<str> = []
+                for j in (i + 1)..parts.len() {
+                    if !parts[j].is_empty() { rest.push(parts[j].clone()) }
+                }
+                if rest.is_empty() && has_terminal_dir_syntax(target) {
+                    return .Err("output path '$path' resolves to directory symlink target '$target'; no files were written")
+                }
                 let resolved_head = if target.starts_with("/") {
                     target
                 } else {
@@ -218,10 +234,6 @@ fn resolve_path_with_symlinks(path: str) -> Result<str, str> needs { std.sys.Fs,
                         if stack.is_empty() { "." } else { std.text.join(stack, "/") }
                     }
                     std.path.join(parent, target)
-                }
-                let rest: Vec<str> = []
-                for j in (i + 1)..parts.len() {
-                    if !parts[j].is_empty() { rest.push(parts[j].clone()) }
                 }
                 cur = if rest.is_empty() { resolved_head } else { "$resolved_head/${std.text.join(rest, "/")}" }
                 restarted = true

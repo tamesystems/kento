@@ -9,6 +9,7 @@ import {
   openSync,
   readdirSync,
   readFileSync,
+  readlinkSync,
   realpathSync,
   renameSync,
   statSync,
@@ -217,9 +218,19 @@ export function loadProjectFromDisk(manifestPath) {
  * @param {{ path: string, contents: string }[]} files
  * @returns {string[]} the absolute paths written
  */
+function hasTerminalDirSyntax(p) {
+  return !p || p === "." || p === ".." || p.endsWith("/") || p.endsWith("/.") || p.endsWith("/..");
+}
+
 function resolvePreservingSymlinks(baseDir, relPath) {
+  const norm = String(relPath).replace(/\\/g, "/");
+  if (hasTerminalDirSyntax(norm)) {
+    const err = new Error(`ENOTDIR: output path '${relPath}' names a directory`);
+    err.code = "ENOTDIR";
+    throw err;
+  }
   let cur = resolve(baseDir);
-  const segs = String(relPath).replace(/\\/g, "/").split("/");
+  const segs = norm.split("/");
   if (segs[0] === "") {
     cur = "/";
     segs.shift();
@@ -227,23 +238,45 @@ function resolvePreservingSymlinks(baseDir, relPath) {
   for (const seg of segs) {
     if (!seg || seg === ".") continue;
     if (seg === "..") {
-      try {
-        cur = realpathSync(cur);
-        const st = statSync(cur);
-        if (!st.isDirectory()) {
-          const err = new Error(`ENOTDIR: not a directory, traverse '${cur}'`);
-          err.code = "ENOTDIR";
-          throw err;
-        }
-        // Verify directory search (+x) permission by asking the kernel to stat `cur/..` literally.
-        statSync(`${cur}/..`);
-      } catch (err) {
-        if (err && err.code !== "ENOENT") throw err;
-        // non-existent prefix; keep lexical path
+      // Fail closed on ENOENT, ELOOP, ENOTDIR, and EACCES when traversing `..`
+      cur = realpathSync(cur);
+      const st = statSync(cur);
+      if (!st.isDirectory()) {
+        const err = new Error(`ENOTDIR: not a directory, traverse '${cur}'`);
+        err.code = "ENOTDIR";
+        throw err;
       }
+      // Verify directory search (+x) permission by asking the kernel to stat `cur/..` literally.
+      statSync(`${cur}/..`);
       cur = dirname(cur);
     } else {
       cur = resolve(cur, seg);
+    }
+  }
+  // If the final path is an existing symlink (e.g. `out/link -> ../real/a`), resolve it to its
+  // real destination so transactional rename updates the target without destroying the symlink.
+  let lst = null;
+  try {
+    lst = lstatSync(cur);
+  } catch (err) {
+    if (err && err.code !== "ENOENT") throw err;
+  }
+  if (lst && lst.isSymbolicLink()) {
+    const rawTarget = readlinkSync(cur);
+    if (hasTerminalDirSyntax(rawTarget.replace(/\\/g, "/"))) {
+      const err = new Error(`ENOTDIR: output symlink '${relPath}' targets directory path '${rawTarget}'`);
+      err.code = "ENOTDIR";
+      throw err;
+    }
+    try {
+      cur = realpathSync(cur);
+    } catch (err) {
+      if (err && err.code === "ENOENT") {
+        throw new Error(
+          `output '${cur}' is a dangling symbolic link; it was left untouched`,
+        );
+      }
+      throw err;
     }
   }
   return cur;

@@ -509,4 +509,38 @@ test("native build preserves non-UTF-8/write-only files, rejects write-only/chec
     if (kind === "no-search") chmodSync(join(d8, "out/no-search"), 0o700);
     rmSync(d8, { recursive: true, force: true });
   }
+
+  // 9. Terminal dir syntax (`out/a/`, `out/a/.`), dangling link before `..`, and valid symlink target preservation
+  for (const [label, outPath, linkTarget, expectOk] of [
+    ["trailing-slash", "out/a/", null, false],
+    ["terminal-dot", "out/a/.", null, false],
+    ["invalid-link-target", "out/link", "../real/a/", false],
+    ["dangling-link-dotdot", "out/link/../a", "../real/missing", false],
+    ["valid-output-link", "out/link", "../real/a", true],
+  ]) {
+    for (const [cmd, argsPrefix] of [[NATIVE_BIN, []], [process.execPath, [npmBin]]]) {
+      const d9 = mkdtempSync(join(tmpdir(), `kento-safety-${label}-`));
+      mkdirSync(join(d9, "out"), { recursive: true });
+      mkdirSync(join(d9, "real"), { recursive: true });
+      writeFileSync(join(d9, "t.json"), JSON.stringify({ x: { $type: "number", $value: 7 } }));
+      writeFileSync(join(d9, "kento.toml"), `[project]\nname = "p"\nsources = ["t.json"]\n[targets.a]\nplugin = "css"\noutput = "${outPath}"\n`);
+      writeFileSync(join(d9, "out/a"), "KEEP");
+      writeFileSync(join(d9, "real/a"), "KEEP");
+      if (linkTarget) symlinkSync(linkTarget, join(d9, "out/link"));
+      const rb = spawnSync(cmd, [...argsPrefix, "build"], { cwd: d9, encoding: "utf8" });
+      const rc = spawnSync(cmd, [...argsPrefix, "build", "--check", "--format", "json"], { cwd: d9, encoding: "utf8" });
+      if (expectOk) {
+        assert.equal(rb.status, 0, `${label} build: ${rb.stderr}`);
+        assert.equal(rc.status, 0, `${label} check: ${rc.stderr}`);
+        assert.equal(readFileSync(join(d9, "out/a"), "utf8"), "KEEP");
+        assert.match(readFileSync(join(d9, "real/a"), "utf8"), /--x: 7/);
+      } else {
+        assert.notEqual(rb.status, 0, `${label} build should fail`);
+        assert.notEqual(rc.status, 0, `${label} check should fail`);
+        assert.equal(readFileSync(join(d9, "out/a"), "utf8"), "KEEP");
+        assert.equal(readFileSync(join(d9, "real/a"), "utf8"), "KEEP");
+      }
+      rmSync(d9, { recursive: true, force: true });
+    }
+  }
 });
