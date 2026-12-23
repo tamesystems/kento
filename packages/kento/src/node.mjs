@@ -239,6 +239,7 @@ function resolvePreservingSymlinks(baseDir, relPath) {
     if (!seg || seg === ".") continue;
     if (seg === "..") {
       // Fail closed on ENOENT, ELOOP, ENOTDIR, and EACCES when traversing `..`
+      statSync(cur);
       cur = realpathSync.native(cur);
       const st = statSync(cur);
       if (!st.isDirectory()) {
@@ -269,6 +270,8 @@ function resolvePreservingSymlinks(baseDir, relPath) {
       throw err;
     }
     try {
+      // Validate the full symlink chain through kernel stat(2) first (macOS realpath(3) can ignore trailing '/' on chained symlinks)
+      statSync(cur);
       cur = realpathSync.native(cur);
     } catch (err) {
       if (err && err.code === "ENOENT") {

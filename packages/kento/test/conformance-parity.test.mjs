@@ -568,4 +568,34 @@ test("native build preserves non-UTF-8/write-only files, rejects write-only/chec
       rmSync(d10, { recursive: true, force: true });
     }
   }
+
+  // 11. Chained symlinks (`out/link -> next`, `out/next -> ../real/a/`, `../real/a/.`, `../real/a`)
+  for (const [label, nextTarget, expectOk] of [
+    ["chained-trailing-slash", "../real/a/", false],
+    ["chained-terminal-dot", "../real/a/.", false],
+    ["chained-valid", "../real/a", true],
+  ]) {
+    for (const [cmd, argsPrefix] of [[NATIVE_BIN, []], [process.execPath, [npmBin]]]) {
+      const d11 = mkdtempSync(join(tmpdir(), `kento-safety-${label}-`));
+      mkdirSync(join(d11, "out"), { recursive: true });
+      mkdirSync(join(d11, "real"), { recursive: true });
+      writeFileSync(join(d11, "t.json"), JSON.stringify({ x: { $type: "number", $value: 7 } }));
+      writeFileSync(join(d11, "kento.toml"), `[project]\nname = "p"\nsources = ["t.json"]\n[targets.a]\nplugin = "css"\noutput = "out/link"\n`);
+      writeFileSync(join(d11, "real/a"), "KEEP");
+      symlinkSync("next", join(d11, "out/link"));
+      symlinkSync(nextTarget, join(d11, "out/next"));
+      const rb = spawnSync(cmd, [...argsPrefix, "build"], { cwd: d11, encoding: "utf8" });
+      const rc = spawnSync(cmd, [...argsPrefix, "build", "--check", "--format", "json"], { cwd: d11, encoding: "utf8" });
+      if (expectOk) {
+        assert.equal(rb.status, 0, `${label} build: ${rb.stderr}`);
+        assert.equal(rc.status, 0, `${label} check: ${rc.stderr}`);
+        assert.match(readFileSync(join(d11, "real/a"), "utf8"), /--x: 7/);
+      } else {
+        assert.notEqual(rb.status, 0, `${label} build should fail`);
+        assert.notEqual(rc.status, 0, `${label} check should fail`);
+        assert.equal(readFileSync(join(d11, "real/a"), "utf8"), "KEEP");
+      }
+      rmSync(d11, { recursive: true, force: true });
+    }
+  }
 });
