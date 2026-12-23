@@ -117,11 +117,12 @@ pub fn generate_target_files(
     cfg: kento.Config,
     base_dir: str,
     check: kento.CheckOutput,
+    ctx_overrides: Map<str, str>,
     target: kento.TargetConfig,
 ) -> Result<Vec<kento.GeneratedFile>, str> needs { std.sys.Fs } {
-    if target.plugin == "docs" || target.plugin == "html" || target.plugin == "html-docs" {
+    if target.plugin == "docs" || target.plugin == "html" || target.plugin == "html-docs" || target.plugin == "documentation" {
         if target.contexts && cfg.project.resolver is .Some(rel) {
-            let ir = kento.build_multi_axis_ir(std.path.join(base_dir, rel), cfg.strict)?
+            let ir = kento.build_multi_axis_ir_with_ctx(std.path.join(base_dir, rel), ctx_overrides, cfg.strict)?
             let html = kento.render_multi_context_docs_html_with_targets(cfg.project.name, ir, target, cfg.targets, false)
             let files: Vec<kento.GeneratedFile> = [kento.GeneratedFile { path: target.output.clone(), contents: html }]
             return .Ok(files)
@@ -133,7 +134,7 @@ pub fn generate_target_files(
         return .Ok(files)
     }
     if target.contexts && cfg.project.resolver is .Some(rel) {
-        let ir = kento.build_multi_axis_ir(std.path.join(base_dir, rel), cfg.strict)?
+        let ir = kento.build_multi_axis_ir_with_ctx(std.path.join(base_dir, rel), ctx_overrides, cfg.strict)?
         return kento.render_multi_context_target(target.plugin, ir, target)
     }
     kento.compile_single_target(target.plugin, check.graph, check.resolved, target)
@@ -165,43 +166,55 @@ pub fn build_project(
         std.sys.Stdio.eprintln(kento.format_collisions(all_collisions.view_of()))
         return 1
     }
-    let drift_count: u64 = 0
-    let checked_count: u64 = 0
+    // Stage ALL generated files in memory first so a later target failure or path conflict writes nothing!
+    let staged: Vec<(str, str)> = []
+    let seen_paths: Set<str> = Set.new()
     for target in cfg.targets {
-        let gen = generate_target_files(cfg, base_dir, check, target)
+        let gen = generate_target_files(cfg, base_dir, check, ctx_overrides, target)
         let .Ok(files) = gen else {
             if gen is .Err(msg) { std.sys.Stdio.eprintln("error: $msg") }
             return 1
         }
         for f in files {
             let out_path = std.path.join(base_dir, f.path)
-            if check_only {
-                checked_count += 1
-                let disk: Option<str> = try { Option<str>.Some(std.sys.Fs.read_text(out_path)?) } catch {
-                    std.sys.IoError { .. } => .None,
-                    std.Malformed { .. } => .None,
-                }
-                match disk {
-                    .None => {
+            if !seen_paths.insert(out_path.clone()) {
+                std.sys.Stdio.eprintln("error: output file '$out_path' is written twice by multiple targets; no files were written")
+                return 1
+            }
+            staged.push((out_path, f.contents.clone()))
+        }
+    }
+    let drift_count: u64 = 0
+    let checked_count: u64 = 0
+    for item in staged {
+        let out_path = item.0
+        let contents = item.1
+        if check_only {
+            checked_count += 1
+            let disk: Option<str> = try { Option<str>.Some(std.sys.Fs.read_text(out_path)?) } catch {
+                std.sys.IoError { .. } => .None,
+                std.Malformed { .. } => .None,
+            }
+            match disk {
+                .None => {
+                    drift_count += 1
+                    std.sys.Stdio.eprintln("MISSING $out_path")
+                },
+                .Some(existing) => {
+                    if existing != contents {
                         drift_count += 1
-                        std.sys.Stdio.eprintln("MISSING $out_path")
-                    },
-                    .Some(existing) => {
-                        if existing != f.contents {
-                            drift_count += 1
-                            std.sys.Stdio.eprintln("DRIFT $out_path")
-                        }
-                    },
-                }
-            } else {
-                try {
-                    write_output_file(out_path, f.contents)?
-                } catch {
-                    std.sys.IoError { .. } => {
-                        std.sys.Stdio.eprintln("error: failed to write '$out_path'")
-                        return 1
-                    },
-                }
+                        std.sys.Stdio.eprintln("DRIFT $out_path")
+                    }
+                },
+            }
+        } else {
+            try {
+                write_output_file(out_path, contents)?
+            } catch {
+                std.sys.IoError { .. } => {
+                    std.sys.Stdio.eprintln("error: failed to write '$out_path'")
+                    return 1
+                },
             }
         }
     }
@@ -785,7 +798,7 @@ test "all 21 built-in platform targets compile cleanly in MemFs" {
         assert check.error_count() == 0
         assert check.resolved.len() == 10
         for t in cfg.targets {
-            let gen = generate_target_files(cfg, ".", check, t)
+            let gen = generate_target_files(cfg, ".", check, Map.new(), t)
             assert gen.is_ok()
             if gen is .Ok(files) {
                 assert !files.is_empty()

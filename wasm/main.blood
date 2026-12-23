@@ -210,7 +210,7 @@ fn handle_compile(req: std.json.Value) -> str {
         roles,
         root_key,
     }
-    if plugin == "tokens-studio" || plugin == "tokens_studio" {
+    if plugin != "docs" && plugin != "html" && plugin != "html-docs" && plugin != "documentation" {
         let cols = kento.check_target_collisions(target, res.tokens)
         if !cols.is_empty() {
             diags.push(kento.Diagnostic { severity: .Error, code: "K400", message: kento.format_collisions(cols.view_of()) })

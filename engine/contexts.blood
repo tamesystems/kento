@@ -32,6 +32,14 @@ pub fn build_multi_axis_ir(
     resolver_path: str,
     strict: bool,
 ) -> Result<MultiAxisIR, str> needs { std.sys.Fs } {
+    build_multi_axis_ir_with_ctx(resolver_path, Map.new(), strict)
+}
+
+pub fn build_multi_axis_ir_with_ctx(
+    resolver_path: str,
+    base_ctx: Map<str, str>,
+    strict: bool,
+) -> Result<MultiAxisIR, str> needs { std.sys.Fs } {
     let raw = try { std.sys.Fs.read_text(resolver_path)? } catch {
         std.sys.IoError { .. } => return .Err("failed to read resolver '$resolver_path'"),
         std.Malformed { .. } => return .Err("invalid UTF-8 in resolver '$resolver_path'"),
@@ -42,16 +50,24 @@ pub fn build_multi_axis_ir(
     let base_dir = try { std.path.parent(resolver_path)? } catch { NotFound => "." }
     let cache: Map<str, std.json.Value> = Map.new()
 
-    let base_run = resolve_document_parsed(doc, base_dir, Map.new(), strict, mut cache)
+    let base_run = resolve_document_parsed(doc, base_dir, base_ctx, strict, mut cache)
     if base_run.error_count() > 0 {
         return .Err("baseline context failed to resolve with ${std.text.show(base_run.error_count())} error(s)")
     }
-    let axes = discover_resolver_axes(resolver_path)
+    let raw_axes = discover_resolver_axes(resolver_path)
+    let axes: Vec<ModifierAxis> = []
+    for a in raw_axes {
+        let eff_def = match base_ctx.get_view(a.name) {
+            .Some(v) => v.to_owned(),
+            .None => a.default_value.clone(),
+        }
+        axes.push(ModifierAxis { name: a.name.clone(), default_value: eff_def, values: a.values.clone() })
+    }
     let slices: Vec<ContextSlice> = []
     for axis in axes {
         for val in axis.values {
             if val == axis.default_value { continue }
-            let ov: Map<str, str> = Map.new()
+            let ov = base_ctx.clone()
             ov.insert(axis.name.clone(), val.clone())
             let run = resolve_document_parsed(doc, base_dir, ov, strict, mut cache)
             if run.error_count() > 0 {
@@ -192,6 +208,104 @@ fn slice_label(sl: ContextSlice) -> str {
 // 1. Multi-context CSS (with `light-dark()`, compound selectors, forced-colors)
 // ---------------------------------------------------------------------------
 
+fn write_css_selector_block(
+    mut out: std.bytes.Bytes,
+    sel: str,
+    base_selector: str,
+    pairs: [(str, str)],
+) {
+    let trimmed = sel.trim()
+    out.push_byte('\n')
+    if trimmed.starts_with("@") {
+        out.push_str(trimmed)
+        out.push_str(" {\n  ")
+        out.push_str(base_selector)
+        out.push_str(" {\n")
+        for pair in pairs {
+            out.push_str("    ")
+            out.push_str(pair.0)
+            out.push_str(": ")
+            out.push_str(pair.1)
+            out.push_str(";\n")
+        }
+        out.push_str("  }\n}\n")
+    } else {
+        out.push_str(trimmed)
+        out.push_str(" {\n")
+        for pair in pairs {
+            out.push_str("  ")
+            out.push_str(pair.0)
+            out.push_str(": ")
+            out.push_str(pair.1)
+            out.push_str(";\n")
+        }
+        out.push_str("}\n")
+    }
+}
+
+fn write_css_compound_block(
+    mut out: std.bytes.Bytes,
+    non_default: [(str, str)],
+    base_selector: str,
+    target: TargetConfig,
+    pairs: [(str, str)],
+) {
+    let at_rules: Vec<str> = []
+    let css_sels: Vec<str> = []
+    for p in non_default {
+        let s = selector_for_slice(p.0, p.1, target).trim()
+        if s.starts_with("@") {
+            at_rules.push(s)
+        } else {
+            css_sels.push(s)
+        }
+    }
+    let combined_sel = if css_sels.is_empty() {
+        base_selector.clone()
+    } else {
+        std.text.join(css_sels, "")
+    }
+    out.push_byte('\n')
+    for ai in 0..at_rules.len() {
+        for _ in 0..ai { out.push_str("  ") }
+        out.push_str(at_rules[ai])
+        out.push_str(" {\n")
+    }
+    let indent_n = at_rules.len()
+    for _ in 0..indent_n { out.push_str("  ") }
+    out.push_str(combined_sel)
+    out.push_str(" {\n")
+    for pair in pairs {
+        for _ in 0..(indent_n + 1) { out.push_str("  ") }
+        out.push_str(pair.0)
+        out.push_str(": ")
+        out.push_str(pair.1)
+        out.push_str(";\n")
+    }
+    for _ in 0..indent_n { out.push_str("  ") }
+    out.push_str("}\n")
+    let rev = at_rules.len()
+    while rev > 0 {
+        rev -= 1
+        for _ in 0..rev { out.push_str("  ") }
+        out.push_str("}\n")
+    }
+}
+
+fn collect_wide_css_vars(resolved: Map<str, ResolvedToken>, target: TargetConfig) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for path in sorted_keys(resolved) {
+        if resolved.get_view(path) is .Some(tok) {
+            if tok.typed is .Some(.Color { v }) {
+                if v.is_wide_gamut() {
+                    out.push((to_css_var_for_target(path, target), v.to_css()))
+                }
+            }
+        }
+    }
+    out
+}
+
 pub fn render_multi_axis_css(ir: MultiAxisIR, target: TargetConfig) -> str {
     let base_filtered = filter_resolved(ir.base_resolved, target)
     let base_entries = render_css_entries(ir.base_graph, base_filtered, target)
@@ -254,17 +368,7 @@ pub fn render_multi_axis_css(ir: MultiAxisIR, target: TargetConfig) -> str {
         }
         if !diffs.is_empty() {
             let sel = selector_for_slice(sl.axis, sl.value, target)
-            out.push_byte('\n')
-            out.push_str(sel)
-            out.push_str(" {\n")
-            for pair in diffs {
-                out.push_str("  ")
-                out.push_str(pair.0)
-                out.push_str(": ")
-                out.push_str(pair.1)
-                out.push_str(";\n")
-            }
-            out.push_str("}\n")
+            write_css_selector_block(mut out, sel, base_selector, diffs.view_of())
         }
     }
 
@@ -272,21 +376,20 @@ pub fn render_multi_axis_css(ir: MultiAxisIR, target: TargetConfig) -> str {
         let cfilt = filter_resolved(comp.tokens, target)
         let centries = render_css_entries(comp.graph, cfilt, target)
         if !centries.is_empty() {
-            let sel_buf = std.bytes.Bytes.new()
-            for p in comp.non_default {
-                sel_buf.push_str(selector_for_slice(p.0, p.1, target))
-            }
-            out.push_byte('\n')
-            out.push_str(sel_buf.to_str() ?? ":root")
+            write_css_compound_block(mut out, comp.non_default.view_of(), base_selector, target, centries.view_of())
+        }
+    }
+
+    if target.gamut_fallbacks {
+        let base_wide = collect_wide_css_vars(base_filtered, target)
+        if !base_wide.is_empty() {
+            out.push_str("\n@supports (color: oklch(0 0 0)) {\n  ")
+            out.push_str(base_selector)
             out.push_str(" {\n")
-            for pair in centries {
-                out.push_str("  ")
-                out.push_str(pair.0)
-                out.push_str(": ")
-                out.push_str(pair.1)
-                out.push_str(";\n")
+            for pair in base_wide {
+                out.push_str("    ${pair.0}: ${pair.1};\n")
             }
-            out.push_str("}\n")
+            out.push_str("  }\n}\n")
         }
     }
 
@@ -394,7 +497,9 @@ pub fn render_multi_context_ts(ir: MultiAxisIR, target: TargetConfig, is_rn: boo
             out.push_str("  ")
             std.json.push_str(mut out, path)
             out.push_str(": ")
-            if !is_rn && target.css_vars {
+            if is_rn {
+                out.push_str(format_rn_value(btok.to_owned(), target.rem_base))
+            } else if target.css_vars {
                 std.json.push_str(mut out, "var(${to_css_var_for_target(path, target)})")
             } else {
                 std.json.push_str(mut out, bval)
@@ -444,7 +549,11 @@ pub fn render_multi_context_ts(ir: MultiAxisIR, target: TargetConfig, is_rn: boo
                     out.push_str("    ")
                     std.json.push_str(mut out, path)
                     out.push_str(": ")
-                    std.json.push_str(mut out, sv)
+                    if is_rn {
+                        out.push_str(format_rn_value(tok.to_owned(), target.rem_base))
+                    } else {
+                        std.json.push_str(mut out, sv)
+                    }
                     out.push_str(",\n")
                 }
             }
@@ -453,7 +562,11 @@ pub fn render_multi_context_ts(ir: MultiAxisIR, target: TargetConfig, is_rn: boo
     }
     out.push_str("} as const;\n")
 
-    out.push_str("\nexport const compoundOverrides: Record<string, Record<string, string>> = {\n")
+    if is_rn {
+        out.push_str("\nexport const compoundOverrides: Record<string, Record<string, unknown>> = {\n")
+    } else {
+        out.push_str("\nexport const compoundOverrides: Record<string, Record<string, string>> = {\n")
+    }
     for comp in ir.compounds {
         let cfilt = filter_resolved(comp.tokens, target)
         out.push_str("  ")
@@ -464,7 +577,11 @@ pub fn render_multi_context_ts(ir: MultiAxisIR, target: TargetConfig, is_rn: boo
                 out.push_str("    ")
                 std.json.push_str(mut out, path)
                 out.push_str(": ")
-                std.json.push_str(mut out, format_css_value(tok.to_owned()))
+                if is_rn {
+                    out.push_str(format_rn_value(tok.to_owned(), target.rem_base))
+                } else {
+                    std.json.push_str(mut out, format_css_value(tok.to_owned()))
+                }
                 out.push_str(",\n")
             }
         }
@@ -520,13 +637,24 @@ pub fn render_multi_context_scss(ir: MultiAxisIR, target: TargetConfig) -> str {
 
 pub fn render_multi_context_panda(ir: MultiAxisIR, target: TargetConfig) -> str {
     let base_filt = filter_resolved(ir.base_resolved, target)
-    let out = std.bytes.Bytes.with_capacity(base_filt.len() * 120 + 512)
-    out.push_str(render_panda(base_filt, target))
-    out.push_str("\nexport const semanticTokens = {\n  colors: {\n")
+    let base_panda = render_panda(base_filt, target)
+    // Strip the single-context preset footer so we can include `semanticTokens` INSIDE `presetKento`!
+    let marker = "\nexport const presetKento = {"
+    let prefix_body = match try { Option<u64>.Some(base_panda.find(marker)?) } catch { NotFound => .None } {
+        .Some(pos) => {
+            let v: view str = base_panda[0..pos]
+            v.to_owned()
+        },
+        .None => base_panda,
+    }
+    let out = std.bytes.Bytes.with_capacity(prefix_body.len() + base_filt.len() * 80 + 512)
+    out.push_str(prefix_body)
+
+    let by_cat: Map<str, Vec<str>> = Map.new()
     for path in sorted_keys(base_filt) {
         let .Some(btok) = base_filt.get_view(path) else { continue }
-        if btok.token_type != .Some(.Color) { continue }
-        let base_val = format_css_value(btok.to_owned())
+        let btok_own = btok.to_owned()
+        let base_val = format_css_value(btok_own)
         let overrides: Vec<(str, str)> = []
         for sl in ir.slices {
             if sl.resolved.get_view(path) is .Some(stok) {
@@ -537,20 +665,52 @@ pub fn render_multi_context_panda(ir: MultiAxisIR, target: TargetConfig) -> str 
             }
         }
         if !overrides.is_empty() {
-            out.push_str("    ")
-            std.json.push_str(mut out, transform_token_path(path, target))
-            out.push_str(": { value: { base: ")
-            std.json.push_str(mut out, base_val)
-            for ov in overrides {
-                out.push_str(", ")
-                out.push_str(ov.0)
-                out.push_str(": ")
-                std.json.push_str(mut out, ov.1)
+            let cat = if target.roles {
+                classify_token_role(btok_own, base_filt).0.panda_category()
+            } else {
+                match btok_own.token_type {
+                    .Some(.Color) => "colors",
+                    .Some(.Shadow) => "shadows",
+                    .Some(.Border) => "borders",
+                    .Some(.Gradient) => "gradients",
+                    .Some(.Duration) => "durations",
+                    .Some(.CubicBezier) => "easings",
+                    .Some(.FontFamily) => "fonts",
+                    .Some(.FontWeight) => "fontWeights",
+                    .Some(.Dimension) => "spacing",
+                    _ => "tokens",
+                }
             }
-            out.push_str(" } },\n")
+            let entry_b = std.bytes.Bytes.new()
+            entry_b.push_str("    ")
+            std.json.push_str(mut entry_b, transform_token_path(path, target))
+            entry_b.push_str(": { value: { base: ")
+            std.json.push_str(mut entry_b, base_val)
+            for ov in overrides {
+                entry_b.push_str(", ")
+                entry_b.push_str(ov.0)
+                entry_b.push_str(": ")
+                std.json.push_str(mut entry_b, ov.1)
+            }
+            entry_b.push_str(" } },")
+            let list: Vec<str> = match by_cat.get_view(cat) { .Some(v) => v.to_owned(), .None => [] }
+            list.push(entry_b.to_str() ?? "")
+            by_cat.insert(cat, list)
         }
     }
-    out.push_str("  },\n} as const;\n")
+
+    out.push_str("\nexport const semanticTokens = {\n")
+    for cat in by_cat.keys_view() {
+        if by_cat.get_view(cat) is .Some(lines) {
+            out.push_str("  $cat: {\n")
+            for ln in lines.to_owned() {
+                out.push_str(ln)
+                out.push_byte('\n')
+            }
+            out.push_str("  },\n")
+        }
+    }
+    out.push_str("} as const;\n\nexport const presetKento = {\n  name: \"kento\",\n  theme: { extend: { tokens, semanticTokens } },\n} as const;\n\nexport const kentoPandaPreset = presetKento;\nexport default presetKento;\n")
     out.to_str() ?? ""
 }
 
@@ -667,17 +827,17 @@ fn write_swift_theme_args(mut out: std.bytes.Bytes, keys: [str], resolved: Map<s
 
 pub fn render_multi_context_kotlin(ir: MultiAxisIR, target: TargetConfig) -> str {
     let base_filt = filter_resolved(ir.base_resolved, target)
-    let out = std.bytes.Bytes.with_capacity(base_filt.len() * 140 + 512)
-    out.push_str(render_kotlin(base_filt, target))
     let color_keys: Vec<str> = []
     for path in sorted_keys(base_filt) {
         if base_filt.get_view(path) is .Some(tok) {
             if tok.typed is .Some(.Color { .. }) { color_keys.push(path.clone()) }
         }
     }
-    if color_keys.is_empty() { return out.to_str() ?? "" }
+    if color_keys.is_empty() { return render_kotlin(base_filt, target) }
 
-    out.push_str("\nimport androidx.compose.runtime.staticCompositionLocalOf\n\ndata class KentoTheme(\n")
+    let out = std.bytes.Bytes.with_capacity(base_filt.len() * 140 + 512)
+    out.push_str(render_kotlin_with_imports(base_filt, target, "import androidx.compose.runtime.staticCompositionLocalOf\n"))
+    out.push_str("\ndata class KentoTheme(\n")
     for path in color_keys {
         out.push_str("  val ")
         out.push_str(to_camel_ident(transform_token_path(path, target)))
@@ -839,6 +999,16 @@ pub fn render_multi_context_android_xml(ir: MultiAxisIR, target: TargetConfig) -
         contents: render_android_xml(base_filt, target),
     })
     let parent = try { std.path.parent(target.output)? } catch { NotFound => "." }
+    let fname = try { std.path.file_name(target.output)? } catch { NotFound => "tokens.xml" }
+    // Sibling of `values/` directory (`res/values/brand.xml` -> `res/values-night/brand.xml`)
+    let res_root = if parent == "values" {
+        "."
+    } else if parent.ends_with("/values") {
+        let rv: view str = parent[0..parent.len() - 7]
+        rv.to_owned()
+    } else {
+        parent.clone()
+    }
     for sl in ir.slices {
         let sfilt = filter_resolved(sl.resolved, target)
         let diffs: Map<str, ResolvedToken> = Map.new()
@@ -852,7 +1022,7 @@ pub fn render_multi_context_android_xml(ir: MultiAxisIR, target: TargetConfig) -
         }
         if !diffs.is_empty() {
             let qual = if lower_str_ascii(sl.value) == "dark" { "values-night" } else { "values-${sl.value}" }
-            let xml_path = if parent == "." || parent.is_empty() { "$qual/tokens.xml" } else { "$parent/$qual/tokens.xml" }
+            let xml_path = if res_root == "." || res_root.is_empty() { "$qual/$fname" } else { "$res_root/$qual/$fname" }
             files.push(GeneratedFile {
                 path: xml_path,
                 contents: render_android_xml(diffs, target),
@@ -1213,12 +1383,52 @@ pub fn render_multi_axis_tailwind(ir: MultiAxisIR, target: TargetConfig) -> str 
     out.to_str() ?? ""
 }
 
+/// Validates lossless multi-context invariants before emission:
+/// - Rejects context-only ("stranded") tokens on targets that declare exclusively from default.
+/// - Rejects role/type conflicts across contexts when `target.roles == true`.
+pub fn check_multi_context_invariants(target: TargetConfig, ir: MultiAxisIR) -> Result<(), str> {
+    let base_filt = filter_resolved(ir.base_resolved, target)
+    let requires_default_decl = match target.plugin {
+        "stylex" | "vanilla-extract" | "ve" | "panda" | "pandacss" | "panda-css"
+        | "flutter" | "dart" | "swift" | "swiftui" | "ios"
+        | "kotlin" | "compose" | "android" | "xcassets" | "ios-xcassets" => true,
+        _ => false,
+    }
+    for sl in ir.slices {
+        let sfilt = filter_resolved(sl.resolved, target)
+        for path in sorted_keys(sfilt) {
+            let .Some(stok) = sfilt.get_view(path) else { continue }
+            match base_filt.get_view(path) {
+                .None => {
+                    if requires_default_decl {
+                        let is_xc = target.plugin == "xcassets" || target.plugin == "ios-xcassets"
+                        if !is_xc || stok.typed is .Some(.Color { .. }) {
+                            return .Err("stranded context-only token '$path' in context '${sl.axis}=${sl.value}' has no default-context declaration for target '${target.name}' (${target.plugin}); add a default value or exclude it")
+                        }
+                    }
+                },
+                .Some(btok) => {
+                    if target.roles {
+                        let br = classify_token_role(btok.to_owned(), base_filt).0
+                        let sr = classify_token_role(stok.to_owned(), sfilt).0
+                        if btok.token_type != stok.token_type || br != sr {
+                            return .Err("role conflict for token '$path' in target '${target.name}' between default context and '${sl.axis}=${sl.value}'; align $$type or set $$extensions['org.kento.role']")
+                        }
+                    }
+                },
+            }
+        }
+    }
+    .Ok(())
+}
+
 /// Unified multi-context dispatcher for all targets when `contexts = true`.
 pub fn render_multi_context_target(
     plugin: str,
     ir: MultiAxisIR,
     target: TargetConfig,
 ) -> Result<Vec<GeneratedFile>, str> {
+    check_multi_context_invariants(target, ir)?
     let files: Vec<GeneratedFile> = []
     match plugin {
         "css" => files.push(GeneratedFile { path: target.output.clone(), contents: render_multi_axis_css(ir, target) }),

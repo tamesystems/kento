@@ -417,24 +417,28 @@ fn to_pascal_ident(s: str) -> str {
     camel
 }
 
-fn emitted_name_for_target(plugin: str, path: str, target: TargetConfig) -> (str, str, NameRule) {
+fn emitted_name_for_target(plugin: str, path: str, tok: ResolvedToken, resolved: Map<str, ResolvedToken>, target: TargetConfig) -> (str, str, NameRule) {
     let clean = transform_token_path(path, target)
     match plugin {
-        "css" | "lit" | "css-sheet" | "constructable-css" | "tailwind" | "tailwind-v4" | "stylex" | "vanilla-extract" =>
+        "tailwind" | "tailwindcss" | "tailwind-v4" =>
+            ("Tailwind CSS theme variables", to_tailwind_var_with_role(path, tok, resolved, target), .Exact),
+        "css" | "lit" | "css-sheet" | "constructable-css" | "stylex" | "vanilla-extract" | "ve" =>
             ("CSS custom properties", to_css_var_for_target(path, target), .Exact),
         "scss" | "sass" =>
             ("SCSS variables", "$$${to_css_var_for_target(path, target).replace("--", "")}", .Sass),
-        "typescript" | "ts" | "react-native" | "rn" | "swift" | "swiftui" | "kotlin" | "compose" | "flutter" | "dart" =>
+        "typescript" | "ts" | "react-native" | "rn" | "react-native-stylesheet" =>
+            ("emitted token paths", clean, .Exact),
+        "swift" | "swiftui" | "ios" | "kotlin" | "compose" | "android" | "flutter" | "dart" =>
             ("emitted identifiers", to_camel_ident(clean), .Exact),
-        "android-xml" | "android" =>
+        "android-xml" | "android_xml" | "xml" =>
             ("Android XML resources", to_snake_ident(clean), .Exact),
-        "xcassets" | "xcode" =>
+        "xcassets" | "ios-xcassets" | "xcode" =>
             ("XCAssets colorsets", to_pascal_ident(clean), .CaseInsensitive),
         "figma" | "figma-variables" =>
             ("Figma variables", clean.replace(".", "/"), .Exact),
         "json" =>
             ("JSON keys", clean, .Exact),
-        "dtcg-bundle" | "dtcg" | "tokens-studio" =>
+        "dtcg-bundle" | "dtcg" | "tokens-studio" | "tokens_studio" =>
             ("nested token keys", clean, .Nested),
         _ =>
             ("emitted keys", clean, .Exact),
@@ -456,7 +460,8 @@ pub fn check_target_collisions(target: TargetConfig, resolved: Map<str, Resolved
     sorted.sort()
 
     for path in sorted {
-        let info = emitted_name_for_target(target.plugin, path, target)
+        let .Some(tok_v) = filtered.get_view(path) else { continue }
+        let info = emitted_name_for_target(target.plugin, path, tok_v.to_owned(), filtered, target)
         scope_label = info.0
         let raw_name = info.1
         rule = info.2
@@ -493,12 +498,13 @@ pub fn check_target_collisions(target: TargetConfig, resolved: Map<str, Resolved
     // For nested object formats (`dtcg-bundle`, `tokens-studio`), detect leaf vs group prefix collisions
     // and Tokens Studio reserved segment names (`value`, `type`, `description`).
     if rule == .Nested {
-        if target.plugin == "tokens-studio" {
+        let is_ts = target.plugin == "tokens-studio" || target.plugin == "tokens_studio"
+        if is_ts {
             if target.root_key is .Some(rk) {
-                if rk == "value" || rk == "type" || rk == "description" {
+                if rk.is_empty() || rk.starts_with("$$") || rk.contains(".") || rk.contains("{") || rk.contains("}") || rk == "value" || rk == "type" || rk == "description" {
                     collisions.push(Collision {
                         target: target.name.clone(),
-                        scope: "Tokens Studio reserved root key '$rk'",
+                        scope: "Tokens Studio invalid or reserved root key '$rk'",
                         name: rk.clone(),
                         paths: ["root_key"],
                     })
@@ -507,26 +513,63 @@ pub fn check_target_collisions(target: TargetConfig, resolved: Map<str, Resolved
         }
         let all_clean: Vec<(str, str)> = []
         let clean_set: Set<str> = Set.new()
+        let emitted_ts_keys: Map<str, Vec<str>> = Map.new()
         let root_map: Map<str, str> = Map.new()
         for path in sorted {
-            let clean = if target.plugin == "tokens-studio" && path.ends_with(".$$root") {
+            let clean = if is_ts && (path.ends_with(".$$root") || path == "$$root") {
                 match target.root_key {
                     .Some(rk) => {
-                        let grp_v: view str = path[0..path.len() - 6]
-                        "${grp_v.to_owned()}.$rk"
+                        if path == "$$root" {
+                            rk.clone()
+                        } else {
+                            let grp_v: view str = path[0..path.len() - 6]
+                            "${grp_v.to_owned()}.$rk"
+                        }
                     },
                     .None => {
-                        let grp_v: view str = path[0..path.len() - 6]
-                        root_map.insert(grp_v.to_owned(), path.clone())
+                        if path.ends_with(".$$root") {
+                            let grp_v: view str = path[0..path.len() - 6]
+                            root_map.insert(grp_v.to_owned(), path.clone())
+                        }
                         transform_token_path(path, target)
                     },
                 }
             } else {
                 transform_token_path(path, target)
             }
+            if is_ts {
+                let prev_list: Vec<str> = match emitted_ts_keys.get_view(clean) { .Some(v) => v.to_owned(), .None => [] }
+                prev_list.push(path.clone())
+                emitted_ts_keys.insert(clean.clone(), prev_list)
+                if target.root_key is .Some(rk) {
+                    if !path.ends_with(".$$root") && path != "$$root" {
+                        let segs_rk = clean.split(".")
+                        if !segs_rk.is_empty() && segs_rk[segs_rk.len() - 1] == rk {
+                            collisions.push(Collision {
+                                target: target.name.clone(),
+                                scope: "Tokens Studio root_key '$rk' collides with existing token '$path'",
+                                name: clean.clone(),
+                                paths: [path.clone()],
+                            })
+                        }
+                    }
+                }
+            }
             if !clean.ends_with(".$$root") && clean != "$$root" {
                 all_clean.push((clean.clone(), path.clone()))
                 let _ = clean_set.insert(clean)
+            }
+        }
+        for ek in emitted_ts_keys.keys_view() {
+            if emitted_ts_keys.get_view(ek) is .Some(ps) {
+                if ps.len() > 1 {
+                    collisions.push(Collision {
+                        target: target.name.clone(),
+                        scope: "Tokens Studio duplicate key '$ek'",
+                        name: ek.clone(),
+                        paths: ps.to_owned(),
+                    })
+                }
             }
         }
         for pair in all_clean {
