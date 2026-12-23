@@ -228,7 +228,8 @@ function resolvePreservingSymlinks(baseDir, relPath) {
     if (seg === "..") {
       try {
         cur = realpathSync(cur);
-      } catch {
+      } catch (err) {
+        if (err && err.code !== "ENOENT") throw err;
         // non-existent prefix; keep lexical path
       }
       cur = dirname(cur);

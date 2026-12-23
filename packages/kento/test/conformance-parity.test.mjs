@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, mkdirSync, writeFileSync, readFileSync, chmodSync, linkSync, unlinkSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, writeFileSync, readFileSync, chmodSync, linkSync, unlinkSync, symlinkSync, statSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import * as kento from "../src/node.mjs";
@@ -470,4 +470,24 @@ test("native build preserves non-UTF-8/write-only files, rejects write-only/chec
   assert.equal(spawnSync(NATIVE_BIN, ["build"], { cwd: d5, encoding: "utf8" }).status, 0);
   assert.equal(readFileSync(join(d5, "out/.kento-stage-0-a"), "utf8"), "USER_SIBLING");
   rmSync(d5, { recursive: true, force: true });
+
+  // 6. Symlink loop (`out/loop/../a` where `out/loop -> loop`) fails closed on build and build --check
+  const d6 = mkdtempSync(join(tmpdir(), "kento-safety-loop-"));
+  mkdirSync(join(d6, "out"), { recursive: true });
+  writeFileSync(join(d6, "t.json"), JSON.stringify({ x: { $type: "number", $value: 1 } }));
+  writeFileSync(join(d6, "kento.toml"), `[project]\nname = "loop"\nsources = ["t.json"]\n[targets.a]\nplugin = "css"\noutput = "out/loop/../a"\n`);
+  symlinkSync("loop", join(d6, "out/loop"));
+  writeFileSync(join(d6, "out/a"), "KEEP");
+  assert.notEqual(spawnSync(NATIVE_BIN, ["build"], { cwd: d6, encoding: "utf8" }).status, 0);
+  assert.equal(readFileSync(join(d6, "out/a"), "utf8"), "KEEP");
+  assert.notEqual(spawnSync(NATIVE_BIN, ["build", "--check", "--format", "json"], { cwd: d6, encoding: "utf8" }).status, 0);
+  rmSync(d6, { recursive: true, force: true });
+
+  // 7. Existing private `0600` output keeps private permissions after replacement
+  const d7 = mkProj("mode0600");
+  writeFileSync(join(d7, "out/a"), "KEEP");
+  chmodSync(join(d7, "out/a"), 0o600);
+  assert.equal(spawnSync(NATIVE_BIN, ["build"], { cwd: d7, encoding: "utf8" }).status, 0);
+  assert.equal(statSync(join(d7, "out/a")).mode & 0o077, 0);
+  rmSync(d7, { recursive: true, force: true });
 });

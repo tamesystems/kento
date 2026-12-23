@@ -162,7 +162,8 @@ fn normalize_lex_path(p: str) -> str {
 
 /// Walks path segments left-to-right, resolving existing symlinks BEFORE collapsing `..`,
 /// so `out/link/../t.css` follows `out/link` first and targets the real parent directory.
-fn resolve_path_with_symlinks(path: str) -> str needs { std.sys.Fs } {
+/// Fails closed on symlink loops (ELOOP) or non-directory segments traversed via `..` (ENOTDIR).
+fn resolve_path_with_symlinks(path: str) -> Result<str, str> needs { std.sys.Fs } {
     let cur = path.replace("\\", "/")
     let hops: u64 = 0
     while hops < 32 {
@@ -176,6 +177,15 @@ fn resolve_path_with_symlinks(path: str) -> str needs { std.sys.Fs } {
             if seg.is_empty() || seg == "." { continue }
             if seg == ".." {
                 if !stack.is_empty() && stack[stack.len() - 1] != ".." {
+                    let prev_str = if is_abs { "/${std.text.join(stack, "/")}" } else { std.text.join(stack, "/") }
+                    let prev_kind: Option<std.sys.FileKind> = try { Option<std.sys.FileKind>.Some(std.sys.Fs.stat(prev_str)?.kind) } catch {
+                        std.sys.IoError { .. } => .None,
+                    }
+                    if prev_kind is .Some(pk) {
+                        if pk != .Dir {
+                            return .Err("output path '$path' traverses non-directory '$prev_str'; no files were written")
+                        }
+                    }
                     let _ = try { stack.pop()? } catch { NotFound => "" }
                 } else if !is_abs {
                     stack.push("..")
@@ -213,14 +223,10 @@ fn resolve_path_with_symlinks(path: str) -> str needs { std.sys.Fs } {
         }
         if !restarted {
             let joined = std.text.join(stack, "/")
-            return if is_abs { "/$joined" } else if joined.is_empty() { "." } else { joined }
+            return .Ok(if is_abs { "/$joined" } else if joined.is_empty() { "." } else { joined })
         }
     }
-    normalize_lex_path(cur)
-}
-
-fn canonical_output_key(path: str) -> str needs { std.sys.Fs } {
-    resolve_path_with_symlinks(path)
+    .Err("failed to resolve output path '$path' (too many levels of symbolic links); no files were written")
 }
 
 fn os_inode_id(path: str) -> Option<str> needs { std.os.Libc } {
@@ -231,6 +237,27 @@ fn os_inode_id(path: str) -> Option<str> needs { std.os.Libc } {
     match st_opt {
         .Some(st) => .Some("${std.text.show(std.sys.stat_dev(st))}:${std.text.show(std.sys.stat_ino(st))}"),
         .None => .None,
+    }
+}
+
+fn os_file_mode(path: str) -> Option<u32> needs { std.os.Libc } {
+    let pb = std.bytes.of_str(path)
+    let st_opt: Option<std.sys.CStat> = try { Option<std.sys.CStat>.Some(std.os.stat_bytes(pb.view_of())?) } catch {
+        std.os.Errno { .. } => .None,
+    }
+    match st_opt {
+        .Some(st) => .Some(std.sys.stat_mode(st).to_u32() & 511u32),
+        .None => .None,
+    }
+}
+
+fn os_set_file_mode(path: str, mode: u32) needs { std.os.Libc } {
+    let _ = try {
+        let fd = std.os.open(path, std.os.O_WRONLY, 0u32)?
+        let _ = try { std.os.fchmod(fd.borrow().raw_fd(), mode & 511u32)? } catch { std.os.Errno { .. } => () }
+        std.os.close_quiet(move fd)
+    } catch {
+        std.os.Errno { .. } => (),
     }
 }
 
@@ -289,7 +316,11 @@ pub fn build_project_fmt(
         }
         for f in files {
             let raw_joined = std.path.join(base_dir, f.path)
-            let out_path = resolve_path_with_symlinks(raw_joined)
+            let resolved_res = resolve_path_with_symlinks(raw_joined)
+            let .Ok(out_path) = resolved_res else {
+                if resolved_res is .Err(msg) { std.sys.Stdio.eprintln("error: $msg") }
+                return 1
+            }
             if !seen_paths.insert(out_path.clone()) {
                 std.sys.Stdio.eprintln("error: output file '$out_path' is written twice by multiple targets; no files were written")
                 return 1
@@ -319,7 +350,7 @@ pub fn build_project_fmt(
                 if next_anc == anc { break }
                 anc = next_anc
             }
-            staged.push((f.path.clone(), out_path, f.contents.clone()))
+            staged.push((f.path.clone(), out_path.clone(), f.contents.clone()))
         }
     }
     // Pre-flight file-vs-directory prefix conflict across staged outputs (e.g. `out/a` and `out/a/b`)
@@ -349,9 +380,11 @@ pub fn build_project_fmt(
     }
 
     if !check_only {
-        // Phase 1: Verify write permissions on existing files (O_WRONLY without O_TRUNC — never modifies bytes!)
-        // and create O_CREAT|O_EXCL placeholders for new files to catch case-insensitive collisions before writing.
+        // Phase 1: Verify write permissions on existing files (O_WRONLY without O_TRUNC — never modifies bytes!),
+        // capture original permission bits, and create O_CREAT|O_EXCL placeholders for new files.
         let created_placeholders: Vec<str> = []
+        let existed_before: Vec<bool> = []
+        let orig_modes: Vec<Option<u32>> = []
         let phase1_err: Option<str> = .None
         for si in 0..staged.len() {
             let p = staged[si].1.clone()
@@ -379,6 +412,8 @@ pub fn build_project_fmt(
                     phase1_err = .Some("failed to write '$p' (permission denied); no files were written")
                     break
                 }
+                existed_before.push(true)
+                orig_modes.push(os_file_mode(p))
             } else {
                 let parent = try { std.path.parent(p)? } catch { NotFound => "." }
                 if !parent.is_empty() && parent != "." {
@@ -400,6 +435,8 @@ pub fn build_project_fmt(
                     break
                 }
                 created_placeholders.push(p.clone())
+                existed_before.push(false)
+                orig_modes.push(.None)
                 if os_inode_id(p) is .Some(ino_id) {
                     if seen_inodes.get_view(ino_id) is .Some(first_p) {
                         phase1_err = .Some("output files '${first_p.to_owned()}' and '$p' are one file on disk; no files were written")
@@ -449,6 +486,10 @@ pub fn build_project_fmt(
                 break
             }
             tmp_paths.push(tmp_p.clone())
+            // Restrict staging file mode BEFORE writing content if the existing destination had tighter permissions (e.g. 0600, 0200).
+            if orig_modes[si] is .Some(orig_m) {
+                os_set_file_mode(tmp_p, (orig_m & 511u32) | 128u32)
+            }
             let w_ok = try {
                 write_output_file(tmp_p, contents)?
                 true
@@ -459,6 +500,9 @@ pub fn build_project_fmt(
                 phase2_err = .Some("failed to stage output '$p' (write limit or I/O error); no destination files were modified")
                 break
             }
+            if orig_modes[si] is .Some(orig_m) {
+                os_set_file_mode(tmp_p, orig_m & 511u32)
+            }
         }
         if phase2_err is .Some(emsg) {
             cleanup_paths(tmp_paths.view_of())
@@ -467,9 +511,63 @@ pub fn build_project_fmt(
             return 1
         }
 
-        // Phase 3: Atomically rename every staged temp file into place.
+        // Phase 3A: Move every pre-existing destination aside to a collision-free sibling backup via `rename`.
+        // If any destination cannot be replaced (e.g. macOS ACL `deny delete`), restore all moved originals
+        // and clean up all staged files + newly created placeholders so disk state is 100% unchanged!
+        let moved_originals: Vec<(str, str)> = []
+        let phase3a_err: Option<str> = .None
         for si in 0..staged.len() {
-            let p = staged[si].1
+            if !existed_before[si] { continue }
+            let p = staged[si].1.clone()
+            let parent = try { std.path.parent(p)? } catch { NotFound => "." }
+            let fname = try { std.path.file_name(p)? } catch { NotFound => "out" }
+            let chosen_bak: Option<str> = .None
+            for attempt in 0..64 {
+                let bak_name = if attempt == 0 {
+                    ".kento-bak-${std.text.show(si)}-$fname"
+                } else {
+                    ".kento-bak-${std.text.show(si)}-${std.text.show(attempt)}-$fname"
+                }
+                let cand = if parent.is_empty() || parent == "." { bak_name } else { std.path.join(parent, bak_name) }
+                let bak_exists = try { std.sys.Fs.exists(cand)? } catch { std.sys.IoError { .. } => true }
+                if !bak_exists {
+                    chosen_bak = .Some(cand)
+                    break
+                }
+            }
+            let .Some(bak_p) = chosen_bak else {
+                phase3a_err = .Some("failed to allocate backup path for '$p'; all outputs were restored")
+                break
+            }
+            let mv_ok = try {
+                std.sys.Fs.rename(p, bak_p)?
+                true
+            } catch {
+                std.sys.IoError { .. } => false,
+            }
+            if !mv_ok {
+                phase3a_err = .Some("failed to replace existing output '$p' (permission denied or delete-protected); all outputs were restored")
+                break
+            }
+            moved_originals.push((bak_p, p))
+        }
+        if phase3a_err is .Some(emsg) {
+            let ri = moved_originals.len()
+            while ri > 0 {
+                ri -= 1
+                let _ = try { std.sys.Fs.rename(moved_originals[ri].0, moved_originals[ri].1)? } catch { std.sys.IoError { .. } => () }
+            }
+            cleanup_paths(tmp_paths.view_of())
+            cleanup_paths(created_placeholders.view_of())
+            std.sys.Stdio.eprintln("error: $emsg")
+            return 1
+        }
+
+        // Phase 3B: Atomically rename every staged temp file into its destination.
+        let committed_new: Vec<str> = []
+        let phase3b_err: Option<str> = .None
+        for si in 0..staged.len() {
+            let p = staged[si].1.clone()
             let tmp_p = tmp_paths[si]
             let r_ok = try {
                 std.sys.Fs.rename(tmp_p, p)?
@@ -478,10 +576,27 @@ pub fn build_project_fmt(
                 std.sys.IoError { .. } => false,
             }
             if !r_ok {
-                cleanup_paths(tmp_paths.view_of())
-                std.sys.Stdio.eprintln("error: failed to commit staged output '$p'")
-                return 1
+                phase3b_err = .Some("failed to commit staged output '$p'; all outputs were restored")
+                break
             }
+            committed_new.push(p)
+        }
+        if phase3b_err is .Some(emsg) {
+            cleanup_paths(committed_new.view_of())
+            let ri = moved_originals.len()
+            while ri > 0 {
+                ri -= 1
+                let _ = try { std.sys.Fs.rename(moved_originals[ri].0, moved_originals[ri].1)? } catch { std.sys.IoError { .. } => () }
+            }
+            cleanup_paths(tmp_paths.view_of())
+            cleanup_paths(created_placeholders.view_of())
+            std.sys.Stdio.eprintln("error: $emsg")
+            return 1
+        }
+
+        // Phase 3C: Commit succeeded — remove all temporary backup files.
+        for mo in moved_originals {
+            let _ = try { std.sys.Fs.remove(mo.0)? } catch { std.sys.IoError { .. } => () }
         }
         return 0
     }
