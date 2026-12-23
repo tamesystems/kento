@@ -839,18 +839,31 @@ pub fn Config.discover(dir: str) -> (Config, str) needs { std.sys.Fs } fails { C
     let tok_sub = std.path.join(dir, "tokens")
     let has_tok_sub = try { std.sys.Fs.exists(tok_sub)? } catch { std.sys.IoError { .. } => false }
     if has_tok_sub {
-        let sub_entries = try { std.sys.Fs.list(tok_sub)? } catch { std.sys.IoError { .. } => [] }
-        for e in sub_entries {
-            if e.name.ends_with(".tokens.json") || e.name == "tokens.json" {
-                sources.push("tokens/${e.name}")
-            }
-        }
+        collect_tokens_recursive(dir, "tokens", 0, mut sources)
     }
     sources.sort()
     if !sources.is_empty() {
         return (Config.zero_config("design-system", .None, sources), dir.clone())
     }
     fail ConfigError { message: "no kento.toml, *.resolver.json, or *.tokens.json found in '$dir'; run 'kento init' or pass '--manifest <path>'" }
+}
+
+fn collect_tokens_recursive(root_dir: str, rel_dir: str, depth: u64, mut sources: Vec<str>) needs { std.sys.Fs } {
+    if depth >= 8 { return }
+    let full = std.path.join(root_dir, rel_dir)
+    let entries = try { std.sys.Fs.list(full)? } catch { std.sys.IoError { .. } => return }
+    for e in entries {
+        let child_rel = "$rel_dir/${e.name}"
+        let child_full = std.path.join(root_dir, child_rel)
+        let st_kind = try { std.sys.Fs.stat(child_full)?.kind } catch { std.sys.IoError { .. } => std.sys.FileKind.File }
+        if st_kind == .Dir {
+            if !e.name.starts_with(".") {
+                collect_tokens_recursive(root_dir, child_rel, depth + 1, mut sources)
+            }
+        } else if e.name.ends_with(".tokens.json") || e.name == "tokens.json" {
+            sources.push(child_rel)
+        }
+    }
 }
 
 /// Loads an explicit manifest (`kento.toml`, directory, `.resolver.json`, or `.tokens.json`) or auto-discovers from `.`.

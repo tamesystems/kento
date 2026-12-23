@@ -100,6 +100,22 @@ pub fn render_dtcg_bundle(graph: TokenGraph, resolved: Map<str, ResolvedToken>, 
             leaf.push_str(", \"$$deprecated\": ")
             if dep == "true" { leaf.push_str("true") } else { std.json.push_str(mut leaf, dep) }
         }
+        if !tok.extensions.is_empty() {
+            leaf.push_str(", \"$$extensions\": {")
+            let ekeys: Vec<str> = []
+            for ek in tok.extensions.keys_view() { ekeys.push(ek.clone()) }
+            ekeys.sort()
+            for ei in 0..ekeys.len() {
+                let ek = ekeys[ei]
+                if tok.extensions.get_view(ek) is .Some(ev) {
+                    if ei > 0 { leaf.push_str(", ") }
+                    std.json.push_str(mut leaf, ek)
+                    leaf.push_str(": ")
+                    leaf.push_str(ev.to_owned().encode())
+                }
+            }
+            leaf.push_byte('}')
+        }
         leaf.push_str(" }")
         entries.push((path.clone(), leaf.to_str() ?? "{}"))
     }
@@ -118,13 +134,31 @@ pub fn render_figma(graph: TokenGraph, resolved: Map<str, ResolvedToken>, target
     let sorted: Vec<str> = []
     for k in keys { sorted.push(k.clone()) }
     sorted.sort()
+    let var_id_list: Vec<str> = []
     for path in sorted {
-        let figma_name = transform_token_path(path, target).replace(".", "/")
-        var_ids.insert(path.clone(), "VariableID:$figma_name")
+        if resolved.get_view(path) is .Some(tok) {
+            if tok.typed is .Some(typed) {
+                let supported = match typed {
+                    .Color { .. } | .Dimension { .. } | .Duration { .. } | .Number { .. } | .FontWeight { .. } | .FontFamily { .. } => true,
+                    _ => false,
+                }
+                if supported {
+                    let figma_name = transform_token_path(path, target).replace(".", "/")
+                    let vid = "VariableID:$figma_name"
+                    var_ids.insert(path.clone(), vid.clone())
+                    var_id_list.push(vid)
+                }
+            }
+        }
     }
 
     let out = std.bytes.Bytes.with_capacity(sorted.len() * 220 + 512)
-    out.push_str("{\n  \"meta\": {\n    \"variableCollections\": {\n      \"$col_id\": {\n        \"id\": \"$col_id\",\n        \"name\": \"Tokens\",\n        \"defaultModeId\": \"$mode_id\",\n        \"modes\": [{ \"modeId\": \"$mode_id\", \"name\": \"default\" }]\n      }\n    },\n    \"variables\": {\n")
+    out.push_str("{\n  \"meta\": {\n    \"variableCollections\": {\n      \"$col_id\": {\n        \"id\": \"$col_id\",\n        \"name\": \"Tokens\",\n        \"defaultModeId\": \"$mode_id\",\n        \"modes\": [{ \"modeId\": \"$mode_id\", \"name\": \"default\" }],\n        \"variableIds\": [")
+    for vi in 0..var_id_list.len() {
+        if vi > 0 { out.push_str(", ") }
+        std.json.push_str(mut out, var_id_list[vi])
+    }
+    out.push_str("]\n      }\n    },\n    \"variables\": {\n")
     let wrote = false
     for path in sorted {
         let .Some(tok) = resolved.get_view(path) else { continue }
@@ -137,6 +171,7 @@ pub fn render_figma(graph: TokenGraph, resolved: Map<str, ResolvedToken>, target
                 .Some(("COLOR", "{ \"r\": ${fmt_f64(rgb.0)}, \"g\": ${fmt_f64(rgb.1)}, \"b\": ${fmt_f64(rgb.2)}, \"a\": ${fmt_f64(v.alpha)} }"))
             },
             .Dimension { v } => .Some(("FLOAT", fmt_f64(dimension_to_dp(v, target.rem_base)))),
+            .Duration { v } => .Some(("FLOAT", fmt_f64(duration_to_ms(v)))),
             .Number { v } => .Some(("FLOAT", fmt_f64(v))),
             .FontWeight { v } => .Some(("FLOAT", std.text.show(v))),
             .FontFamily { v } => .Some(("STRING", json_quote(primary_font_name(v)))),
@@ -169,18 +204,24 @@ pub fn render_figma(graph: TokenGraph, resolved: Map<str, ResolvedToken>, target
             out.push_str(kv.0)
             out.push_str("\",\n        \"description\": ")
             std.json.push_str(mut out, tok.description ?? "")
-            let scopes: Vec<str> = if target.roles {
-                classify_token_role(tok.to_owned(), resolved).0.figma_scopes()
+            out.push_str(",\n        \"scopes\": ")
+            if tok.extensions.get_view("org.kento.figmaScopes") is .Some(exact_scopes) {
+                out.push_str(exact_scopes.to_owned().encode())
             } else {
-                let d: Vec<str> = ["ALL_SCOPES"]
-                d
+                let scopes: Vec<str> = if target.roles {
+                    classify_token_role(tok.to_owned(), resolved).0.figma_scopes()
+                } else {
+                    let d: Vec<str> = ["ALL_SCOPES"]
+                    d
+                }
+                out.push_byte('[')
+                for si in 0..scopes.len() {
+                    if si > 0 { out.push_str(", ") }
+                    std.json.push_str(mut out, scopes[si])
+                }
+                out.push_byte(']')
             }
-            out.push_str(",\n        \"scopes\": [")
-            for si in 0..scopes.len() {
-                if si > 0 { out.push_str(", ") }
-                std.json.push_str(mut out, scopes[si])
-            }
-            out.push_str("],\n        \"valuesByMode\": { \"$mode_id\": ")
+            out.push_str(",\n        \"valuesByMode\": { \"$mode_id\": ")
             out.push_str(val_expr)
             out.push_str(" }\n      }")
         }

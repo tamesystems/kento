@@ -66,6 +66,22 @@ fn push_diags_array(mut out: std.bytes.Bytes, diags: [kento.Diagnostic]) {
     out.push_byte(']')
 }
 
+fn push_str_map_obj(mut out: std.bytes.Bytes, m: Map<str, str>) {
+    out.push_byte('{')
+    let keys: Vec<str> = []
+    for k in m.keys_view() { keys.push(k.clone()) }
+    keys.sort()
+    for i in 0..keys.len() {
+        let k = keys[i]
+        let .Some(v) = m.get_view(k) else { continue }
+        if i > 0 { out.push_byte(',') }
+        std.json.push_str(mut out, k)
+        out.push_byte(':')
+        std.json.push_str(mut out, v.to_owned())
+    }
+    out.push_byte('}')
+}
+
 fn push_resolved_tokens_obj(mut out: std.bytes.Bytes, tokens: Map<str, kento.ResolvedToken>) {
     out.push_byte('{')
     let keys: Vec<str> = []
@@ -85,6 +101,16 @@ fn push_resolved_tokens_obj(mut out: std.bytes.Bytes, tokens: Map<str, kento.Res
         }
         out.push_str(",\"value\":")
         out.push_str(tok.value.encode())
+        out.push_str(",\"description\":")
+        match tok.description {
+            .Some(d) => std.json.push_str(mut out, d),
+            .None => out.push_str("null"),
+        }
+        out.push_str(",\"deprecated\":")
+        match tok.deprecated {
+            .Some(dep) => std.json.push_str(mut out, dep),
+            .None => out.push_str("null"),
+        }
         out.push_str(",\"alias_chain\":[")
         for ai in 0..tok.alias_chain.len() {
             if ai > 0 { out.push_byte(',') }
@@ -265,7 +291,21 @@ fn handle_composite_color(req: std.json.Value) -> str {
         out.push_str(",\"hex\":")
         std.json.push_str(mut out, hx)
     }
-    out.push_byte('}')
+    out.push_str(",\"color\":{\"colorSpace\":")
+    std.json.push_str(mut out, comp.color_space.as_str())
+    out.push_str(",\"components\":[")
+    out.push_str(kento.fmt_f64(comp.c0.as_f64_or_zero()))
+    out.push_byte(',')
+    out.push_str(kento.fmt_f64(comp.c1.as_f64_or_zero()))
+    out.push_byte(',')
+    out.push_str(kento.fmt_f64(comp.c2.as_f64_or_zero()))
+    out.push_str("],\"alpha\":")
+    out.push_str(kento.fmt_f64(comp.alpha))
+    if comp.hex is .Some(hx2) {
+        out.push_str(",\"hex\":")
+        std.json.push_str(mut out, hx2)
+    }
+    out.push_str("}}")
     out.to_str() ?? "{\"ok\":false}"
 }
 
@@ -325,7 +365,9 @@ fn handle_project_op(op: str, req: std.json.Value) -> str {
             out.push_u64(check.graph.len())
             out.push_str(",\"resolved_count\":")
             out.push_u64(check.resolved.len())
-            out.push_str(",\"active_contexts\":{},\"errors\":")
+            out.push_str(",\"active_contexts\":")
+            push_str_map_obj(mut out, check.active_contexts)
+            out.push_str(",\"errors\":")
             out.push_u64(errs)
             out.push_str(",\"warnings\":")
             out.push_u64(warns)
@@ -339,7 +381,9 @@ fn handle_project_op(op: str, req: std.json.Value) -> str {
             let out = std.bytes.Bytes.new()
             out.push_str("{\"ok\":")
             out.push_str(if errs == 0 { "true" } else { "false" })
-            out.push_str(",\"spec\":\"2025.10\",\"active_contexts\":{},\"tokens\":")
+            out.push_str(",\"spec\":\"2025.10\",\"active_contexts\":")
+            push_str_map_obj(mut out, check.active_contexts)
+            out.push_str(",\"tokens\":")
             push_resolved_tokens_obj(mut out, check.resolved)
             out.push_str(",\"diagnostics\":")
             push_diags_array(mut out, check.diagnostics.view_of())
@@ -353,7 +397,9 @@ fn handle_project_op(op: str, req: std.json.Value) -> str {
                 out.push_u64(check.loaded_files)
                 out.push_str(",\"token_count\":")
                 out.push_u64(check.resolved.len())
-                out.push_str(",\"active_contexts\":{},\"files\":[],\"diagnostics\":")
+                out.push_str(",\"active_contexts\":")
+                push_str_map_obj(mut out, check.active_contexts)
+                out.push_str(",\"files\":[],\"diagnostics\":")
                 push_diags_array(mut out, check.diagnostics.view_of())
                 out.push_byte('}')
                 return out.to_str() ?? "{\"ok\":false}"
@@ -373,7 +419,9 @@ fn handle_project_op(op: str, req: std.json.Value) -> str {
                 out.push_u64(check.loaded_files)
                 out.push_str(",\"token_count\":")
                 out.push_u64(check.resolved.len())
-                out.push_str(",\"active_contexts\":{},\"files\":[],\"diagnostics\":")
+                out.push_str(",\"active_contexts\":")
+                push_str_map_obj(mut out, check.active_contexts)
+                out.push_str(",\"files\":[],\"diagnostics\":")
                 push_diags_array(mut out, diags.view_of())
                 out.push_byte('}')
                 return out.to_str() ?? "{\"ok\":false}"
@@ -381,7 +429,7 @@ fn handle_project_op(op: str, req: std.json.Value) -> str {
 
             let gen_files: Vec<kento.GeneratedFile> = []
             for target in cfg.targets {
-                let gres: Result<Vec<kento.GeneratedFile>, str> = if target.plugin == "docs" || target.plugin == "html" || target.plugin == "html-docs" {
+                let gres: Result<Vec<kento.GeneratedFile>, str> = if target.plugin == "docs" || target.plugin == "html" || target.plugin == "html-docs" || target.plugin == "documentation" {
                     if target.contexts && cfg.project.resolver is .Some(rel) {
                         match kento.build_virtual_multi_axis_ir(rel, files_map, ctx_map, cfg.strict) {
                             .Ok(ir) => .Ok([kento.GeneratedFile { path: target.output.clone(), contents: kento.render_multi_context_docs_html_with_targets(cfg.project.name, ir, target, cfg.targets, false) }]),
@@ -473,7 +521,9 @@ fn handle_project_op(op: str, req: std.json.Value) -> str {
             out.push_u64(check.loaded_files)
             out.push_str(",\"token_count\":")
             out.push_u64(check.resolved.len())
-            out.push_str(",\"active_contexts\":{},\"files\":[")
+            out.push_str(",\"active_contexts\":")
+            push_str_map_obj(mut out, check.active_contexts)
+            out.push_str(",\"files\":[")
             for i in 0..gen_files.len() {
                 let f = gen_files[i]
                 if i > 0 { out.push_byte(',') }
@@ -758,14 +808,51 @@ fn handle_project_op(op: str, req: std.json.Value) -> str {
             let tp = json_str_field(req, "tokenPath", "")
             match check.resolved.get_view(tp) {
                 .Some(tok) => {
+                    let direct_deps: Vec<str> = []
+                    if check.graph.nodes.get_view(tp) is .Some(node) {
+                        if node.value is .Alias { target } { direct_deps.push(target.clone()) }
+                    }
+                    let trans_deps = kento.compute_transitive_dependents(check.resolved, tp)
                     let out = std.bytes.Bytes.new()
                     out.push_str("{\"ok\":true,\"path\":")
                     std.json.push_str(mut out, tp)
-                    out.push_str(",\"active_contexts\":{},\"resolved\":{\"path\":")
+                    out.push_str(",\"active_contexts\":")
+                    push_str_map_obj(mut out, check.active_contexts)
+                    out.push_str(",\"resolved\":{\"path\":")
                     std.json.push_str(mut out, tok.path)
+                    out.push_str(",\"token_type\":")
+                    match tok.token_type {
+                        .Some(tt) => std.json.push_str(mut out, tt.as_dtcg_str()),
+                        .None => out.push_str("null"),
+                    }
                     out.push_str(",\"value\":")
                     out.push_str(tok.value.encode())
-                    out.push_str("},\"direct_dependencies\":[],\"transitive_dependents\":[]}")
+                    out.push_str(",\"description\":")
+                    match tok.description {
+                        .Some(d) => std.json.push_str(mut out, d),
+                        .None => out.push_str("null"),
+                    }
+                    out.push_str(",\"deprecated\":")
+                    match tok.deprecated {
+                        .Some(dep) => std.json.push_str(mut out, dep),
+                        .None => out.push_str("null"),
+                    }
+                    out.push_str(",\"alias_chain\":[")
+                    for ai in 0..tok.alias_chain.len() {
+                        if ai > 0 { out.push_byte(',') }
+                        std.json.push_str(mut out, tok.alias_chain[ai])
+                    }
+                    out.push_str("]},\"direct_dependencies\":[")
+                    for di in 0..direct_deps.len() {
+                        if di > 0 { out.push_byte(',') }
+                        std.json.push_str(mut out, direct_deps[di])
+                    }
+                    out.push_str("],\"transitive_dependents\":[")
+                    for ti in 0..trans_deps.len() {
+                        if ti > 0 { out.push_byte(',') }
+                        std.json.push_str(mut out, trans_deps[ti])
+                    }
+                    out.push_str("]}")
                     out.to_str() ?? "{\"ok\":false}"
                 },
                 .None => err_json("token '$tp' not found"),

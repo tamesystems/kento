@@ -908,7 +908,25 @@ pub fn render_multi_context_flutter(ir: MultiAxisIR, target: TargetConfig) -> st
         write_flutter_theme_args(mut out, color_keys.view_of(), sfilt, target)
         out.push_str("  );\n")
     }
-    out.push_str("\n  @override\n  KentoTheme copyWith() => this;\n\n  @override\n  KentoTheme lerp(covariant ThemeExtension<KentoTheme>? other, double t) {\n    if (other is! KentoTheme) return this;\n    return KentoTheme(\n")
+    out.push_str("\n  @override\n  KentoTheme copyWith({\n")
+    for path in color_keys {
+        let id = escape_dart_ident(to_camel_ident(transform_token_path(path, target)))
+        out.push_str("    Color? ")
+        out.push_str(id)
+        out.push_str(",\n")
+    }
+    out.push_str("  }) {\n    return KentoTheme(\n")
+    for path in color_keys {
+        let id = escape_dart_ident(to_camel_ident(transform_token_path(path, target)))
+        out.push_str("      ")
+        out.push_str(id)
+        out.push_str(": ")
+        out.push_str(id)
+        out.push_str(" ?? this.")
+        out.push_str(id)
+        out.push_str(",\n")
+    }
+    out.push_str("    );\n  }\n\n  @override\n  KentoTheme lerp(covariant ThemeExtension<KentoTheme>? other, double t) {\n    if (other is! KentoTheme) return this;\n    return KentoTheme(\n")
     for path in color_keys {
         let id = to_camel_ident(transform_token_path(path, target))
         out.push_str("      ")
@@ -1037,7 +1055,42 @@ pub fn render_multi_context_figma(ir: MultiAxisIR, target: TargetConfig) -> str 
     let default_mode = if !ir.axes.is_empty() { ir.axes[0].default_value.clone() } else { "default" }
     let col_id = "VariableCollectionId:kento"
     let def_mode_id = "mode:$default_mode"
-    let out = std.bytes.Bytes.with_capacity(base_filt.len() * 240 + 512)
+
+    // Collect union of all keys across baseline and all slices
+    let union_set: Set<str> = Set.new()
+    for k in base_filt.keys_view() { union_set.insert(k.clone()) }
+    for sl in ir.slices {
+        let sf = filter_resolved(sl.resolved, target)
+        for k in sf.keys_view() { union_set.insert(k.clone()) }
+    }
+    let all_keys: Vec<str> = []
+    for k in union_set.items_view() { all_keys.push(k.clone()) }
+    all_keys.sort()
+
+    let var_ids: Map<str, str> = Map.new()
+    let var_id_list: Vec<str> = []
+    for path in all_keys {
+        let rep_tok: Option<ResolvedToken> = match base_filt.get_view(path) {
+            .Some(t) => .Some(t.to_owned()),
+            .None => {
+                let found: Option<ResolvedToken> = .None
+                for sl in ir.slices {
+                    if sl.resolved.get_view(path) is .Some(st) { found = .Some(st.to_owned()); break }
+                }
+                found
+            },
+        }
+        if rep_tok is .Some(rt) {
+            if figma_kind_and_val(rt, target.rem_base).is_some() {
+                let figma_name = transform_token_path(path, target).replace(".", "/")
+                let vid = "VariableID:$figma_name"
+                var_ids.insert(path.clone(), vid.clone())
+                var_id_list.push(vid)
+            }
+        }
+    }
+
+    let out = std.bytes.Bytes.with_capacity(all_keys.len() * 240 + 512)
     out.push_str("{\n  \"meta\": {\n    \"variableCollections\": {\n      \"$col_id\": {\n        \"id\": \"$col_id\",\n        \"name\": \"Tokens\",\n        \"defaultModeId\": \"$def_mode_id\",\n        \"modes\": [{ \"modeId\": \"$def_mode_id\", \"name\": ")
     std.json.push_str(mut out, default_mode)
     out.push_str(" }")
@@ -1047,11 +1100,26 @@ pub fn render_multi_context_figma(ir: MultiAxisIR, target: TargetConfig) -> str 
         std.json.push_str(mut out, lbl)
         out.push_str(" }")
     }
+    out.push_str("],\n        \"variableIds\": [")
+    for vi in 0..var_id_list.len() {
+        if vi > 0 { out.push_str(", ") }
+        std.json.push_str(mut out, var_id_list[vi])
+    }
     out.push_str("]\n      }\n    },\n    \"variables\": {\n")
     let wrote = false
-    for path in sorted_keys(base_filt) {
-        let .Some(tok) = base_filt.get_view(path) else { continue }
-        let .Some(kv_base) = figma_kind_and_val(tok.to_owned(), target.rem_base) else { continue }
+    for path in all_keys {
+        let rep_opt: Option<ResolvedToken> = match base_filt.get_view(path) {
+            .Some(t) => .Some(t.to_owned()),
+            .None => {
+                let found: Option<ResolvedToken> = .None
+                for sl in ir.slices {
+                    if sl.resolved.get_view(path) is .Some(st) { found = .Some(st.to_owned()); break }
+                }
+                found
+            },
+        }
+        let .Some(rep_tok) = rep_opt else { continue }
+        let .Some(kv_rep) = figma_kind_and_val(rep_tok.clone(), target.rem_base) else { continue }
         if wrote { out.push_str(",\n") }
         wrote = true
         let figma_name = transform_token_path(path, target).replace(".", "/")
@@ -1063,24 +1131,41 @@ pub fn render_multi_context_figma(ir: MultiAxisIR, target: TargetConfig) -> str 
         out.push_str(", \"name\": ")
         std.json.push_str(mut out, figma_name)
         out.push_str(", \"variableCollectionId\": \"$col_id\", \"resolvedType\": \"")
-        out.push_str(kv_base.0)
-        out.push_str("\"")
-        if target.roles {
-            let scopes = classify_token_role(tok.to_owned(), base_filt).0.figma_scopes()
-            out.push_str(", \"scopes\": [")
+        out.push_str(kv_rep.0)
+        out.push_str("\", \"description\": ")
+        std.json.push_str(mut out, rep_tok.description ?? "")
+        out.push_str(", \"scopes\": ")
+        if rep_tok.extensions.get_view("org.kento.figmaScopes") is .Some(exact_scopes) {
+            out.push_str(exact_scopes.to_owned().encode())
+        } else if target.roles {
+            let scopes = classify_token_role(rep_tok, base_filt).0.figma_scopes()
+            out.push_byte('[')
             for si in 0..scopes.len() {
                 if si > 0 { out.push_str(", ") }
                 std.json.push_str(mut out, scopes[si])
             }
             out.push_byte(']')
+        } else {
+            out.push_str("[\"ALL_SCOPES\"]")
         }
-        out.push_str(", \"valuesByMode\": { \"$def_mode_id\": ")
-        out.push_str(kv_base.1)
+        out.push_str(", \"valuesByMode\": { ")
+        let wrote_mode = false
+        if base_filt.get_view(path) is .Some(bt) {
+            if figma_kind_and_val(bt.to_owned(), target.rem_base) is .Some(kv_b) {
+                let val_expr = figma_maybe_alias(ir.base_graph, path, kv_b.1, var_ids, target.preserve_references)
+                out.push_str("\"$def_mode_id\": ")
+                out.push_str(val_expr)
+                wrote_mode = true
+            }
+        }
         for sl in ir.slices {
             if sl.resolved.get_view(path) is .Some(st) {
                 if figma_kind_and_val(st.to_owned(), target.rem_base) is .Some(kv_s) {
-                    out.push_str(", \"mode:${slice_label(sl)}\": ")
-                    out.push_str(kv_s.1)
+                    if wrote_mode { out.push_str(", ") }
+                    wrote_mode = true
+                    let val_expr = figma_maybe_alias(sl.graph, path, kv_s.1, var_ids, target.preserve_references)
+                    out.push_str("\"mode:${slice_label(sl)}\": ")
+                    out.push_str(val_expr)
                 }
             }
         }
@@ -1088,6 +1173,23 @@ pub fn render_multi_context_figma(ir: MultiAxisIR, target: TargetConfig) -> str 
     }
     out.push_str("\n    }\n  }\n}\n")
     out.to_str() ?? "{}\n"
+}
+
+fn figma_maybe_alias(graph: TokenGraph, path: str, fallback: str, var_ids: Map<str, str>, preserve_refs: bool) -> str {
+    if preserve_refs {
+        if graph.nodes.get_view(path) is .Some(node) {
+            if node.value is .Alias { target: at } {
+                if var_ids.get_view(at) is .Some(tvid) {
+                    let b = std.bytes.Bytes.new()
+                    b.push_str("{ \"type\": \"VARIABLE_ALIAS\", \"id\": ")
+                    std.json.push_str(mut b, tvid.to_owned())
+                    b.push_str(" }")
+                    return b.to_str() ?? fallback
+                }
+            }
+        }
+    }
+    fallback.clone()
 }
 
 pub fn render_multi_context_tokens_studio(ir: MultiAxisIR, target: TargetConfig) -> str {
@@ -1210,6 +1312,7 @@ fn figma_kind_and_val(tok: ResolvedToken, rem_base: f64) -> Option<(str, str)> {
             let px = match v.unit { .Px => v.value, .Rem => v.value * rem_base }
             .Some(("FLOAT", fmt_f64(px)))
         },
+        .Duration { v } => .Some(("FLOAT", fmt_f64(duration_to_ms(v)))),
         .Number { v } => .Some(("FLOAT", fmt_f64(v))),
         .FontWeight { v } => .Some(("FLOAT", std.text.show(v))),
         .FontFamily { v } => {
@@ -1444,7 +1547,7 @@ pub fn render_multi_context_target(
             files.push(GeneratedFile { path: target.output.clone(), contents: render_lit(render_multi_axis_css(ir, lit_target)) })
         },
         "typescript" | "ts" => files.push(GeneratedFile { path: target.output.clone(), contents: render_multi_context_ts(ir, target, false) }),
-        "react-native" | "rn" => files.push(GeneratedFile { path: target.output.clone(), contents: render_multi_context_ts(ir, target, true) }),
+        "react-native" | "rn" | "react-native-stylesheet" => files.push(GeneratedFile { path: target.output.clone(), contents: render_multi_context_ts(ir, target, true) }),
         "scss" | "sass" => files.push(GeneratedFile { path: target.output.clone(), contents: render_multi_context_scss(ir, target) }),
         "panda" | "pandacss" | "panda-css" => files.push(GeneratedFile { path: target.output.clone(), contents: render_multi_context_panda(ir, target) }),
         "stylex" => files.push(GeneratedFile { path: target.output.clone(), contents: render_multi_context_stylex(ir, target) }),

@@ -1074,7 +1074,7 @@ fn compile_single_target_unsplit(
     match plugin {
         "css" => files.push(GeneratedFile { path: target.output.clone(), contents: render_css(graph, filtered, target) }),
         "tailwind" | "tailwindcss" => files.push(GeneratedFile { path: target.output.clone(), contents: render_tailwind(graph, filtered, target) }),
-        "tailwind-v3" | "tailwind3" => files.push(GeneratedFile { path: target.output.clone(), contents: render_tailwind_v3(filtered, target) }),
+        "tailwind-v3" | "tailwind3" | "tailwindcss-v3" => files.push(GeneratedFile { path: target.output.clone(), contents: render_tailwind_v3(filtered, target) }),
         "scss" | "sass" => files.push(GeneratedFile { path: target.output.clone(), contents: render_scss(graph, filtered, target) }),
         "lit" | "css-sheet" | "constructable-css" => {
             let lit_target = TargetConfig {
@@ -1091,7 +1091,7 @@ fn compile_single_target_unsplit(
         "typescript" | "ts" => files.push(GeneratedFile { path: target.output.clone(), contents: render_typescript(filtered, target) }),
         "json" => files.push(GeneratedFile { path: target.output.clone(), contents: render_json(filtered) }),
         "dtcg" | "dtcg-bundle" | "bundle" => files.push(GeneratedFile { path: target.output.clone(), contents: render_dtcg_bundle(graph, filtered, target) }),
-        "react-native" | "rn" => files.push(GeneratedFile { path: target.output.clone(), contents: render_react_native(filtered, target) }),
+        "react-native" | "rn" | "react-native-stylesheet" => files.push(GeneratedFile { path: target.output.clone(), contents: render_react_native(filtered, target) }),
         "flutter" | "dart" => files.push(GeneratedFile { path: target.output.clone(), contents: render_flutter(filtered, target) }),
         "swift" | "swiftui" | "ios" => files.push(GeneratedFile { path: target.output.clone(), contents: render_swift(filtered, target) }),
         "xcassets" | "ios-xcassets" => {
@@ -1102,7 +1102,7 @@ fn compile_single_target_unsplit(
         "android-xml" | "android_xml" | "xml" => files.push(GeneratedFile { path: target.output.clone(), contents: render_android_xml(filtered, target) }),
         "figma" | "figma-variables" => files.push(GeneratedFile { path: target.output.clone(), contents: render_figma(graph, filtered, target) }),
         "tokens-studio" | "tokens_studio" => files.push(GeneratedFile { path: target.output.clone(), contents: render_tokens_studio(graph, filtered, target) }),
-        "docs" | "html" | "html-docs" => files.push(GeneratedFile { path: target.output.clone(), contents: render_web_studio_html("Design Tokens", graph, filtered, target, false) }),
+        "docs" | "html" | "html-docs" | "documentation" => files.push(GeneratedFile { path: target.output.clone(), contents: render_web_studio_html("Design Tokens", graph, filtered, target, false) }),
         other => return .Err("unknown target plugin '$other'"),
     }
     .Ok(files)
@@ -1116,6 +1116,15 @@ pub fn check_project(
     if cfg.project.resolver is .Some(rel) {
         let full = std.path.join(base_dir, rel)
         return resolve_document_file(full, ctx_overrides, cfg.strict)
+    }
+    if cfg.project.sources.is_empty() {
+        return CheckOutput {
+            loaded_files: 0,
+            active_contexts: Map.new(),
+            graph: TokenGraph.new(),
+            resolved: Map.new(),
+            diagnostics: [Diagnostic { severity: .Error, code: "K001", message: "project manifest specifies neither 'resolver' nor any 'sources'" }],
+        }
     }
     let diagnostics: Vec<Diagnostic> = []
     let merged = std.json.object().finish()
@@ -1462,6 +1471,15 @@ pub fn check_virtual_project(
         return resolve_virtual_document(doc, vfs_parent_dir(rel), files, ctx_overrides, cfg.strict)
     }
 
+    if cfg.project.sources.is_empty() {
+        return CheckOutput {
+            loaded_files: 0,
+            active_contexts: Map.new(),
+            graph: TokenGraph.new(),
+            resolved: Map.new(),
+            diagnostics: [Diagnostic { severity: .Error, code: "K001", message: "project manifest specifies neither 'resolver' nor any 'sources'" }],
+        }
+    }
     let diagnostics: Vec<Diagnostic> = []
     let merged = std.json.object().finish()
     let spans: Map<str, SourceSpan> = Map.new()

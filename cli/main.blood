@@ -486,12 +486,17 @@ fn run_cli() -> u8 needs {
         } else if a == "--lenient" {
             lenient_mode = true
             i += 1
+        } else if a == "--interval-ms" && i + 1 < args.len() {
+            i += 2
         } else if a == "--version" && i + 1 < args.len() {
             current_ver = .Some(args[i + 1].clone())
             i += 2
         } else if a == "--help" || a == "-h" {
             print_usage()
             return 0
+        } else if a.starts_with("-") && a != "-" {
+            std.sys.Stdio.eprintln("error: unknown option '$a'")
+            return 2
         } else {
             pos_args.push(a.clone())
             i += 1
@@ -646,12 +651,25 @@ fn run_cli() -> u8 needs {
 
     match cmd {
         "check" => {
-            let out = kento.check_project(cfg, base_dir, ctx_overrides)
+            let eff_cfg = if lenient_mode { kento.Config { strict: false, ..cfg.clone() } } else { cfg.clone() }
+            let out = kento.check_project(eff_cfg, base_dir, ctx_overrides)
             let errs = out.error_count()
             let warns = out.warning_count()
             if format_mode == "json" {
                 let js = kento.render_diagnostics_json(out.diagnostics.view_of(), out.resolved.len())
                 let _ = write_or_stdout(out_path, js)
+            } else if format_mode == "markdown" || format_mode == "md" {
+                let md = std.bytes.Bytes.new()
+                let badge = if errs == 0 { "PASS" } else { "FAIL" }
+                md.push_str("### Kento Validation ($badge)\n\n- **Tokens:** ${std.text.show(out.resolved.len())}\n- **Errors:** ${std.text.show(errs)}\n- **Warnings:** ${std.text.show(warns)}\n")
+                if !out.diagnostics.is_empty() {
+                    md.push_str("\n| Severity | Code | Message |\n| --- | --- | --- |\n")
+                    for d in out.diagnostics {
+                        let sv = if d.severity == .Error { "error" } else { "warning" }
+                        md.push_str("| $sv | ${d.code} | ${d.message} |\n")
+                    }
+                }
+                let _ = write_or_stdout(out_path, md.to_str() ?? "")
             } else {
                 for d in out.diagnostics {
                     std.sys.Stdio.eprintln(format_diagnostic(d))
@@ -660,7 +678,7 @@ fn run_cli() -> u8 needs {
                     std.sys.Stdio.write_out("checked ${std.text.show(out.resolved.len())} tokens ($errs errors, $warns warnings)\n")?
                 } catch { std.sys.IoError { .. } => () }
             }
-            if errs > 0 { 1 } else { 0 }
+            if errs > 0 || (deny_warnings && warns > 0) { 1 } else { 0 }
         },
         "resolve" => {
             let out = kento.check_project(cfg, base_dir, ctx_overrides)
@@ -789,21 +807,32 @@ fn run_cli() -> u8 needs {
                 preserve_references: true,
                 contexts: true,
             }
+            for t in cfg.targets {
+                if t.plugin == "docs" || t.plugin == "html" || t.plugin == "html-docs" || t.plugin == "documentation" {
+                    default_target = t.clone()
+                    break
+                }
+            }
             let html = if cfg.project.resolver is .Some(rel) {
-                match kento.build_multi_axis_ir(std.path.join(base_dir, rel), cfg.strict) {
+                match kento.build_multi_axis_ir_with_ctx(std.path.join(base_dir, rel), ctx_overrides, cfg.strict) {
                     .Ok(ir) => kento.render_multi_context_docs_html_with_targets(cfg.project.name, ir, default_target, cfg.targets, false),
-                    .Err(_) => {
-                        let snaps: Vec<(str, kento.TokenGraph, Map<str, kento.ResolvedToken>)> = [("default", out.graph.clone(), out.resolved.clone())]
-                        kento.render_catalog_html_with_targets(cfg.project.name, "default", snaps, false, default_target, cfg.targets, false)
+                    .Err(e) => {
+                        std.sys.Stdio.eprintln("error: $e")
+                        return 1
                     },
                 }
             } else {
-                let snaps: Vec<(str, kento.TokenGraph, Map<str, kento.ResolvedToken>)> = [("default", out.graph.clone(), out.resolved.clone())]
-                kento.render_catalog_html_with_targets(cfg.project.name, "default", snaps, false, default_target, cfg.targets, false)
+                let ctx_parts: Vec<str> = []
+                for k in out.active_contexts.keys_view() {
+                    if out.active_contexts.get_view(k) is .Some(v) { ctx_parts.push("$k=${v.to_owned()}") }
+                }
+                let ctx_lbl = if ctx_parts.is_empty() { "default" } else { std.text.join(ctx_parts, ", ") }
+                let snaps: Vec<(str, kento.TokenGraph, Map<str, kento.ResolvedToken>)> = [(ctx_lbl.clone(), out.graph.clone(), out.resolved.clone())]
+                kento.render_catalog_html_with_targets(cfg.project.name, ctx_lbl, snaps, false, default_target, cfg.targets, false)
             }
             let dest = match out_path {
                 .Some(p) => p,
-                .None => std.path.join(base_dir, "dist/docs/index.html"),
+                .None => std.path.join(base_dir, default_target.output),
             }
             let rc = write_or_stdout(.Some(dest.clone()), html)
             if rc == 0 {
@@ -815,7 +844,7 @@ fn run_cli() -> u8 needs {
         },
         "export" => {
             if pos_args.is_empty() {
-                std.sys.Stdio.eprintln("usage: kento export <figma|tokens-studio> [-o <path>]")
+                std.sys.Stdio.eprintln("usage: kento export <figma|tokens-studio|dtcg-bundle> [-o <path>] [--all-contexts]")
                 return 2
             }
             let fmt_kind = pos_args[0]
@@ -833,11 +862,32 @@ fn run_cli() -> u8 needs {
                 plugin: fmt_kind.clone(),
                 output: "export.json",
                 preserve_references: true,
+                contexts: all_contexts_flag || cfg.project.resolver.is_some(),
                 root_key: root_key.clone(),
             }
+            if tcfg.contexts && cfg.project.resolver is .Some(rel) && (fmt_kind == "figma" || fmt_kind == "figma-variables" || fmt_kind == "tokens-studio") {
+                match kento.build_multi_axis_ir_with_ctx(std.path.join(base_dir, rel), ctx_overrides, cfg.strict) {
+                    .Ok(ir) => {
+                        let cols = kento.check_target_collisions(tcfg, ir.base_resolved)
+                        if !cols.is_empty() {
+                            std.sys.Stdio.eprintln(kento.format_collisions(cols.view_of()))
+                            return 1
+                        }
+                        match kento.render_multi_context_target(fmt_kind, ir, tcfg) {
+                            .Ok(files) => return write_or_stdout(out_path, if !files.is_empty() { files[0].contents } else { "{}\n" }),
+                            .Err(e) => { std.sys.Stdio.eprintln("error: $e"); return 1 },
+                        }
+                    },
+                    .Err(e) => { std.sys.Stdio.eprintln("error: $e"); return 1 },
+                }
+            }
+            let cols = kento.check_target_collisions(tcfg, out.resolved)
+            if !cols.is_empty() {
+                std.sys.Stdio.eprintln(kento.format_collisions(cols.view_of()))
+                return 1
+            }
             let exported: Result<str, str> = match fmt_kind {
-                "figma" => .Ok(kento.render_figma(out.graph, out.resolved, tcfg)),
-                "figma-variables" => .Ok(kento.render_figma(out.graph, out.resolved, tcfg)),
+                "figma" | "figma-variables" => .Ok(kento.render_figma(out.graph, out.resolved, tcfg)),
                 "tokens-studio" => .Ok(kento.render_tokens_studio(out.graph, out.resolved, tcfg)),
                 "dtcg-bundle" => .Ok(kento.render_dtcg_bundle(out.graph, out.resolved, tcfg)),
                 _ => .Err("unknown export format '$fmt_kind' (expected 'figma', 'tokens-studio', or 'dtcg-bundle')"),
@@ -1013,8 +1063,7 @@ fn run_cli() -> u8 needs {
             run_lsp_stdio(out.resolved)
         },
         "mcp" => {
-            let out = kento.check_project(cfg, base_dir, ctx_overrides)
-            run_mcp_stdio(cfg.project.name, out.resolved)
+            run_mcp_stdio_live(cfg, base_dir, ctx_overrides)
         },
         "tui" => {
             let out = kento.check_project(cfg, base_dir, ctx_overrides)

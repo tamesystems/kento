@@ -551,13 +551,29 @@ pub fn render_unocss(resolved: Map<str, ResolvedToken>, target: TargetConfig) ->
     let keys = resolved.keys_view()
     for path in keys {
         let .Some(tok) = resolved.get_view(path) else { continue }
+        let tok_own = tok.to_owned()
         let key = transform_token_path(path, target).replace(".", "-")
         let val = if target.preserve_references {
             "var(${to_css_var_for_target(path, target)})"
         } else {
-            format_css_value(tok)
+            format_css_value(tok_own)
         }
-        match tok.token_type {
+        if target.roles {
+            let r = classify_token_role(tok_own, resolved).0
+            match r {
+                .Color => colors.push((strip_any_prefix(key, ["color-", "colors-"]), val)),
+                .Radius => border_radius.push((strip_any_prefix(key, ["radius-", "border-radius-"]), val)),
+                .FontSize => font_size.push((strip_any_prefix(key, ["font-size-", "typography-"]), val)),
+                .FontFamily => font_family.push((strip_any_prefix(key, ["font-family-", "font-"]), val)),
+                .Shadow => box_shadow.push((strip_any_prefix(key, ["shadow-", "elevation-"]), val)),
+                .Duration => duration.push((strip_any_prefix(key, ["motion-duration-", "duration-"]), val)),
+                .Easing => easing.push((strip_any_prefix(key, ["motion-easing-", "easing-"]), val)),
+                .Spacing | .Size | .BorderWidth | .LetterSpacing | .Blur | .Breakpoint => spacing.push((strip_any_prefix(key, ["spacing-", "space-"]), val)),
+                _ => {},
+            }
+            continue
+        }
+        match tok_own.token_type {
             .Some(.Color) => colors.push((strip_any_prefix(key, ["color-", "colors-"]), val)),
             .Some(.Dimension) => {
                 let lower = ascii_lower(path)

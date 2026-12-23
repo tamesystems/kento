@@ -5,6 +5,16 @@ pub struct GeneratedFile {
     pub contents: str,
 }
 
+fn trim_prefix_token(raw: str) -> str {
+    let s = raw.trim()
+    let start: u64 = 0
+    let end = s.len()
+    while start < end && (s.byte(start) == '.' || s.byte(start) == '-') { start += 1 }
+    while end > start && (s.byte(end - 1) == '.' || s.byte(end - 1) == '-') { end -= 1 }
+    let v: view str = s[start..end]
+    v.to_owned()
+}
+
 pub fn transform_token_path(path: str, target: TargetConfig) -> str {
     let cur = path.clone()
     if cur.ends_with(".$$root") {
@@ -13,7 +23,8 @@ pub fn transform_token_path(path: str, target: TargetConfig) -> str {
     } else if cur == "$$root" {
         cur = "root"
     }
-    if target.strip_prefix is .Some(sp) {
+    if target.strip_prefix is .Some(sp_raw) {
+        let sp = trim_prefix_token(sp_raw)
         if !sp.is_empty() {
             let dot_sp = "$sp."
             if cur.starts_with(dot_sp) {
@@ -22,7 +33,8 @@ pub fn transform_token_path(path: str, target: TargetConfig) -> str {
             }
         }
     }
-    if target.prefix is .Some(pref) {
+    if target.prefix is .Some(pref_raw) {
+        let pref = trim_prefix_token(pref_raw)
         if !pref.is_empty() {
             cur = "$pref.$cur"
         }
@@ -324,7 +336,15 @@ pub fn split_group_output_path(base_output: str, group: str) -> str {
         },
         .None => "",
     }
-    let leaf = "$group$ext"
+    let safe_g = std.bytes.Bytes.with_capacity(group.len())
+    for i in 0..group.len() {
+        let b = group.byte(i)
+        if b >= 'A' && b <= 'Z' { safe_g.push_byte(b + 32) }
+        else if (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '-' || b == '_' { safe_g.push_byte(b) }
+        else { safe_g.push_byte('-') }
+    }
+    let clean_g = safe_g.to_str() ?? "tokens"
+    let leaf = "${if clean_g.is_empty() { "tokens" } else { clean_g }}$ext"
     if parent.is_empty() || parent == "." { leaf } else { std.path.join(parent, leaf) }
 }
 
