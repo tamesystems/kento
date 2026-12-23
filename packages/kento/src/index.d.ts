@@ -194,6 +194,7 @@ export function compileKotlin(
 
 export function compileDocs(
   tokens: string | Record<string, unknown>,
+  options?: { title?: string },
 ): CompileTextResponse;
 
 export function exportFigma(

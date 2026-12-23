@@ -325,7 +325,12 @@ export async function mountPlayground({
       diagsEl.textContent = converted.error;
       return;
     }
-    const res = kento.compileDocs(converted.dtcg);
+    const selectedLabel = presetEl.options?.[presetEl.selectedIndex]?.textContent?.trim();
+    const docTitle =
+      selectedLabel && presetEl.value.startsWith("brand:")
+        ? selectedLabel.replace(/\s*\(.*\)\s*$/, "")
+        : "Design Tokens";
+    const res = kento.compileDocs(converted.dtcg, { title: docTitle });
     if (!res?.ok || !res.output) {
       diagsEl.textContent = res?.error || "Failed to generate standalone docs site.";
       return;

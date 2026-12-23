@@ -353,6 +353,7 @@ pub struct TargetConfig {
     pub split_by_group: bool = false,
     pub light_dark: bool = false,
     pub forced_colors: bool = true,
+    pub uniwind: bool = false,
     pub root_key: Option<str> = .None,
 }
 
@@ -394,7 +395,13 @@ pub struct TestsConfig {
 
 pub struct AuditConfig {
     pub include: Vec<str> = [],
+    pub exclude: Vec<str> = [],
+    pub css_var_prefix: Option<str> = .None,
+    pub allow_colors: Vec<str> = [],
+    pub allow_font_sizes: Vec<str> = [],
     pub allow_z_index: Vec<i64> = [-1, 0, 1],
+    pub rem_base: f64 = 16.0,
+    pub max_color_distance: f64 = 0.08,
     pub baseline: Option<str> = .None,
 }
 
@@ -596,7 +603,13 @@ pub fn Config.parse_toml(raw: str) -> Config fails { ConfigError } {
     if toml_get(entries.view_of(), "audit") is .Some(av_root) {
         if av_root is .Table { entries: ae } {
             let inc: Vec<str> = match toml_get(ae.view_of(), "include") { .Some(x) => toml_as_str_vec(x), .None => [] }
+            let exc: Vec<str> = match toml_get(ae.view_of(), "exclude") { .Some(x) => toml_as_str_vec(x), .None => [] }
+            let cvp: Option<str> = match toml_get(ae.view_of(), "css_var_prefix") { .Some(x) => toml_as_str(x), .None => .None }
+            let ac: Vec<str> = match toml_get(ae.view_of(), "allow_colors") { .Some(x) => toml_as_str_vec(x), .None => [] }
+            let afs: Vec<str> = match toml_get(ae.view_of(), "allow_font_sizes") { .Some(x) => toml_as_str_vec(x), .None => [] }
             let base: Option<str> = match toml_get(ae.view_of(), "baseline") { .Some(x) => toml_as_str(x), .None => .None }
+            let a_rem = match toml_get(ae.view_of(), "rem_base") { .Some(x) => toml_as_f64(x) ?? 16.0, .None => 16.0 }
+            let a_mcd = match toml_get(ae.view_of(), "max_color_distance") { .Some(x) => toml_as_f64(x) ?? 0.08, .None => 0.08 }
             let allow_z: Vec<i64> = [-1, 0, 1]
             if toml_get(ae.view_of(), "allow_z_index") is .Some(zv) {
                 if zv is .Array { items: zitems } {
@@ -607,7 +620,17 @@ pub fn Config.parse_toml(raw: str) -> Config fails { ConfigError } {
                     allow_z = parsed_z
                 }
             }
-            audit_cfg = AuditConfig { include: inc, allow_z_index: allow_z, baseline: base }
+            audit_cfg = AuditConfig {
+                include: inc,
+                exclude: exc,
+                css_var_prefix: cvp,
+                allow_colors: ac,
+                allow_font_sizes: afs,
+                allow_z_index: allow_z,
+                rem_base: a_rem,
+                max_color_distance: a_mcd,
+                baseline: base,
+            }
         }
     }
 
@@ -702,6 +725,10 @@ pub fn Config.parse_toml(raw: str) -> Config fails { ConfigError } {
                         .Some(v) => toml_as_bool(v) ?? true,
                         .None => true,
                     }
+                    let uniwind = match toml_get(tfields.view_of(), "uniwind") {
+                        .Some(v) => toml_as_bool(v) ?? false,
+                        .None => false,
+                    }
                     let root_key: Option<str> = match toml_get(tfields.view_of(), "root_key") {
                         .Some(v) => toml_as_str(v),
                         .None => .None,
@@ -728,6 +755,7 @@ pub fn Config.parse_toml(raw: str) -> Config fails { ConfigError } {
                         split_by_group,
                         light_dark,
                         forced_colors,
+                        uniwind,
                         root_key,
                     })
                 }

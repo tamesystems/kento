@@ -122,12 +122,13 @@ pub fn generate_target_files(
     if target.plugin == "docs" || target.plugin == "html" || target.plugin == "html-docs" {
         if target.contexts && cfg.project.resolver is .Some(rel) {
             let ir = kento.build_multi_axis_ir(std.path.join(base_dir, rel), cfg.strict)?
-            let html = kento.render_multi_context_docs_html(cfg.project.name, ir, target, false)
+            let html = kento.render_multi_context_docs_html_with_targets(cfg.project.name, ir, target, cfg.targets, false)
             let files: Vec<kento.GeneratedFile> = [kento.GeneratedFile { path: target.output.clone(), contents: html }]
             return .Ok(files)
         }
         let filtered = kento.filter_resolved(check.resolved, target)
-        let html = kento.render_web_studio_html(cfg.project.name, check.graph, filtered, target, false)
+        let snaps: Vec<(str, kento.TokenGraph, Map<str, kento.ResolvedToken>)> = [("default", check.graph.clone(), filtered)]
+        let html = kento.render_catalog_html_with_targets(cfg.project.name, "default", snaps, false, target, cfg.targets, false)
         let files: Vec<kento.GeneratedFile> = [kento.GeneratedFile { path: target.output.clone(), contents: html }]
         return .Ok(files)
     }
@@ -506,11 +507,15 @@ fn run_cli() -> u8 needs {
             }
             let html = if cfg.project.resolver is .Some(rel) {
                 match kento.build_multi_axis_ir(std.path.join(base_dir, rel), cfg.strict) {
-                    .Ok(ir) => kento.render_multi_context_docs_html(cfg.project.name, ir, default_target, false),
-                    .Err(_) => kento.render_web_studio_html(cfg.project.name, out.graph, out.resolved, default_target, false),
+                    .Ok(ir) => kento.render_multi_context_docs_html_with_targets(cfg.project.name, ir, default_target, cfg.targets, false),
+                    .Err(_) => {
+                        let snaps: Vec<(str, kento.TokenGraph, Map<str, kento.ResolvedToken>)> = [("default", out.graph.clone(), out.resolved.clone())]
+                        kento.render_catalog_html_with_targets(cfg.project.name, "default", snaps, false, default_target, cfg.targets, false)
+                    },
                 }
             } else {
-                kento.render_web_studio_html(cfg.project.name, out.graph, out.resolved, default_target, false)
+                let snaps: Vec<(str, kento.TokenGraph, Map<str, kento.ResolvedToken>)> = [("default", out.graph.clone(), out.resolved.clone())]
+                kento.render_catalog_html_with_targets(cfg.project.name, "default", snaps, false, default_target, cfg.targets, false)
             }
             let dest = match out_path {
                 .Some(p) => p,

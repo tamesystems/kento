@@ -285,7 +285,7 @@ fn html_escape(s: str) -> str {
 }
 
 pub fn render_html_docs(resolved: Map<str, ResolvedToken>, target: TargetConfig) -> str {
-    render_web_studio_html("Kento", TokenGraph.new(), resolved, target, false)
+    render_web_studio_html("Design Tokens", TokenGraph.new(), resolved, target, false)
 }
 
 /// Renders the unified Kento Web Studio UI.

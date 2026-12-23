@@ -190,10 +190,11 @@ export function compileKotlin(tokens) {
 /**
  * Compile a DTCG 2025.10 document directly to a self-contained static HTML token catalog.
  * @param {string | Record<string, unknown>} tokens
+ * @param {{ title?: string }} [options]
  */
-export function compileDocs(tokens) {
+export function compileDocs(tokens, options = {}) {
   ensureInitialized();
-  return JSON.parse(wasmCompileDocs(toJsonString(tokens)));
+  return JSON.parse(wasmCompileDocs(toJsonString(tokens), options.title));
 }
 
 /**

@@ -33,7 +33,8 @@ export function renderFixDiffHtml({ before, after, changes, highlights, maxHunks
   // Group counts by rule
   const ruleCounts = new Map();
   for (const ch of changes) {
-    ruleCounts.set(ch.rule, (ruleCounts.get(ch.rule) ?? 0) + 1);
+    const key = String(ch.rule || ch.kind || "dtcg-fix");
+    ruleCounts.set(key, (ruleCounts.get(key) ?? 0) + 1);
   }
   const pills = Array.from(ruleCounts.entries())
     .map(

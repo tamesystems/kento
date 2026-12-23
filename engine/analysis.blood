@@ -877,7 +877,7 @@ fn compile_single_target_unsplit(
         "android-xml" | "android_xml" | "xml" => files.push(GeneratedFile { path: target.output.clone(), contents: render_android_xml(filtered, target) }),
         "figma" | "figma-variables" => files.push(GeneratedFile { path: target.output.clone(), contents: render_figma(graph, filtered, target) }),
         "tokens-studio" | "tokens_studio" => files.push(GeneratedFile { path: target.output.clone(), contents: render_tokens_studio(graph, filtered, target) }),
-        "docs" | "html" | "html-docs" => files.push(GeneratedFile { path: target.output.clone(), contents: render_web_studio_html("Kento", graph, filtered, target, false) }),
+        "docs" | "html" | "html-docs" => files.push(GeneratedFile { path: target.output.clone(), contents: render_web_studio_html("Design Tokens", graph, filtered, target, false) }),
         other => return .Err("unknown target plugin '$other'"),
     }
     .Ok(files)
@@ -1212,13 +1212,22 @@ pub fn build_virtual_multi_axis_ir(
     if base_run.error_count() > 0 {
         return .Err("baseline context failed to resolve")
     }
-    let axes = discover_virtual_axes(doc)
+    let raw_axes = discover_virtual_axes(doc)
+    let axes: Vec<ModifierAxis> = []
+    for a in raw_axes {
+        let eff_def = match base_ctx.get_view(a.name) {
+            .Some(v) => v.to_owned(),
+            .None => a.default_value.clone(),
+        }
+        axes.push(ModifierAxis {
+            name: a.name.clone(),
+            default_value: eff_def,
+            values: a.values.clone(),
+        })
+    }
     let slices: Vec<ContextSlice> = []
     for axis in axes {
-        let base_val = match base_ctx.get_view(axis.name) {
-            .Some(v) => v.to_owned(),
-            .None => axis.default_value.clone(),
-        }
+        let base_val = axis.default_value.clone()
         for val in axis.values {
             if val == base_val { continue }
             let ov = base_ctx.clone()

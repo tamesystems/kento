@@ -366,6 +366,10 @@ fn render_row_preview(tok: ResolvedToken, role: TokenRole, css_val: str, rem_bas
         },
         .Some(.Number { v }) => {
             match role {
+                .LineHeight => {
+                    let gap = doc_fmt_1(doc_clamp((v - 0.9) * 4.5, 1.5, 7.5))
+                    "<div class=\"lh-preview\" style=\"gap:${gap}px\" title=\"Line height ${doc_esc(css_val)}\"><span style=\"width:78%\"></span><span style=\"width:100%\"></span><span style=\"width:62%\"></span></div>"
+                },
                 .Opacity => {
                     let a = doc_fmt_2(doc_clamp(v, 0.0, 1.0))
                     "<span class=\"mini-swatch\"><span style=\"background:var(--accent);opacity:$a\"></span></span>"
@@ -377,6 +381,14 @@ fn render_row_preview(tok: ResolvedToken, role: TokenRole, css_val: str, rem_bas
                 .FontWeight => {
                     let wt = doc_fmt_int(doc_clamp(v, 1.0, 1000.0))
                     "<span class=\"typo-row\"><span class=\"typo-specimen\" style=\"font-weight:$wt\">Aa</span></span>"
+                },
+                .ZIndex => {
+                    let icon = if v < 0.0 {
+                        "<svg width=\"14\" height=\"14\" viewBox=\"0 0 16 16\" fill=\"none\" aria-hidden=\"true\"><path d=\"M8 2.2 14 5.5 8 8.8 2 5.5 8 2.2Z\" fill=\"currentColor\" fill-opacity=\"0.28\" stroke=\"currentColor\" stroke-width=\"1.2\" stroke-linejoin=\"round\"/><path d=\"M2.5 8.6 8 11.6 13.5 8.6\" stroke=\"currentColor\" stroke-opacity=\"0.55\" stroke-width=\"1.2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/><path d=\"M2.5 11.4 8 14.3 13.5 11.4\" stroke=\"var(--accent)\" stroke-opacity=\"1\" stroke-width=\"1.2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg>"
+                    } else {
+                        "<svg width=\"14\" height=\"14\" viewBox=\"0 0 16 16\" fill=\"none\" aria-hidden=\"true\"><path d=\"M8 2.2 14 5.5 8 8.8 2 5.5 8 2.2Z\" fill=\"var(--accent)\" fill-opacity=\"0.28\" stroke=\"var(--accent)\" stroke-width=\"1.2\" stroke-linejoin=\"round\"/><path d=\"M2.5 8.6 8 11.6 13.5 8.6\" stroke=\"currentColor\" stroke-opacity=\"0.55\" stroke-width=\"1.2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/><path d=\"M2.5 11.4 8 14.3 13.5 11.4\" stroke=\"currentColor\" stroke-opacity=\"0.35\" stroke-width=\"1.2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg>"
+                    }
+                    "<div class=\"z-preview\" title=\"z-index ${doc_esc(css_val)}\">$icon<span>${doc_esc(css_val)}</span></div>"
                 },
                 _ => "<span class=\"text-pill\">${doc_esc(css_val)}</span>",
             }
@@ -527,6 +539,10 @@ fn render_inspector_preview(
         },
         .Some(.Number { v }) => {
             match role {
+                .LineHeight => {
+                    let lh = fmt_f64(doc_clamp(v, 0.8, 3.0))
+                    "<div class=\"inspector-preview-card\"><div class=\"inspector-preview-stage\" style=\"align-items:stretch\"><div class=\"lh-specimen-box\"><p style=\"line-height:$lh\">Design tokens align spacing, rhythm, and typographic cadence across every platform.</p></div><div class=\"preview-note\">line-height: ${doc_esc(css_val)}</div></div></div>"
+                },
                 .Opacity => {
                     let a = doc_clamp(v, 0.0, 1.0)
                     let pct = doc_fmt_int(a * 100.0)
@@ -605,25 +621,96 @@ fn push_json_str_safe(mut out: std.bytes.Bytes, s: str) {
     out.push_str(raw.replace("<", "\\u003c"))
 }
 
-fn doc_token_snippets_json(mut out: std.bytes.Bytes, path: str, css_var: str, token_type: str) {
-    let camel = to_camel_ident(path)
-    let pascal = to_pascal_ident(path)
-    let ts_path = path.replace("-", "_")
-    out.push_str("{\"css\":")
-    push_json_str_safe(mut out, "var($css_var)")
-    out.push_str(",\"tw\":")
-    let tw_snip = if token_type == "color" { "bg-[var($css_var)]" } else { "[var($css_var)]" }
-    push_json_str_safe(mut out, tw_snip)
-    out.push_str(",\"ts\":")
-    push_json_str_safe(mut out, "tokens.$ts_path")
-    out.push_str(",\"rn\":")
-    push_json_str_safe(mut out, "tokens.$ts_path")
-    out.push_str(",\"swift\":")
-    push_json_str_safe(mut out, "KentoTokens.$camel")
-    out.push_str(",\"kotlin\":")
-    push_json_str_safe(mut out, "KentoTokens.$pascal")
-    out.push_str(",\"flutter\":")
-    push_json_str_safe(mut out, "KentoTokens.$camel")
+fn doc_plugin_label(plugin: str) -> str {
+    match plugin {
+        "css" => "CSS",
+        "tailwind" | "tailwindcss" => "TW v4",
+        "tailwind-v3" | "tailwindcss-v3" => "TW v3",
+        "typescript" | "ts" => "TS",
+        "react-native" | "rn" | "react-native-stylesheet" => "RN",
+        "swift" | "swiftui" | "ios" => "Swift",
+        "kotlin" | "compose" | "android" => "Kotlin",
+        "flutter" | "dart" => "Flutter",
+        "scss" | "sass" => "SCSS",
+        "stylex" => "StyleX",
+        "vanilla-extract" | "ve" => "VE",
+        "panda" | "pandacss" | "panda-css" => "Panda",
+        "unocss" | "uno" => "UnoCSS",
+        "android-xml" | "android_xml" | "xml" => "Android",
+        "xcassets" | "ios-xcassets" => "xcassets",
+        "lit" | "css-sheet" | "constructable-css" => "Lit",
+        other => other.clone(),
+    }
+}
+
+fn doc_snippet_for_target(t: TargetConfig, path: str, token_type: str) -> Option<str> {
+    let transformed = transform_token_path(path, t)
+    let cvar = to_css_var_for_target(path, t)
+    let camel = to_camel_ident(transformed)
+    let pascal = to_pascal_ident(transformed)
+    let ts_path = transformed.replace("-", "_")
+    match t.plugin {
+        "css" | "lit" | "css-sheet" | "constructable-css" => .Some("var($cvar)"),
+        "tailwind" | "tailwindcss" => .Some(if token_type == "color" { "bg-[var($cvar)]" } else { "[var($cvar)]" }),
+        "tailwind-v3" | "tailwindcss-v3" => .Some("theme.$ts_path"),
+        "typescript" | "ts" | "react-native" | "rn" | "react-native-stylesheet" => .Some("tokens.$ts_path"),
+        "scss" | "sass" => .Some("$$${transformed.replace(".", "-")}"),
+        "swift" | "swiftui" | "ios" => .Some("KentoTokens.$camel"),
+        "kotlin" | "compose" | "android" => .Some("KentoTokens.$pascal"),
+        "flutter" | "dart" => .Some("KentoTokens.$camel"),
+        "stylex" => .Some("tokens.$camel"),
+        "vanilla-extract" | "ve" => .Some("vars.$camel"),
+        "panda" | "pandacss" | "panda-css" => .Some("token('$transformed')"),
+        "unocss" | "uno" => .Some("theme.$ts_path"),
+        "android-xml" | "android_xml" | "xml" => {
+            let res_kind = if token_type == "color" { "color" } else { "dimen" }
+            .Some("@$res_kind/${transformed.replace(".", "_").replace("-", "_")}")
+        },
+        "xcassets" | "ios-xcassets" => if token_type == "color" { .Some("Color(\"$transformed\")") } else { .None },
+        _ => .None,
+    }
+}
+
+fn doc_token_snippets_json(
+    mut out: std.bytes.Bytes,
+    path: str,
+    css_var: str,
+    token_type: str,
+    project_targets: Vec<TargetConfig>,
+) {
+    if project_targets.is_empty() {
+        let camel = to_camel_ident(path)
+        let pascal = to_pascal_ident(path)
+        let ts_path = path.replace("-", "_")
+        out.push_str("{\"css\":")
+        push_json_str_safe(mut out, "var($css_var)")
+        out.push_str(",\"tw\":")
+        let tw_snip = if token_type == "color" { "bg-[var($css_var)]" } else { "[var($css_var)]" }
+        push_json_str_safe(mut out, tw_snip)
+        out.push_str(",\"ts\":")
+        push_json_str_safe(mut out, "tokens.$ts_path")
+        out.push_str(",\"rn\":")
+        push_json_str_safe(mut out, "tokens.$ts_path")
+        out.push_str(",\"swift\":")
+        push_json_str_safe(mut out, "KentoTokens.$camel")
+        out.push_str(",\"kotlin\":")
+        push_json_str_safe(mut out, "KentoTokens.$pascal")
+        out.push_str(",\"flutter\":")
+        push_json_str_safe(mut out, "KentoTokens.$camel")
+        out.push_str("}")
+        return
+    }
+    out.push_str("{")
+    let wrote = false
+    for t in project_targets {
+        if doc_snippet_for_target(t, path, token_type) is .Some(snip) {
+            if wrote { out.push_str(",") }
+            wrote = true
+            push_json_str_safe(mut out, t.name)
+            out.push_str(":")
+            push_json_str_safe(mut out, snip)
+        }
+    }
     out.push_str("}")
 }
 
@@ -657,6 +744,34 @@ pub fn render_catalog_html(
     target: TargetConfig,
     live_server: bool,
 ) -> str {
+    let empty_targets: Vec<TargetConfig> = []
+    render_catalog_html_with_targets(project_name, default_context, snapshots, multi_context, target, empty_targets, live_server)
+}
+
+pub fn render_catalog_html_with_targets(
+    project_name: str,
+    default_context: str,
+    snapshots: Vec<(str, TokenGraph, Map<str, ResolvedToken>)>,
+    multi_context: bool,
+    target: TargetConfig,
+    all_targets: Vec<TargetConfig>,
+    live_server: bool,
+) -> str {
+    let project_targets: Vec<TargetConfig> = []
+    let css_name_target = target.clone()
+    let found_css_target = false
+    for pt in all_targets {
+        if pt.plugin == "docs" || pt.plugin == "html" || pt.plugin == "html-docs" || pt.plugin == "documentation" {
+            continue
+        }
+        if !found_css_target && (pt.plugin == "css" || pt.plugin == "tailwind" || pt.plugin == "tailwindcss" || pt.plugin == "lit") {
+            css_name_target = pt.clone()
+            found_css_target = true
+        }
+        if doc_snippet_for_target(pt, "a.b", "color") is .Some(_) {
+            project_targets.push(pt.clone())
+        }
+    }
     let white = ColorValue { color_space: .Srgb, c0: .Number { v: 1.0 }, c1: .Number { v: 1.0 }, c2: .Number { v: 1.0 } }
     let rem_base = if target.rem_base > 0.0 { target.rem_base } else { 16.0 }
     let title = doc_esc(if project_name.is_empty() { "Design Tokens" } else { project_name })
@@ -681,7 +796,7 @@ pub fn render_catalog_html(
             let .Some(tok) = resolved.get_view(path) else { continue }
             let tok_owned = tok.to_owned()
             let css_val = format_css_value(tok_owned)
-            let css_var = to_css_var_for_target(path, target)
+            let css_var = to_css_var_for_target(path, css_name_target)
             let ttype = match tok_owned.token_type {
                 .Some(tt) => tt.as_dtcg_str(),
                 .None => "unknown",
@@ -987,13 +1102,27 @@ pub fn render_catalog_html(
                     push_json_str_safe(mut json, info.dependents[di])
                 }
                 json.push_str("],\"snippets\":")
-                doc_token_snippets_json(mut json, info.path, info.css_var, info.token_type)
+                doc_token_snippets_json(mut json, info.path, info.css_var, info.token_type, project_targets)
                 json.push_str("}")
             }
         }
         json.push_str("}")
     }
-    json.push_str("},\"snippetTabs\":[[\"css\",\"CSS\"],[\"tw\",\"TW v4\"],[\"ts\",\"TS\"],[\"rn\",\"RN\"],[\"swift\",\"Swift\"],[\"kotlin\",\"Kotlin\"],[\"flutter\",\"Flutter\"]],\"snippetDefaults\":true}")
+    if project_targets.is_empty() {
+        json.push_str("},\"snippetTabs\":[[\"css\",\"CSS\"],[\"tw\",\"TW v4\"],[\"ts\",\"TS\"],[\"rn\",\"RN\"],[\"swift\",\"Swift\"],[\"kotlin\",\"Kotlin\"],[\"flutter\",\"Flutter\"]],\"snippetDefaults\":true}")
+    } else {
+        json.push_str("},\"snippetTabs\":[")
+        for ti in 0..project_targets.len() {
+            if ti > 0 { json.push_str(",") }
+            let pt = project_targets[ti]
+            json.push_str("[")
+            push_json_str_safe(mut json, pt.name)
+            json.push_str(",")
+            push_json_str_safe(mut json, doc_plugin_label(pt.plugin))
+            json.push_str("]")
+        }
+        json.push_str("],\"snippetDefaults\":false}")
+    }
 
     // Assemble final document
     let out = std.bytes.Bytes.with_capacity(sections.len() + json.len() + 75000)
@@ -1035,6 +1164,17 @@ pub fn render_multi_context_docs_html(
     target: TargetConfig,
     live_server: bool,
 ) -> str {
+    let empty_targets: Vec<TargetConfig> = []
+    render_multi_context_docs_html_with_targets(project_name, ir, target, empty_targets, live_server)
+}
+
+pub fn render_multi_context_docs_html_with_targets(
+    project_name: str,
+    ir: MultiAxisIR,
+    target: TargetConfig,
+    all_targets: Vec<TargetConfig>,
+    live_server: bool,
+) -> str {
     let snaps: Vec<(str, TokenGraph, Map<str, ResolvedToken>)> = []
     if ir.axes.len() > 0 {
         let primary = ir.axes[0]
@@ -1045,8 +1185,8 @@ pub fn render_multi_context_docs_html(
                 snaps.push((sl.value.clone(), sl.graph.clone(), filter_resolved(sl.resolved, target)))
             }
         }
-        return render_catalog_html(project_name, def_name, snaps, snaps.len() > 1, target, live_server)
+        return render_catalog_html_with_targets(project_name, def_name, snaps, snaps.len() > 1, target, all_targets, live_server)
     }
     snaps.push(("default", ir.base_graph.clone(), filter_resolved(ir.base_resolved, target)))
-    render_catalog_html(project_name, "default", snaps, false, target, live_server)
+    render_catalog_html_with_targets(project_name, "default", snaps, false, target, all_targets, live_server)
 }

@@ -179,12 +179,27 @@ fn handle_compile(req: std.json.Value) -> str {
     let gamut = json_bool_field(req, "gamutFallbacks", false)
     let roles = json_bool_field(req, "roles", false)
     let root_key = json_opt_str(req, "rootKey")
+    let title_opt = json_opt_str(req, "title")
 
     let parsed = kento.parse_str(tokens, .None)
     let res = kento.resolve_graph(parsed.graph, strict)
     let diags: Vec<kento.Diagnostic> = []
-    for d in parsed.diagnostics { diags.push(d.clone()) }
-    for d in res.diagnostics { diags.push(d.clone()) }
+    let has_err = false
+    for d in parsed.diagnostics {
+        if d.severity == .Error { has_err = true }
+        diags.push(d.clone())
+    }
+    for d in res.diagnostics {
+        if d.severity == .Error { has_err = true }
+        diags.push(d.clone())
+    }
+    if has_err {
+        let out = std.bytes.Bytes.new()
+        out.push_str("{\"ok\":false,\"tokenCount\":0,\"output\":null,\"diagnostics\":")
+        push_diags_array(mut out, diags.view_of())
+        out.push_byte('}')
+        return out.to_str() ?? "{\"ok\":false,\"diagnostics\":[]}"
+    }
 
     let target = kento.TargetConfig {
         name: plugin.clone(),
@@ -205,6 +220,19 @@ fn handle_compile(req: std.json.Value) -> str {
             out.push_byte('}')
             return out.to_str() ?? "{\"ok\":false,\"diagnostics\":[]}"
         }
+    }
+    if plugin == "docs" || plugin == "html" || plugin == "html-docs" {
+        let doc_title = title_opt ?? "Design Tokens"
+        let body = kento.render_web_studio_html(doc_title, parsed.graph, res.tokens, target, false)
+        let out = std.bytes.Bytes.with_capacity(body.len() + 128)
+        out.push_str("{\"ok\":true,\"tokenCount\":")
+        out.push_u64(res.tokens.len())
+        out.push_str(",\"output\":")
+        std.json.push_str(mut out, body)
+        out.push_str(",\"diagnostics\":")
+        push_diags_array(mut out, diags.view_of())
+        out.push_byte('}')
+        return out.to_str() ?? "{\"ok\":false}"
     }
     match kento.compile_single_target(plugin, parsed.graph, res.tokens, target) {
         .Ok(files) => {
@@ -388,12 +416,13 @@ fn handle_project_op(op: str, req: std.json.Value) -> str {
                 let gres: Result<Vec<kento.GeneratedFile>, str> = if target.plugin == "docs" || target.plugin == "html" || target.plugin == "html-docs" {
                     if target.contexts && cfg.project.resolver is .Some(rel) {
                         match kento.build_virtual_multi_axis_ir(rel, files_map, ctx_map, cfg.strict) {
-                            .Ok(ir) => .Ok([kento.GeneratedFile { path: target.output.clone(), contents: kento.render_multi_context_docs_html(cfg.project.name, ir, target, false) }]),
+                            .Ok(ir) => .Ok([kento.GeneratedFile { path: target.output.clone(), contents: kento.render_multi_context_docs_html_with_targets(cfg.project.name, ir, target, cfg.targets, false) }]),
                             .Err(e) => .Err(e),
                         }
                     } else {
                         let filtered = kento.filter_resolved(check.resolved, target)
-                        let html = kento.render_web_studio_html(cfg.project.name, check.graph, filtered, target, false)
+                        let snaps: Vec<(str, kento.TokenGraph, Map<str, kento.ResolvedToken>)> = [("default", check.graph.clone(), filtered)]
+                        let html = kento.render_catalog_html_with_targets(cfg.project.name, "default", snaps, false, target, cfg.targets, false)
                         .Ok([kento.GeneratedFile { path: target.output.clone(), contents: html }])
                     }
                 } else if target.contexts && cfg.project.resolver is .Some(rel) {
@@ -757,11 +786,18 @@ fn handle_project_op(op: str, req: std.json.Value) -> str {
                     break
                 }
             }
+            let eff_rem = if cfg.audit.rem_base > 0.0 && cfg.audit.rem_base != 16.0 { cfg.audit.rem_base } else { css_target.rem_base }
+            let eff_prefix: Option<str> = match cfg.audit.css_var_prefix {
+                .Some(p) => .Some(p.clone()),
+                .None => css_target.prefix.clone(),
+            }
             let out = std.bytes.Bytes.with_capacity(check.resolved.len() * 140 + 512)
             out.push_str("{\"ok\":true,\"manifest\":{\"rem_base\":")
-            out.push_str(kento.fmt_f64(css_target.rem_base))
+            out.push_str(kento.fmt_f64(eff_rem))
+            out.push_str(",\"max_color_distance\":")
+            out.push_str(kento.fmt_f64(cfg.audit.max_color_distance))
             out.push_str(",\"css_var_prefix\":")
-            match css_target.prefix {
+            match eff_prefix {
                 .Some(p) => std.json.push_str(mut out, p),
                 .None => out.push_str("null"),
             }
@@ -779,12 +815,27 @@ fn handle_project_op(op: str, req: std.json.Value) -> str {
                     std.json.push_str(mut out, cfg.audit.include[ii])
                 }
             }
+            out.push_str("],\"exclude\":[")
+            for ei in 0..cfg.audit.exclude.len() {
+                if ei > 0 { out.push_byte(',') }
+                std.json.push_str(mut out, cfg.audit.exclude[ei])
+            }
             out.push_str("],\"allow_z_index\":[")
             for zi in 0..cfg.audit.allow_z_index.len() {
                 if zi > 0 { out.push_byte(',') }
                 out.push_i64(cfg.audit.allow_z_index[zi])
             }
-            out.push_str("],\"allow_colors\":[],\"allow_font_sizes\":[],\"baseline\":")
+            out.push_str("],\"allow_colors\":[")
+            for ci in 0..cfg.audit.allow_colors.len() {
+                if ci > 0 { out.push_byte(',') }
+                std.json.push_str(mut out, cfg.audit.allow_colors[ci])
+            }
+            out.push_str("],\"allow_font_sizes\":[")
+            for fi in 0..cfg.audit.allow_font_sizes.len() {
+                if fi > 0 { out.push_byte(',') }
+                std.json.push_str(mut out, cfg.audit.allow_font_sizes[fi])
+            }
+            out.push_str("],\"baseline\":")
             match cfg.audit.baseline {
                 .Some(b) => std.json.push_str(mut out, b),
                 .None => out.push_str("null"),
@@ -933,7 +984,7 @@ pub fn handle_wasm_json(req_str: str) -> str {
                     out.push_str(",\"changes\":[")
                     for ci in 0..pair.1 {
                         if ci > 0 { out.push_byte(',') }
-                        out.push_str("{\"kind\":\"dtcg-fix\",\"description\":\"normalized to DTCG 2025.10\"}")
+                        out.push_str("{\"rule\":\"dtcg-fix\",\"kind\":\"dtcg-fix\",\"token_path\":\"\",\"description\":\"normalized to DTCG 2025.10\"}")
                     }
                     out.push_str("]}")
                     out.to_str() ?? "{\"ok\":false}"

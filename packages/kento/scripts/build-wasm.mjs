@@ -123,7 +123,7 @@ function callRaw(reqObj) {
   let written = exports.kento_call(inPtr, inBytes.length, outPtr, outCap) >>> 0;
   if (written === 0 && outCap < 32 * 1024 * 1024) {
     exports.blood_free(outPtr, outCap);
-    outCap = 16 * 1024 * 1024;
+    outCap = 32 * 1024 * 1024;
     outPtr = exports.blood_alloc(outCap, 16) >>> 0;
     written = exports.kento_call(inPtr, inBytes.length, outPtr, outCap) >>> 0;
   }
@@ -182,8 +182,8 @@ export function compileFlutter(tokens) {
 export function compileAndroidXml(tokens) {
   return callRaw({ op: "compile", target: "android-xml", tokens });
 }
-export function compileDocs(tokens) {
-  return callRaw({ op: "compile", target: "docs", tokens });
+export function compileDocs(tokens, title) {
+  return callRaw({ op: "compile", target: "docs", tokens, ...(title ? { title } : {}) });
 }
 export function compileDtcgBundle(tokens, preserveReferences = true) {
   return callRaw({ op: "compile", target: "dtcg-bundle", tokens, preserveReferences: Boolean(preserveReferences) });
