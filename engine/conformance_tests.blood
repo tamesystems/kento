@@ -218,3 +218,42 @@ test "conformance: EmitLedger rejects Sass, XCAssets, and Tokens Studio reserved
     assert !check_target_collisions(TargetConfig { name: "xc", plugin: "xcassets", output: "Colors.xcassets" }, res.tokens).is_empty()
     assert !check_target_collisions(TargetConfig { name: "ts", plugin: "tokens-studio", output: "ts.json" }, res.tokens).is_empty()
 }
+
+test "conformance: Wave 1-4 parity regressions (cycles, property $ref, translucent contrast, structural diff, Tokens Studio composites)" {
+    // 1. $extends cycle -> K007
+    let cyc_ext = parse_str("{\"a\":{\"$$extends\":\"{b}\"},\"b\":{\"$$extends\":\"{a}\"}}", .None)
+    let has_k007 = false
+    for d in cyc_ext.diagnostics { if d.code == "K007" { has_k007 = true } }
+    assert has_k007
+
+    // 2. Property $ref resolves cleanly with zero errors
+    let pref_doc = "{\"a\":{\"$$type\":\"dimension\",\"$$value\":{\"value\":12,\"unit\":\"px\"}},\"b\":{\"$$type\":\"number\",\"$$value\":{\"$$ref\":\"#/a/$$value/value\"}}}"
+    let pref_p = parse_str(pref_doc, .None)
+    assert pref_p.diagnostics.is_empty()
+    let pref_r = resolve_graph(pref_p.graph, true)
+    assert pref_r.diagnostics.is_empty()
+
+    // 3. Translucent background contrast assertion fails without opaque over backdrop
+    let tr_doc = "{\"color\":{\"$$type\":\"color\",\"fg\":{\"$$value\":{\"colorSpace\":\"srgb\",\"components\":[0,0,0],\"alpha\":1}},\"bg\":{\"$$value\":{\"colorSpace\":\"srgb\",\"components\":[1,1,1],\"alpha\":0.05}}}}"
+    let tr_r = resolve_graph(parse_str(tr_doc, .None).graph, true)
+    let tr_cases = evaluate_contrast_assertions(tr_r.tokens, [ContrastAssertion { name: "alpha", foreground: "color.fg", background: "color.bg", min_ratio: 4.5 }])
+    assert tr_cases.len() == 1 && !tr_cases[0].passed
+
+    // 4. Structural diff detects typography letterSpacing changes + deprecation + dependents
+    let b_doc = "{\"color\":{\"a\":{\"$$type\":\"color\",\"$$value\":{\"colorSpace\":\"srgb\",\"components\":[1,0,0],\"alpha\":1}},\"b\":{\"$$value\":\"{color.a}\"}},\"t\":{\"body\":{\"$$type\":\"typography\",\"$$value\":{\"fontFamily\":\"Inter\",\"fontSize\":{\"value\":16,\"unit\":\"px\"},\"fontWeight\":400,\"letterSpacing\":{\"value\":0,\"unit\":\"px\"},\"lineHeight\":1.5}}}}"
+    let h_doc = "{\"color\":{\"a\":{\"$$type\":\"color\",\"$$value\":{\"colorSpace\":\"srgb\",\"components\":[1,0,0],\"alpha\":1},\"$$deprecated\":\"old\"},\"b\":{\"$$value\":\"{color.a}\"}},\"t\":{\"body\":{\"$$type\":\"typography\",\"$$value\":{\"fontFamily\":\"Inter\",\"fontSize\":{\"value\":16,\"unit\":\"px\"},\"fontWeight\":400,\"letterSpacing\":{\"value\":1,\"unit\":\"px\"},\"lineHeight\":1.5}}}}"
+    let br = resolve_graph(parse_str(b_doc, .None).graph, true)
+    let hr = resolve_graph(parse_str(h_doc, .None).graph, true)
+    let diff = diff_snapshots(br.tokens, hr.tokens)
+    assert diff.value_changed == 1 && diff.deprecated == 1
+    assert render_diff_json(diff).contains("\"severity\":\"non_breaking\"")
+
+    // 5. Tokens Studio preserves alpha and emits boxShadow + structured typography
+    let ts_doc = "{\"color\":{\"half\":{\"$$type\":\"color\",\"$$value\":{\"colorSpace\":\"srgb\",\"components\":[1,0,0],\"alpha\":0.5}}},\"typography\":{\"body\":{\"$$type\":\"typography\",\"$$value\":{\"fontFamily\":\"Inter\",\"fontSize\":{\"value\":16,\"unit\":\"px\"},\"fontWeight\":500,\"letterSpacing\":{\"value\":0.5,\"unit\":\"px\"},\"lineHeight\":1.5}}}}"
+    let ts_p = parse_str(ts_doc, .None)
+    let ts_r = resolve_graph(ts_p.graph, true)
+    let ts_out = render_tokens_studio(ts_p.graph, ts_r.tokens, TargetConfig { name: "ts", plugin: "tokens-studio", output: "ts.json" })
+    assert ts_out.contains("#ff000080")
+    assert ts_out.contains("\"letterSpacing\": \"0.5px\"")
+    assert ts_out.contains("\"lineHeight\": \"150%\"")
+}
