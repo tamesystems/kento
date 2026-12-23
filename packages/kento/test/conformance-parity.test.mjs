@@ -543,4 +543,29 @@ test("native build preserves non-UTF-8/write-only files, rejects write-only/chec
       rmSync(d9, { recursive: true, force: true });
     }
   }
+
+  // 10. Nested relative symlinks (`out/dir -> ../real/subdir`, `out/link -> dir/../a` and `dir/../subdir`)
+  for (const [label, outPath, linkTarget] of [
+    ["nested-link-file", "out/link", "dir/../a"],
+    ["nested-link-dir-dotdot", "out/link/../a", "dir/../subdir"],
+  ]) {
+    for (const [cmd, argsPrefix] of [[NATIVE_BIN, []], [process.execPath, [npmBin]]]) {
+      const d10 = mkdtempSync(join(tmpdir(), `kento-safety-${label}-`));
+      mkdirSync(join(d10, "out"), { recursive: true });
+      mkdirSync(join(d10, "real/subdir"), { recursive: true });
+      writeFileSync(join(d10, "t.json"), JSON.stringify({ x: { $type: "number", $value: 7 } }));
+      writeFileSync(join(d10, "kento.toml"), `[project]\nname = "p"\nsources = ["t.json"]\n[targets.a]\nplugin = "css"\noutput = "${outPath}"\n`);
+      writeFileSync(join(d10, "out/a"), "KEEP");
+      writeFileSync(join(d10, "real/a"), "KEEP");
+      symlinkSync("../real/subdir", join(d10, "out/dir"));
+      symlinkSync(linkTarget, join(d10, "out/link"));
+      const rb = spawnSync(cmd, [...argsPrefix, "build"], { cwd: d10, encoding: "utf8" });
+      const rc = spawnSync(cmd, [...argsPrefix, "build", "--check", "--format", "json"], { cwd: d10, encoding: "utf8" });
+      assert.equal(rb.status, 0, `${label} build: ${rb.stderr}`);
+      assert.equal(rc.status, 0, `${label} check: ${rc.stderr}`);
+      assert.equal(readFileSync(join(d10, "out/a"), "utf8"), "KEEP");
+      assert.match(readFileSync(join(d10, "real/a"), "utf8"), /--x: 7/);
+      rmSync(d10, { recursive: true, force: true });
+    }
+  }
 });

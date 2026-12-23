@@ -239,7 +239,7 @@ function resolvePreservingSymlinks(baseDir, relPath) {
     if (!seg || seg === ".") continue;
     if (seg === "..") {
       // Fail closed on ENOENT, ELOOP, ENOTDIR, and EACCES when traversing `..`
-      cur = realpathSync(cur);
+      cur = realpathSync.native(cur);
       const st = statSync(cur);
       if (!st.isDirectory()) {
         const err = new Error(`ENOTDIR: not a directory, traverse '${cur}'`);
@@ -269,7 +269,7 @@ function resolvePreservingSymlinks(baseDir, relPath) {
       throw err;
     }
     try {
-      cur = realpathSync(cur);
+      cur = realpathSync.native(cur);
     } catch (err) {
       if (err && err.code === "ENOENT") {
         throw new Error(
