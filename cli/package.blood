@@ -1,0 +1,18 @@
+Package {
+    name: "kento_cli"
+    version: "0.6.0"
+    entry: "kento_cli.main"
+    ffi: Ffi {}
+    deps: [
+        Dep { name: "kento", caps: [.Fs] }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "jsonrpc", source: .Blood }
+        Dep { name: "regex", source: .Blood }
+        Dep { name: "walk", source: .Blood, caps: [.Env, .Fs], allow_ffi: true }
+        Dep { name: "watch", source: .Blood, caps: [.Clock, .Env, .Fs], allow_ffi: true }
+        Dep { name: "git", source: .Blood, caps: [.Env, .Fs] }
+        Dep { name: "tui", source: .Blood, caps: [.Env], allow_ffi: true }
+        Dep { name: "terminal", source: .Blood, caps: [.Env], allow_ffi: true }
+        Dep { name: "ui.tokens", source: .Blood }
+    ]
+}

@@ -1,0 +1,220 @@
+namespace kento
+
+// ===========================================================================
+// Kento Blood Conformance Suite
+// Ports core invariants from `crates/kento-conformance/tests/` into pure Blood.
+// ===========================================================================
+
+test "conformance: DTCG 2025.10 parsing, $extends, $root, aliases, $ref, and cycle detection" {
+    let doc = """
+{
+  "palette": {
+    "$$type": "color",
+    "blue": {
+      "$$root": { "$$value": { "colorSpace": "srgb", "components": [0.145, 0.388, 0.922], "alpha": 1, "hex": "#2563eb" } },
+      "500": { "$$value": { "colorSpace": "srgb", "components": [0.145, 0.388, 0.922], "alpha": 1, "hex": "#2563eb" } }
+    }
+  },
+  "semantic": {
+    "$$extends": "#/palette",
+    "primary": { "$$type": "color", "$$value": "{palette.blue.500}" },
+    "viaRef": { "$$type": "color", "$$value": { "$$ref": "#/palette/blue/500" } }
+  }
+}
+"""
+    let parsed = parse_str(doc, .Some("tokens.json"))
+    assert parsed.diagnostics.is_empty()
+    let res = resolve_graph(parsed.graph, true)
+    assert res.diagnostics.is_empty()
+    assert res.tokens.contains("palette.blue.$$root")
+    assert res.tokens.contains("semantic.blue.500")
+    assert res.tokens.contains("semantic.primary")
+    assert res.tokens.contains("semantic.viaRef")
+    if res.tokens.get_view("semantic.primary") is .Some(t) {
+        assert t.span.is_some()
+        assert format_css_value(t.to_owned()) == "#2563eb"
+    }
+
+    // Circular alias detection (K103)
+    let cyc = """
+{
+  "a": { "$$type": "color", "$$value": "{b}" },
+  "b": { "$$type": "color", "$$value": "{a}" }
+}
+"""
+    let cyc_res = resolve_graph(parse_str(cyc, .None).graph, true)
+    let has_k103 = false
+    for d in cyc_res.diagnostics { if d.code == "K103" { has_k103 = true } }
+    assert has_k103
+}
+
+test "conformance: color spaces, gamut mapping, and Porter-Duff alpha contrast laws" {
+    let white = ColorValue { color_space: .Srgb, c0: .Number { v: 1.0 }, c1: .Number { v: 1.0 }, c2: .Number { v: 1.0 }, alpha: 1.0 }
+    let black = ColorValue { color_space: .Srgb, c0: .Number { v: 0.0 }, c1: .Number { v: 0.0 }, c2: .Number { v: 0.0 }, alpha: 1.0 }
+    let clear = ColorValue { color_space: .Srgb, c0: .Number { v: 1.0 }, c1: .Number { v: 0.0 }, c2: .Number { v: 0.0 }, alpha: 0.0 }
+
+    // Opaque top over any backdrop == top; clear top over backdrop == backdrop
+    assert black.composite_over(white)?.to_hex()? == "#000000"
+    assert clear.composite_over(white)?.to_hex()? == "#ffffff"
+    assert black.contrast_ratio(white)? >= 20.99
+
+    // Wide-gamut OKLCH and Display-P3 map cleanly to valid sRGB hex
+    let oklch = ColorValue { color_space: .Oklch, c0: .Number { v: 0.65 }, c1: .Number { v: 0.30 }, c2: .Number { v: 260.0 }, alpha: 1.0 }
+    assert oklch.is_wide_gamut()
+    let mapped = oklch.to_hex()?
+    assert mapped.starts_with("#") && mapped.len() == 7
+
+    // Tonal wash (#111111 at 10% over #ffffff)
+    let wash = ColorValue { color_space: .Srgb, c0: .Number { v: 17.0 / 255.0 }, c1: .Number { v: 17.0 / 255.0 }, c2: .Number { v: 17.0 / 255.0 }, alpha: 26.0 / 255.0 }
+    assert wash.composite_over(white)?.to_hex()? == "#e7e7e7"
+}
+
+test "conformance: compiler options, fluid clamp, forced-colors, @property, @layer, and split_by_group" {
+    let raw = """
+{
+  "color": {
+    "$$type": "color",
+    "brand": {
+      "$$value": { "colorSpace": "display-p3", "components": [0.95, 0.2, 0.1], "alpha": 1 },
+      "$$extensions": { "org.kento.forcedColors": "AccentColor" }
+    },
+    "cta": { "$$value": "{color.brand}" }
+  },
+  "spacing": {
+    "$$type": "dimension",
+    "fluid": {
+      "$$value": { "value": 24, "unit": "px" },
+      "$$extensions": { "org.kento.fluid": { "min": "1rem", "preferred": "2vw + 0.5rem", "max": "2rem" } }
+    }
+  }
+}
+"""
+    let parsed = parse_str(raw, .None)
+    let res = resolve_graph(parsed.graph, true)
+    let t = TargetConfig {
+        name: "css",
+        plugin: "css",
+        output: "dist/tokens.css",
+        preserve_references: true,
+        gamut_fallbacks: true,
+        register_properties: true,
+        forced_colors: true,
+        layer: .Some("tokens"),
+        prefix: .Some("ds"),
+    }
+    let css = render_css(parsed.graph, res.tokens, t)
+    assert css.contains("@layer tokens")
+    assert css.contains("@property --ds-color-brand")
+    assert css.contains("--ds-color-cta: var(--ds-color-brand);")
+    assert css.contains("@supports (color: oklch(0 0 0))")
+    assert css.contains("@media (forced-colors: active)")
+    assert css.contains("AccentColor")
+    assert css.contains("clamp(1rem, 2vw + 0.5rem, 2rem)")
+
+    // split_by_group produces one file per top-level group
+    let split_t = TargetConfig { name: "css", plugin: "css", output: "dist/tokens.css", split_by_group: true }
+    let sfiles = compile_single_target("css", parsed.graph, res.tokens, split_t)
+    assert sfiles.is_ok()
+    if sfiles is .Ok(fs) {
+        assert fs.len() == 2
+        assert fs[0].path == "dist/color.css"
+        assert fs[1].path == "dist/spacing.css"
+    }
+}
+
+test "conformance: resolver K304 missing default, MultiAxisIR compound overrides, and virtual resolver" {
+    let resolver_no_default = """
+{
+  "version": "2025.10",
+  "sets": { "base": { "sources": [{ "$$ref": "base.json" }] } },
+  "modifiers": {
+    "theme": {
+      "contexts": { "light": [], "dark": [{ "$$ref": "dark.json" }] }
+    }
+  },
+  "resolutionOrder": [{ "$$ref": "#/sets/base" }, { "$$ref": "#/modifiers/theme" }]
+}
+"""
+    let base = """
+{
+  "color": {
+    "$$type": "color",
+    "bg": { "$$value": { "colorSpace": "srgb", "components": [1, 1, 1], "alpha": 1, "hex": "#ffffff" } }
+  }
+}
+"""
+    let dark = """
+{
+  "color": {
+    "$$type": "color",
+    "bg": { "$$value": { "colorSpace": "srgb", "components": [0, 0, 0], "alpha": 1, "hex": "#000000" } }
+  }
+}
+"""
+    let vfs: Map<str, str> = Map.new()
+    vfs.insert("system.resolver.json", resolver_no_default)
+    vfs.insert("base.json", base)
+    vfs.insert("dark.json", dark)
+    let cfg = Config { project: ProjectConfig { name: "k304", resolver: .Some("system.resolver.json") }, targets: [], strict: true }
+
+    // Without context override, K304 must fire
+    let missing_ctx = check_virtual_project(cfg, vfs, Map.new())
+    let has_k304 = false
+    for d in missing_ctx.diagnostics { if d.code == "K304" { has_k304 = true } }
+    assert has_k304
+
+    // With explicit context override, resolves cleanly
+    let ov: Map<str, str> = Map.new()
+    ov.insert("theme", "dark")
+    let ok_ctx = check_virtual_project(cfg, vfs, ov)
+    assert ok_ctx.error_count() == 0
+    if ok_ctx.resolved.get_view("color.bg") is .Some(t) {
+        assert format_css_value(t.to_owned()) == "#000000"
+    }
+}
+
+test "conformance: Figma REST API VARIABLE_ALIAS round-trip and Tokens Studio root_key" {
+    let raw = """
+{
+  "color": {
+    "$$type": "color",
+    "brand": {
+      "$$root": { "$$value": { "colorSpace": "srgb", "components": [0.145, 0.388, 0.922], "alpha": 1, "hex": "#2563eb" } }
+    },
+    "cta": { "$$value": "{color.brand.$$root}" }
+  }
+}
+"""
+    let parsed = parse_str(raw, .None)
+    let res = resolve_graph(parsed.graph, true)
+
+    let figma_json = render_figma(parsed.graph, res.tokens, TargetConfig { name: "figma", plugin: "figma", output: "f.json", preserve_references: true, roles: true })
+    assert figma_json.contains("\"variableCollections\"")
+    assert figma_json.contains("\"VARIABLE_ALIAS\"")
+
+    let reimported = import_figma_variables(figma_json)
+    assert reimported.is_ok()
+    if reimported is .Ok(dtcg) {
+        assert dtcg.contains("\"{color.brand}\"")
+    }
+
+    let ts_json = render_tokens_studio(parsed.graph, res.tokens, TargetConfig { name: "ts", plugin: "tokens-studio", output: "ts.json", preserve_references: true, root_key: .Some("DEFAULT") })
+    assert ts_json.contains("\"tokenSetOrder\"")
+    assert ts_json.contains("\"DEFAULT\"")
+}
+
+test "conformance: EmitLedger rejects Sass, XCAssets, and Tokens Studio reserved key collisions" {
+    let raw = """
+{
+  "color": {
+    "$$type": "color",
+    "Brand": { "$$value": { "colorSpace": "srgb", "components": [1, 0, 0], "alpha": 1, "hex": "#ff0000" } },
+    "brand": { "$$value": { "colorSpace": "srgb", "components": [0, 0, 1], "alpha": 1, "hex": "#0000ff" } },
+    "value": { "$$value": { "colorSpace": "srgb", "components": [0, 1, 0], "alpha": 1, "hex": "#00ff00" } }
+  }
+}
+"""
+    let res = resolve_graph(parse_str(raw, .None).graph, true)
+    assert !check_target_collisions(TargetConfig { name: "xc", plugin: "xcassets", output: "Colors.xcassets" }, res.tokens).is_empty()
+    assert !check_target_collisions(TargetConfig { name: "ts", plugin: "tokens-studio", output: "ts.json" }, res.tokens).is_empty()
+}

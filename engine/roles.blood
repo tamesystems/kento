@@ -1,0 +1,649 @@
+namespace kento
+
+// ===========================================================================
+// 1. Token Roles (`org.kento.role`, `org.kento.figmaScopes`, whole-word path)
+// ===========================================================================
+
+@derive(Copy, Eq)
+pub enum TokenRole {
+    Spacing,
+    Size,
+    Radius,
+    BorderWidth,
+    FontSize,
+    LetterSpacing,
+    Blur,
+    Breakpoint,
+    LineHeight,
+    Opacity,
+    OpacityPercent,
+    ZIndex,
+    FontWeight,
+    Color,
+    FontFamily,
+    Duration,
+    Easing,
+    StrokeStyle,
+    Border,
+    Transition,
+    Shadow,
+    Gradient,
+    Typography,
+    Unknown,
+}
+
+@derive(Copy, Eq)
+pub enum RoleSource {
+    Explicit,
+    Type,
+    Scope,
+    Path,
+    Alias,
+    Fallback,
+}
+
+pub fn TokenRole.as_str(r: TokenRole) -> str {
+    match r {
+        .Spacing => "spacing",
+        .Size => "size",
+        .Radius => "radius",
+        .BorderWidth => "borderWidth",
+        .FontSize => "fontSize",
+        .LetterSpacing => "letterSpacing",
+        .Blur => "blur",
+        .Breakpoint => "breakpoint",
+        .LineHeight => "lineHeight",
+        .Opacity => "opacity",
+        .OpacityPercent => "opacityPercent",
+        .ZIndex => "zIndex",
+        .FontWeight => "fontWeight",
+        .Color => "color",
+        .FontFamily => "fontFamily",
+        .Duration => "duration",
+        .Easing => "easing",
+        .StrokeStyle => "strokeStyle",
+        .Border => "border",
+        .Transition => "transition",
+        .Shadow => "shadow",
+        .Gradient => "gradient",
+        .Typography => "typography",
+        .Unknown => "unknown",
+    }
+}
+
+pub fn TokenRole.from_name(s: str) -> Option<TokenRole> {
+    match s {
+        "spacing" => .Some(.Spacing),
+        "size" => .Some(.Size),
+        "radius" => .Some(.Radius),
+        "borderWidth" => .Some(.BorderWidth),
+        "fontSize" => .Some(.FontSize),
+        "letterSpacing" => .Some(.LetterSpacing),
+        "blur" => .Some(.Blur),
+        "breakpoint" => .Some(.Breakpoint),
+        "lineHeight" => .Some(.LineHeight),
+        "opacity" => .Some(.Opacity),
+        "opacityPercent" => .Some(.OpacityPercent),
+        "zIndex" => .Some(.ZIndex),
+        "fontWeight" => .Some(.FontWeight),
+        "color" => .Some(.Color),
+        "fontFamily" => .Some(.FontFamily),
+        "duration" => .Some(.Duration),
+        "easing" => .Some(.Easing),
+        "strokeStyle" => .Some(.StrokeStyle),
+        "border" => .Some(.Border),
+        "transition" => .Some(.Transition),
+        "shadow" => .Some(.Shadow),
+        "gradient" => .Some(.Gradient),
+        "typography" => .Some(.Typography),
+        "unknown" => .Some(.Unknown),
+        _ => .None,
+    }
+}
+
+pub fn TokenRole.implied_by(ty: TokenType) -> Option<TokenRole> {
+    match ty {
+        .Color => .Some(.Color),
+        .FontFamily => .Some(.FontFamily),
+        .FontWeight => .Some(.FontWeight),
+        .Duration => .Some(.Duration),
+        .CubicBezier => .Some(.Easing),
+        .StrokeStyle => .Some(.StrokeStyle),
+        .Border => .Some(.Border),
+        .Transition => .Some(.Transition),
+        .Shadow => .Some(.Shadow),
+        .Gradient => .Some(.Gradient),
+        .Typography => .Some(.Typography),
+        .Dimension | .Number => .None,
+    }
+}
+
+pub fn TokenRole.is_compatible_with(r: TokenRole, ty: Option<TokenType>) -> bool {
+    if r == .Unknown { return true }
+    match ty {
+        .None => true,
+        .Some(.Dimension) => match r {
+            .Spacing | .Size | .Radius | .BorderWidth | .FontSize
+            | .LetterSpacing | .Blur | .Breakpoint | .LineHeight => true,
+            _ => false,
+        },
+        .Some(.Number) => match r {
+            .LineHeight | .Opacity | .OpacityPercent | .ZIndex | .FontWeight => true,
+            _ => false,
+        },
+        .Some(other) => match TokenRole.implied_by(other) {
+            .Some(imp) => imp == r,
+            .None => false,
+        },
+    }
+}
+
+pub fn TokenRole.is_text_measure(r: TokenRole) -> bool {
+    r == .FontSize || r == .LetterSpacing || r == .LineHeight
+}
+
+/// Tailwind v4 `@theme` namespace prefix for a role (e.g. `"spacing"`, `"radius"`, `"text"`).
+pub fn TokenRole.tailwind_v4_prefix(r: TokenRole) -> Option<str> {
+    match r {
+        .Color => .Some("color"),
+        .Spacing => .Some("spacing"),
+        .Radius => .Some("radius"),
+        .FontSize => .Some("text"),
+        .FontFamily => .Some("font"),
+        .FontWeight => .Some("font-weight"),
+        .LetterSpacing => .Some("tracking"),
+        .LineHeight => .Some("leading"),
+        .Blur => .Some("blur"),
+        .Breakpoint => .Some("breakpoint"),
+        .Shadow => .Some("shadow"),
+        .Easing => .Some("ease"),
+        .Duration => .Some("duration"),
+        _ => .None,
+    }
+}
+
+/// Panda CSS semantic category name for a role.
+pub fn TokenRole.panda_category(r: TokenRole) -> str {
+    match r {
+        .Color => "colors",
+        .Spacing => "spacing",
+        .Size => "sizes",
+        .Radius => "radii",
+        .BorderWidth => "borderWidths",
+        .FontSize => "fontSizes",
+        .FontFamily => "fonts",
+        .FontWeight => "fontWeights",
+        .LetterSpacing => "letterSpacings",
+        .LineHeight => "lineHeights",
+        .Blur => "blurs",
+        .Breakpoint => "breakpoints",
+        .Opacity | .OpacityPercent => "opacity",
+        .ZIndex => "zIndex",
+        .Shadow => "shadows",
+        .Border => "borders",
+        .Duration => "durations",
+        .Easing => "easings",
+        .Gradient => "gradients",
+        _ => "tokens",
+    }
+}
+
+/// Figma Variable scopes corresponding to a role.
+pub fn TokenRole.figma_scopes(r: TokenRole) -> Vec<str> {
+    match r {
+        .Color => ["ALL_FILLS", "STROKE_COLOR"],
+        .Spacing => ["GAP"],
+        .Size => ["WIDTH_HEIGHT"],
+        .Radius => ["CORNER_RADIUS"],
+        .BorderWidth => ["STROKE_FLOAT"],
+        .FontSize => ["FONT_SIZE"],
+        .FontFamily => ["FONT_FAMILY"],
+        .FontWeight => ["FONT_WEIGHT"],
+        .LetterSpacing => ["LETTER_SPACING"],
+        .LineHeight => ["LINE_HEIGHT"],
+        .Blur => ["EFFECT_FLOAT"],
+        .Opacity | .OpacityPercent => ["OPACITY"],
+        _ => ["ALL_SCOPES"],
+    }
+}
+
+fn normalize_word_ascii(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b >= 'A' && b <= 'Z' {
+            out.push_byte(b + 32)
+        } else if (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') {
+            out.push_byte(b)
+        }
+    }
+    out.to_str() ?? ""
+}
+
+fn role_from_path_word(word: str, is_number: bool, num_val: Option<f64>) -> Option<TokenRole> {
+    match word {
+        "blur" | "backdropblur" => .Some(.Blur),
+        "radius" | "radii" | "rounded" | "corner" | "borderradius" | "cornerradius" => .Some(.Radius),
+        "fontsize" | "fontsizes" | "textsize" | "typesize" | "typographysize" => .Some(.FontSize),
+        "letterspacing" | "letterspacings" | "tracking" => .Some(.LetterSpacing),
+        "borderwidth" | "borderwidths" | "strokewidth" | "outlinewidth" => .Some(.BorderWidth),
+        "breakpoint" | "breakpoints" | "screen" | "screens" | "viewport" => .Some(.Breakpoint),
+        "lineheight" | "lineheights" | "leading" => .Some(.LineHeight),
+        "spacing" | "spacings" | "space" | "spaces" | "gap" | "gaps"
+        | "padding" | "paddings" | "margin" | "margins" | "inset" | "insets" | "gutter" | "gutters" => .Some(.Spacing),
+        "size" | "sizes" | "sizing" | "width" | "widths" | "height" | "heights" => .Some(.Size),
+        "opacity" | "opacities" | "alpha" => {
+            if is_number {
+                if num_val is .Some(v) {
+                    if v > 1.0 && v <= 100.0 { return .Some(.OpacityPercent) }
+                }
+            }
+            .Some(.Opacity)
+        },
+        "zindex" | "zindices" => .Some(.ZIndex),
+        "fontweight" | "fontweights" => {
+            if is_number {
+                if num_val is .Some(v) {
+                    if v < 1.0 || v > 1000.0 { return .None }
+                }
+            }
+            .Some(.FontWeight)
+        },
+        _ => .None,
+    }
+}
+
+fn role_from_figma_scope(scope: str) -> Option<TokenRole> {
+    match scope {
+        "GAP" => .Some(.Spacing),
+        "WIDTH_HEIGHT" => .Some(.Size),
+        "CORNER_RADIUS" => .Some(.Radius),
+        "STROKE_FLOAT" => .Some(.BorderWidth),
+        "FONT_SIZE" => .Some(.FontSize),
+        "LETTER_SPACING" => .Some(.LetterSpacing),
+        "LINE_HEIGHT" => .Some(.LineHeight),
+        "EFFECT_FLOAT" => .Some(.Blur),
+        "OPACITY" => .Some(.Opacity),
+        "FONT_WEIGHT" => .Some(.FontWeight),
+        "FONT_FAMILY" => .Some(.FontFamily),
+        "ALL_FILLS" | "FRAME_FILL" | "SHAPE_FILL" | "TEXT_FILL" | "STROKE_COLOR" => .Some(.Color),
+        _ => .None,
+    }
+}
+
+fn classify_local_role(tok: ResolvedToken) -> (TokenRole, RoleSource) {
+    // 1. Explicit `$extensions["org.kento.role"]`
+    if tok.extensions.get_view("org.kento.role") is .Some(ev) {
+        if ev.as_str_view() is .Some(rn) {
+            if TokenRole.from_name(rn.to_owned()) is .Some(r) {
+                if r.is_compatible_with(tok.token_type) {
+                    return (r, .Explicit)
+                }
+            }
+        }
+    }
+
+    // 2. Role implied by `$type`
+    if tok.token_type is .Some(tt) {
+        if TokenRole.implied_by(tt) is .Some(r) {
+            return (r, .Type)
+        }
+    }
+
+    // 3. Imported Figma scopes in `$extensions["org.kento.figmaScopes"]`
+    if tok.extensions.get_view("org.kento.figmaScopes") is .Some(sv) {
+        if sv is .List { items } {
+            let candidate: Option<TokenRole> = .None
+            let ambiguous = false
+            for i in 0..items.len() {
+                if items.get(i).as_str_view() is .Some(sc) {
+                    if role_from_figma_scope(sc.to_owned()) is .Some(r) {
+                        if r.is_compatible_with(tok.token_type) {
+                            match candidate {
+                                .None => candidate = .Some(r),
+                                .Some(prev) => if prev != r { ambiguous = true },
+                            }
+                        }
+                    }
+                }
+            }
+            if !ambiguous {
+                if candidate is .Some(r) { return (r, .Scope) }
+            }
+        }
+    }
+
+    // 4. Whole path segments + adjacent pairs (e.g. `font.size.md` -> `fontsize`)
+    let is_num = tok.token_type == .Some(.Number)
+    let num_val: Option<f64> = match tok.typed {
+        .Some(.Number { v }) => .Some(v),
+        _ => .None,
+    }
+    let segs = tok.path.split(".")
+    let norm_segs: Vec<str> = []
+    for s in segs {
+        if s != "$$root" {
+            let nw = normalize_word_ascii(s)
+            if !nw.is_empty() { norm_segs.push(nw) }
+        }
+    }
+    // Check adjacent pairs first (`font.size`, `border.width`, `letter.spacing`, `line.height`, `z.index`)
+    if norm_segs.len() >= 2 {
+        for i in 0..norm_segs.len() - 1 {
+            let pair = "${norm_segs[i]}${norm_segs[i + 1]}"
+            if role_from_path_word(pair, is_num, num_val) is .Some(r) {
+                if r.is_compatible_with(tok.token_type) {
+                    return (r, .Path)
+                }
+            }
+        }
+    }
+    // Check individual segments
+    for nw in norm_segs {
+        if role_from_path_word(nw, is_num, num_val) is .Some(r) {
+            if r.is_compatible_with(tok.token_type) {
+                return (r, .Path)
+            }
+        }
+    }
+
+    (.Unknown, .Fallback)
+}
+
+/// Resolves a token's `TokenRole` using Kento's 6-level precedence (explicit, type, scope, path, alias, unknown).
+pub fn classify_token_role(tok: ResolvedToken, resolved: Map<str, ResolvedToken>) -> (TokenRole, RoleSource) {
+    let local = classify_local_role(tok)
+    if local.0 != .Unknown {
+        return local
+    }
+    // 5. Walk whole-token alias chain
+    for ap in tok.alias_chain {
+        if resolved.get_view(ap) is .Some(target_tok) {
+            let tr = classify_local_role(target_tok.to_owned())
+            if tr.0 != .Unknown && tr.0.is_compatible_with(tok.token_type) {
+                return (tr.0, .Alias)
+            }
+        }
+    }
+    (.Unknown, .Fallback)
+}
+
+// ===========================================================================
+// 2. Collision Detection (`EmitLedger`)
+// ===========================================================================
+
+@derive(Copy, Eq)
+pub enum NameRule {
+    Exact,
+    Sass,
+    CaseInsensitive,
+    Nested,
+}
+
+pub struct Collision {
+    pub target: str,
+    pub scope: str,
+    pub name: str,
+    pub paths: Vec<str>,
+}
+
+fn lower_ascii_key(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b >= 'A' && b <= 'Z' { out.push_byte(b + 32) } else { out.push_byte(b) }
+    }
+    out.to_str() ?? s.clone()
+}
+
+fn normalize_by_rule(name: str, rule: NameRule) -> str {
+    match rule {
+        .Exact | .Nested => name.clone(),
+        .Sass => name.replace("_", "-"),
+        .CaseInsensitive => lower_ascii_key(name),
+    }
+}
+
+fn to_pascal_ident(s: str) -> str {
+    let camel = to_camel_ident(s)
+    if camel.is_empty() { return camel }
+    let b0 = camel.byte(0)
+    if b0 >= 'a' && b0 <= 'z' {
+        let out = std.bytes.Bytes.with_capacity(camel.len())
+        out.push_byte(b0 - 32)
+        for i in 1..camel.len() { out.push_byte(camel.byte(i)) }
+        return out.to_str() ?? camel
+    }
+    camel
+}
+
+fn emitted_name_for_target(plugin: str, path: str, target: TargetConfig) -> (str, str, NameRule) {
+    let clean = transform_token_path(path, target)
+    match plugin {
+        "css" | "lit" | "css-sheet" | "constructable-css" | "tailwind" | "tailwind-v4" | "stylex" | "vanilla-extract" =>
+            ("CSS custom properties", to_css_var_for_target(path, target), .Exact),
+        "scss" | "sass" =>
+            ("SCSS variables", "$$${to_css_var_for_target(path, target).replace("--", "")}", .Sass),
+        "typescript" | "ts" | "react-native" | "rn" | "swift" | "swiftui" | "kotlin" | "compose" | "flutter" | "dart" =>
+            ("emitted identifiers", to_camel_ident(clean), .Exact),
+        "android-xml" | "android" =>
+            ("Android XML resources", to_snake_ident(clean), .Exact),
+        "xcassets" | "xcode" =>
+            ("XCAssets colorsets", to_pascal_ident(clean), .CaseInsensitive),
+        "figma" | "figma-variables" =>
+            ("Figma variables", clean.replace(".", "/"), .Exact),
+        "json" =>
+            ("JSON keys", clean, .Exact),
+        "dtcg-bundle" | "dtcg" | "tokens-studio" =>
+            ("nested token keys", clean, .Nested),
+        _ =>
+            ("emitted keys", clean, .Exact),
+    }
+}
+
+/// Checks a single target for identifier, Sass-normalization, case-insensitive, or nested leaf/group collisions.
+pub fn check_target_collisions(target: TargetConfig, resolved: Map<str, ResolvedToken>) -> Vec<Collision> {
+    let filtered = filter_resolved(resolved, target)
+    let collisions: Vec<Collision> = []
+    let seen: Map<str, Vec<str>> = Map.new()
+    let raw_names: Map<str, str> = Map.new()
+    let scope_label = "emitted identifiers"
+    let rule = NameRule.Exact
+
+    let keys = filtered.keys_view()
+    let sorted: Vec<str> = []
+    for k in keys { sorted.push(k.clone()) }
+    sorted.sort()
+
+    for path in sorted {
+        let info = emitted_name_for_target(target.plugin, path, target)
+        scope_label = info.0
+        let raw_name = info.1
+        rule = info.2
+        let norm = normalize_by_rule(raw_name, rule)
+        if seen.get_view(norm) is .Some(prev) {
+            let list = prev.to_owned()
+            if !list.contains(path) {
+                list.push(path.clone())
+                seen.insert(norm.clone(), list)
+            }
+        } else {
+            seen.insert(norm.clone(), [path.clone()])
+            raw_names.insert(norm, raw_name)
+        }
+    }
+
+    for norm in seen.keys_view() {
+        if seen.get_view(norm) is .Some(paths_v) {
+            if paths_v.len() > 1 {
+                let display = match raw_names.get_view(norm) {
+                    .Some(rn) => rn.to_owned(),
+                    .None => norm.clone(),
+                }
+                collisions.push(Collision {
+                    target: target.name.clone(),
+                    scope: scope_label.clone(),
+                    name: display,
+                    paths: paths_v.to_owned(),
+                })
+            }
+        }
+    }
+
+    // For nested object formats (`dtcg-bundle`, `tokens-studio`), detect leaf vs group prefix collisions
+    // and Tokens Studio reserved segment names (`value`, `type`, `description`).
+    if rule == .Nested {
+        if target.plugin == "tokens-studio" {
+            if target.root_key is .Some(rk) {
+                if rk == "value" || rk == "type" || rk == "description" {
+                    collisions.push(Collision {
+                        target: target.name.clone(),
+                        scope: "Tokens Studio reserved root key '$rk'",
+                        name: rk.clone(),
+                        paths: ["root_key"],
+                    })
+                }
+            }
+        }
+        let all_clean: Vec<(str, str)> = []
+        let clean_set: Set<str> = Set.new()
+        let root_map: Map<str, str> = Map.new()
+        for path in sorted {
+            let clean = if target.plugin == "tokens-studio" && path.ends_with(".$$root") {
+                match target.root_key {
+                    .Some(rk) => {
+                        let grp_v: view str = path[0..path.len() - 6]
+                        "${grp_v.to_owned()}.$rk"
+                    },
+                    .None => {
+                        let grp_v: view str = path[0..path.len() - 6]
+                        root_map.insert(grp_v.to_owned(), path.clone())
+                        transform_token_path(path, target)
+                    },
+                }
+            } else {
+                transform_token_path(path, target)
+            }
+            if !clean.ends_with(".$$root") && clean != "$$root" {
+                all_clean.push((clean.clone(), path.clone()))
+                let _ = clean_set.insert(clean)
+            }
+        }
+        for pair in all_clean {
+            let clean = pair.0
+            let orig_path = pair.1
+            let segs = clean.split(".")
+            if target.plugin == "tokens-studio" {
+                for seg in segs {
+                    if seg == "value" || seg == "type" || seg == "description" {
+                        collisions.push(Collision {
+                            target: target.name.clone(),
+                            scope: "Tokens Studio reserved keys",
+                            name: seg.clone(),
+                            paths: [orig_path.clone()],
+                        })
+                    }
+                }
+            }
+            if segs.len() > 1 {
+                let prefix = ""
+                for si in 0..segs.len() - 1 {
+                    prefix = if si == 0 { segs[si].clone() } else { "$prefix.${segs[si]}" }
+                    if root_map.get_view(prefix) is .Some(rpath) {
+                        collisions.push(Collision {
+                            target: target.name.clone(),
+                            scope: "'${rpath.to_owned()}' and '$orig_path' collide at nested key '$prefix' (pass --root-key DEFAULT)",
+                            name: prefix.clone(),
+                            paths: [rpath.to_owned(), orig_path.clone()],
+                        })
+                    } else if clean_set.contains(prefix) {
+                        collisions.push(Collision {
+                            target: target.name.clone(),
+                            scope: "nested object leaf/group conflict",
+                            name: prefix.clone(),
+                            paths: [prefix.clone(), orig_path.clone()],
+                        })
+                    }
+                }
+            }
+        }
+    }
+
+    collisions
+}
+
+pub fn format_collisions(collisions: [Collision]) -> str {
+    let out = std.bytes.Bytes.new()
+    for c in collisions {
+        out.push_str("collision in target '")
+        out.push_str(c.target)
+        out.push_str("' (")
+        out.push_str(c.scope)
+        out.push_str("): '")
+        out.push_str(c.name)
+        out.push_str("' claimed by ")
+        for i in 0..c.paths.len() {
+            if i > 0 { out.push_str(", ") }
+            out.push_str(c.paths[i])
+        }
+        out.push_byte('\n')
+    }
+    out.to_str() ?? ""
+}
+
+test "token roles classification and collision ledger detection" {
+    let raw = """
+{
+  "spacing": {
+    "$$type": "dimension",
+    "md": { "$$value": { "value": 16, "unit": "px" } }
+  },
+  "font": {
+    "size": {
+      "$$type": "dimension",
+      "body": { "$$value": { "value": 16, "unit": "px" } }
+    }
+  },
+  "custom": {
+    "token": {
+      "$$type": "dimension",
+      "$$value": { "value": 12, "unit": "px" },
+      "$$extensions": { "org.kento.role": "radius" }
+    }
+  },
+  "color": {
+    "$$type": "color",
+    "brand-primary": { "$$value": { "colorSpace": "srgb", "components": [0.1, 0.2, 0.9], "alpha": 1, "hex": "#1a33e6" } },
+    "brand_primary": { "$$value": { "colorSpace": "srgb", "components": [0.9, 0.1, 0.2], "alpha": 1, "hex": "#e61933" } }
+  }
+}
+"""
+    let parsed = parse_str(raw, .Some("tokens.json"))
+    let res = resolve_graph(parsed.graph, true)
+
+    let sp = res.tokens.get_view("spacing.md")
+    assert sp.is_some()
+    if sp is .Some(t) {
+        let r = classify_token_role(t.to_owned(), res.tokens)
+        assert r.0 == .Spacing && r.1 == .Path
+        assert t.span.is_some()
+    }
+    if res.tokens.get_view("font.size.body") is .Some(t) {
+        let r = classify_token_role(t.to_owned(), res.tokens)
+        assert r.0 == .FontSize && r.0.is_text_measure()
+    }
+    if res.tokens.get_view("custom.token") is .Some(t) {
+        let r = classify_token_role(t.to_owned(), res.tokens)
+        assert r.0 == .Radius && r.1 == .Explicit
+    }
+
+    // Sass treats `-` and `_` as identical identifiers -> collision!
+    let scss_target = TargetConfig { name: "scss", plugin: "scss", output: "dist/tokens.scss" }
+    let cols = check_target_collisions(scss_target, res.tokens)
+    assert cols.len() == 1
+    assert format_collisions(cols.view_of()).contains("brand-primary")
+
+    // Exact CSS custom property treats `-` and `_` as distinct -> no collision!
+    let css_target = TargetConfig { name: "css", plugin: "css", output: "dist/tokens.css" }
+    assert check_target_collisions(css_target, res.tokens).is_empty()
+}

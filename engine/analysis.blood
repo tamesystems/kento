@@ -1,0 +1,1256 @@
+namespace kento
+
+// ===========================================================================
+// 1. Semantic Diff + SemVer (`pkg/semver`) — Pure, zero-OS, wasm32-ready
+// ===========================================================================
+
+@derive(Copy, Eq)
+pub enum SemVerBump {
+    None,
+    Patch,
+    Minor,
+    Major,
+}
+
+pub fn SemVerBump.as_str(b: SemVerBump) -> str {
+    match b {
+        .None => "none",
+        .Patch => "patch",
+        .Minor => "minor",
+        .Major => "major",
+    }
+}
+
+pub fn apply_semver_bump(v: semver.Version, bump: SemVerBump) -> semver.Version {
+    match bump {
+        .None => v.clone(),
+        .Patch => semver.Version.new(v.major, v.minor, v.patch + 1),
+        .Minor => semver.Version.new(v.major, v.minor + 1, 0),
+        .Major => semver.Version.new(v.major + 1, 0, 0),
+    }
+}
+
+@derive(Copy, Eq)
+pub enum TokenChangeKind {
+    Added,
+    Removed,
+    TypeChanged,
+    ValueChanged,
+}
+
+pub struct TokenChange {
+    pub path: str,
+    pub kind: TokenChangeKind,
+    pub breaking: bool,
+    pub before: Option<str> = .None,
+    pub after: Option<str> = .None,
+}
+
+pub struct SemanticDiff {
+    pub changes: Vec<TokenChange>,
+    pub added: u64,
+    pub removed: u64,
+    pub type_changed: u64,
+    pub value_changed: u64,
+    pub breaking_count: u64,
+    pub bump: SemVerBump,
+}
+
+pub fn diff_snapshots(
+    base: Map<str, ResolvedToken>,
+    head: Map<str, ResolvedToken>,
+) -> SemanticDiff {
+    let changes: Vec<TokenChange> = []
+    let added: u64 = 0
+    let removed: u64 = 0
+    let type_changed: u64 = 0
+    let value_changed: u64 = 0
+    let breaking_count: u64 = 0
+
+    for path in base.keys_view() {
+        let .Some(bt) = base.get_view(path) else { continue }
+        match head.get_view(path) {
+            .None => {
+                removed += 1
+                breaking_count += 1
+                changes.push(TokenChange {
+                    path: path.clone(),
+                    kind: .Removed,
+                    breaking: true,
+                    before: .Some(format_css_value(bt)),
+                    after: .None,
+                })
+            },
+            .Some(ht) => {
+                if bt.token_type != ht.token_type {
+                    type_changed += 1
+                    breaking_count += 1
+                    let bty = match bt.token_type { .Some(t) => t.as_dtcg_str(), .None => "untyped" }
+                    let hty = match ht.token_type { .Some(t) => t.as_dtcg_str(), .None => "untyped" }
+                    changes.push(TokenChange {
+                        path: path.clone(),
+                        kind: .TypeChanged,
+                        breaking: true,
+                        before: .Some(bty),
+                        after: .Some(hty),
+                    })
+                } else {
+                    let bv = format_css_value(bt)
+                    let hv = format_css_value(ht)
+                    if bv != hv {
+                        value_changed += 1
+                        changes.push(TokenChange {
+                            path: path.clone(),
+                            kind: .ValueChanged,
+                            breaking: false,
+                            before: .Some(bv),
+                            after: .Some(hv),
+                        })
+                    }
+                }
+            },
+        }
+    }
+
+    for path in head.keys_view() {
+        if !base.contains(path) {
+            if head.get_view(path) is .Some(ht) {
+                added += 1
+                changes.push(TokenChange {
+                    path: path.clone(),
+                    kind: .Added,
+                    breaking: false,
+                    before: .None,
+                    after: .Some(format_css_value(ht)),
+                })
+            }
+        }
+    }
+
+    let bump = if breaking_count > 0 {
+        SemVerBump.Major
+    } else if added > 0 {
+        SemVerBump.Minor
+    } else if value_changed > 0 {
+        SemVerBump.Patch
+    } else {
+        SemVerBump.None
+    }
+
+    SemanticDiff { changes, added, removed, type_changed, value_changed, breaking_count, bump }
+}
+
+pub fn render_diff_markdown(diff: SemanticDiff, current_ver: Option<str>) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("## Kento Token Diff\n\n")
+    out.push_str("- **Suggested SemVer bump:** `")
+    out.push_str(diff.bump.as_str())
+    out.push_byte('`')
+    if current_ver is .Some(vs) {
+        let parsed = try { semver.Version.parse(vs)? } catch { semver.Error { .. } => semver.Version.new(0, 0, 0) }
+        if parsed.major > 0 || parsed.minor > 0 || parsed.patch > 0 {
+            let next = apply_semver_bump(parsed, diff.bump)
+            out.push_str(" (`")
+            out.push_str(vs)
+            out.push_str("` -> `")
+            out.push_str(next.to_str())
+            out.push_str("`)")
+        }
+    }
+    out.push_str("\n- **Summary:** +")
+    out.push_u64(diff.added)
+    out.push_str(" added, -")
+    out.push_u64(diff.removed)
+    out.push_str(" removed, ~")
+    out.push_u64(diff.value_changed)
+    out.push_str(" changed, ")
+    out.push_u64(diff.breaking_count)
+    out.push_str(" breaking\n\n")
+
+    if !diff.changes.is_empty() {
+        out.push_str("| Change | Token | Before | After |\n| --- | --- | --- | --- |\n")
+        for c in diff.changes {
+            let badge = match c.kind {
+                .Added => "Added",
+                .Removed => "BREAKING Removed",
+                .TypeChanged => "BREAKING Type",
+                .ValueChanged => "Changed",
+            }
+            let bef = match c.before { .Some(s) => s, .None => "—" }
+            let aft = match c.after { .Some(s) => s, .None => "—" }
+            out.push_str("| ")
+            out.push_str(badge)
+            out.push_str(" | `")
+            out.push_str(c.path)
+            out.push_str("` | `")
+            out.push_str(bef)
+            out.push_str("` | `")
+            out.push_str(aft)
+            out.push_str("` |\n")
+        }
+    }
+    out.to_str() ?? ""
+}
+
+// ===========================================================================
+// 2. Configurable Linter (`run_lints`)
+// ===========================================================================
+
+fn check_naming_segment(seg: str, style: str) -> bool {
+    if seg == "$$root" { return true }
+    match style {
+        "kebab-case" => {
+            for i in 0..seg.len() {
+                let b = seg.byte(i)
+                if !((b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '-') { return false }
+            }
+            true
+        },
+        "snake_case" => {
+            for i in 0..seg.len() {
+                let b = seg.byte(i)
+                if !((b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '_') { return false }
+            }
+            true
+        },
+        "camelCase" => {
+            if seg.is_empty() { return false }
+            let b0 = seg.byte(0)
+            if b0 >= 'A' && b0 <= 'Z' { return false }
+            for i in 0..seg.len() {
+                let b = seg.byte(i)
+                if b == '-' || b == '_' || b == ' ' { return false }
+            }
+            true
+        },
+        _ => true,
+    }
+}
+
+pub fn run_lints(graph: TokenGraph, resolved: Map<str, ResolvedToken>, rules: LintRules) -> Vec<Diagnostic> {
+    let diags: Vec<Diagnostic> = []
+
+    for path in resolved.keys_view() {
+        let .Some(tok) = resolved.get_view(path) else { continue }
+
+        for target_path in tok.alias_chain {
+            if resolved.get_view(target_path) is .Some(t) {
+                if t.deprecated.is_some() {
+                    diags.push(Diagnostic {
+                        severity: .Warning,
+                        code: "L001",
+                        message: "token '$path' references deprecated token '$target_path'",
+                        token_path: .Some(path.clone()),
+                    })
+                }
+            }
+        }
+
+        if rules.naming_case is .Some(style) {
+            for seg in path.split(".") {
+                if !check_naming_segment(seg, style) {
+                    diags.push(Diagnostic {
+                        severity: .Warning,
+                        code: "L002",
+                        message: "token segment '$seg' violates naming_case='$style'",
+                        token_path: .Some(path.clone()),
+                    })
+                }
+            }
+        }
+
+        for pat in rules.require_description {
+            if glob_match(pat, path) {
+                let empty_desc = match tok.description {
+                    .Some(d) => d.trim().is_empty(),
+                    .None => true,
+                }
+                if empty_desc {
+                    diags.push(Diagnostic {
+                        severity: .Warning,
+                        code: "L003",
+                        message: "token '$path' matches require_description '$pat' but has no $$description",
+                        token_path: .Some(path.clone()),
+                    })
+                }
+            }
+        }
+
+        for pat in rules.no_raw_values_in {
+            if glob_match(pat, path) {
+                if graph.nodes.get_view(path) is .Some(node) {
+                    if node.value is .Raw { .. } && tok.alias_chain.is_empty() {
+                        diags.push(Diagnostic {
+                            severity: .Warning,
+                            code: "L004",
+                            message: "token '$path' uses a raw value instead of an alias (no_raw_values_in '$pat')",
+                            token_path: .Some(path.clone()),
+                        })
+                    }
+                }
+            }
+        }
+
+        if !rules.allowed_color_spaces.is_empty() {
+            if tok.typed is .Some(.Color { v }) {
+                let cs = v.color_space.as_str()
+                if !rules.allowed_color_spaces.contains(cs) {
+                    diags.push(Diagnostic {
+                        severity: .Warning,
+                        code: "L005",
+                        message: "token '$path' uses disallowed color space '$cs'",
+                        token_path: .Some(path.clone()),
+                    })
+                }
+            }
+        }
+
+        if rules.max_alias_depth is .Some(limit) {
+            if tok.alias_chain.len() > limit {
+                diags.push(Diagnostic {
+                    severity: .Warning,
+                    code: "L006",
+                    message: "token '$path' alias chain depth ${std.text.show(tok.alias_chain.len())} exceeds max_alias_depth=${std.text.show(limit)}",
+                    token_path: .Some(path.clone()),
+                })
+            }
+        }
+    }
+
+    diags
+}
+
+// ===========================================================================
+// 3. Declarative WCAG Contrast & Contract Test Runner (`evaluate_tests`)
+// ===========================================================================
+
+pub struct TestCaseResult {
+    pub name: str,
+    pub passed: bool,
+    pub detail: str,
+}
+
+pub fn evaluate_tests(
+    resolved: Map<str, ResolvedToken>,
+    tests: TestsConfig,
+) -> Vec<TestCaseResult> {
+    let out = evaluate_contrast_assertions(resolved, tests.contrast.view_of())
+
+    for req in tests.require {
+        match resolved.get_view(req.path) {
+            .None => out.push(TestCaseResult {
+                name: "require ${req.path}",
+                passed: false,
+                detail: "required token '${req.path}' is missing",
+            }),
+            .Some(tok) => {
+                let ok = true
+                let detail = "present"
+                if req.expected_type is .Some(ety) {
+                    let actual = match tok.token_type { .Some(t) => t.as_dtcg_str(), .None => "untyped" }
+                    if actual != ety {
+                        ok = false
+                        detail = "expected type '$ety', got '$actual'"
+                    }
+                }
+                if ok && req.not_deprecated && tok.deprecated.is_some() {
+                    ok = false
+                    detail = "token '${req.path}' is deprecated"
+                }
+                out.push(TestCaseResult { name: "require ${req.path}", passed: ok, detail })
+            },
+        }
+    }
+
+    if tests.no_deprecated_refs {
+        let dep_hits: u64 = 0
+        for path in resolved.keys_view() {
+            let .Some(tok) = resolved.get_view(path) else { continue }
+            for ap in tok.alias_chain {
+                if resolved.get_view(ap) is .Some(at) {
+                    if at.deprecated.is_some() { dep_hits += 1 }
+                }
+            }
+        }
+        out.push(TestCaseResult {
+            name: "no_deprecated_refs",
+            passed: dep_hits == 0,
+            detail: "${std.text.show(dep_hits)} deprecated alias references",
+        })
+    }
+
+    out
+}
+
+pub fn render_test_markdown(results: [TestCaseResult]) -> str {
+    let passed: u64 = 0
+    for r in results { if r.passed { passed += 1 } }
+    let out = std.bytes.Bytes.new()
+    out.push_str("## Kento Test Report\n\n- **Passed:** ")
+    out.push_u64(passed)
+    out.push_byte('/')
+    out.push_u64(results.len())
+    out.push_str("\n\n| Status | Assertion | Detail |\n| --- | --- | --- |\n")
+    for r in results {
+        let badge = if r.passed { "PASS" } else { "FAIL" }
+        out.push_str("| ")
+        out.push_str(badge)
+        out.push_str(" | ")
+        out.push_str(r.name)
+        out.push_str(" | ")
+        out.push_str(r.detail)
+        out.push_str(" |\n")
+    }
+    out.to_str() ?? ""
+}
+
+pub fn render_test_json(results: [TestCaseResult]) -> str {
+    let out = std.bytes.Bytes.new()
+    let passed: u64 = 0
+    for r in results { if r.passed { passed += 1 } }
+    out.push_str("{\"ok\":")
+    out.push_str(if passed == results.len() { "true" } else { "false" })
+    out.push_str(",\"passed\":")
+    out.push_u64(passed)
+    out.push_str(",\"total\":")
+    out.push_u64(results.len())
+    out.push_str(",\"results\":[")
+    for i in 0..results.len() {
+        let r = results[i]
+        if i > 0 { out.push_byte(',') }
+        out.push_str("{\"name\":")
+        std.json.push_str(mut out, r.name)
+        out.push_str(",\"passed\":")
+        out.push_str(if r.passed { "true" } else { "false" })
+        out.push_str(",\"detail\":")
+        std.json.push_str(mut out, r.detail)
+        out.push_byte('}')
+    }
+    out.push_str("]}\n")
+    out.to_str() ?? "{}\n"
+}
+
+pub fn render_diagnostics_json(diags: [Diagnostic], token_count: u64) -> str {
+    let errs: u64 = 0
+    for d in diags { if d.severity == .Error { errs += 1 } }
+    let out = std.bytes.Bytes.new()
+    out.push_str("{\"ok\":")
+    out.push_str(if errs == 0 { "true" } else { "false" })
+    out.push_str(",\"tokens\":")
+    out.push_u64(token_count)
+    out.push_str(",\"diagnostics\":[")
+    for i in 0..diags.len() {
+        let d = diags[i]
+        if i > 0 { out.push_byte(',') }
+        out.push_str("{\"severity\":\"")
+        out.push_str(if d.severity == .Error { "error" } else { "warning" })
+        out.push_str("\",\"code\":")
+        std.json.push_str(mut out, d.code)
+        out.push_str(",\"message\":")
+        std.json.push_str(mut out, d.message)
+        if d.token_path is .Some(tp) {
+            out.push_str(",\"tokenPath\":")
+            std.json.push_str(mut out, tp)
+        }
+        if d.source is .Some(src) {
+            out.push_str(",\"source\":")
+            std.json.push_str(mut out, src)
+        }
+        if d.span is .Some(sp) {
+            out.push_str(",\"span\":{\"line\":")
+            out.push_u64(sp.line)
+            out.push_str(",\"col\":")
+            out.push_u64(sp.col)
+            out.push_str(",\"endLine\":")
+            out.push_u64(sp.end_line)
+            out.push_str(",\"endCol\":")
+            out.push_u64(sp.end_col)
+            out.push_byte('}')
+        }
+        out.push_byte('}')
+    }
+    out.push_str("]}\n")
+    out.to_str() ?? "{}\n"
+}
+
+@overflow(wrap)
+pub fn fnv1a_64(s: str) -> u64 {
+    let h: u64 = 14695981039346656037
+    for i in 0..s.len() {
+        h = (h ^ s.byte(i).to_u64()) * 1099511628211
+    }
+    h
+}
+
+pub fn evaluate_contrast_assertions(
+    resolved: Map<str, ResolvedToken>,
+    assertions: [ContrastAssertion],
+) -> Vec<TestCaseResult> {
+    let out: Vec<TestCaseResult> = []
+    for a in assertions {
+        let .Some(fg_tok) = resolved.get_view(a.foreground) else {
+            out.push(TestCaseResult { name: a.name.clone(), passed: false, detail: "missing foreground token '${a.foreground}'" })
+            continue
+        }
+        let .Some(bg_tok) = resolved.get_view(a.background) else {
+            out.push(TestCaseResult { name: a.name.clone(), passed: false, detail: "missing background token '${a.background}'" })
+            continue
+        }
+        let .Some(.Color { v: fg }) = fg_tok.typed else {
+            out.push(TestCaseResult { name: a.name.clone(), passed: false, detail: "foreground '${a.foreground}' is not a valid color" })
+            continue
+        }
+        let .Some(.Color { v: bg_raw }) = bg_tok.typed else {
+            out.push(TestCaseResult { name: a.name.clone(), passed: false, detail: "background '${a.background}' is not a valid color" })
+            continue
+        }
+        let effective_bg = bg_raw.clone()
+        if a.over is .Some(over_path) {
+            let .Some(over_tok) = resolved.get_view(over_path) else {
+                out.push(TestCaseResult { name: a.name.clone(), passed: false, detail: "missing backdrop token '$over_path'" })
+                continue
+            }
+            let .Some(.Color { v: backdrop }) = over_tok.typed else {
+                out.push(TestCaseResult { name: a.name.clone(), passed: false, detail: "backdrop '$over_path' is not a valid color" })
+                continue
+            }
+            effective_bg = try { bg_raw.composite_over(backdrop)? } catch { ColorError { .. } => bg_raw.clone() }
+        }
+        let ratio = try { fg.contrast_ratio_over(effective_bg)? } catch { ColorError { .. } => 0.0 }
+        let passed = ratio >= a.min_ratio
+        out.push(TestCaseResult {
+            name: a.name.clone(),
+            passed,
+            detail: "ratio=${fmt_f64(ratio)} (min ${fmt_f64(a.min_ratio)})",
+        })
+    }
+    out
+}
+
+// ===========================================================================
+// 4. Auto-Fix & Canonical Formatter
+// ===========================================================================
+
+pub fn parse_hex_to_color_json(hex: str) -> Option<std.json.Value> {
+    if !hex.starts_with("#") { return .None }
+    let body_v: view str = hex[1..hex.len()]
+    let n = body_v.len()
+    if n != 3 && n != 6 && n != 8 { return .None }
+    for i in 0..n {
+        if !is_ascii_hex_digit(body_v.byte(i)) { return .None }
+    }
+    let r: u8 = 0
+    let g: u8 = 0
+    let b: u8 = 0
+    let a: u8 = 255
+    if n == 3 {
+        r = hex_val(body_v.byte(0)) * 17
+        g = hex_val(body_v.byte(1)) * 17
+        b = hex_val(body_v.byte(2)) * 17
+    } else {
+        r = hex_val(body_v.byte(0)) * 16 + hex_val(body_v.byte(1))
+        g = hex_val(body_v.byte(2)) * 16 + hex_val(body_v.byte(3))
+        b = hex_val(body_v.byte(4)) * 16 + hex_val(body_v.byte(5))
+        if n == 8 {
+            a = hex_val(body_v.byte(6)) * 16 + hex_val(body_v.byte(7))
+        }
+    }
+    let rf = r.to_f64() / 255.0
+    let gf = g.to_f64() / 255.0
+    let bf = b.to_f64() / 255.0
+    let af = a.to_f64() / 255.0
+    let comps: buf<std.json.Value> = std.buf.new()
+    std.buf.push(mut comps, std.json.Value.from_f64(rf))
+    std.buf.push(mut comps, std.json.Value.from_f64(gf))
+    std.buf.push(mut comps, std.json.Value.from_f64(bf))
+    let ob = std.json.object()
+    ob.push("colorSpace", .Str { value: "srgb" })
+    ob.push("components", .List { items: comps })
+    ob.push("alpha", std.json.Value.from_f64(af))
+    if a == 255 {
+        ob.push("hex", .Str { value: rgb_to_hex_u8(r, g, b) })
+    }
+    .Some(ob.finish())
+}
+
+fn hex_val(b: u8) -> u8 {
+    if b >= '0' && b <= '9' { b - '0' }
+    else if b >= 'a' && b <= 'f' { 10 + (b - 'a') }
+    else { 10 + (b - 'A') }
+}
+
+fn rgb_to_hex_u8(r: u8, g: u8, b: u8) -> str {
+    let out = std.bytes.Bytes.with_capacity(7)
+    out.push_byte('#')
+    push_hex_lower(mut out, r)
+    push_hex_lower(mut out, g)
+    push_hex_lower(mut out, b)
+    out.to_str() ?? "#000000"
+}
+
+fn push_hex_lower(mut out: std.bytes.Bytes, v: u8) {
+    let hi = (v >> 4) & 0x0f
+    let lo = v & 0x0f
+    out.push_byte(if hi < 10 { '0' + hi } else { 'a' + (hi - 10) })
+    out.push_byte(if lo < 10 { '0' + lo } else { 'a' + (lo - 10) })
+}
+
+pub fn parse_dim_str_to_json(s: str) -> Option<std.json.Value> {
+    if s.ends_with("px") && s.len() > 2 {
+        let nv: view str = s[0..s.len() - 2]
+        let num = try { std.num.parse_f64(nv.to_owned())? } catch { std.Malformed { .. } => return .None }
+        let ob = std.json.object()
+        ob.push("value", std.json.Value.from_f64(num))
+        ob.push("unit", .Str { value: "px" })
+        return .Some(ob.finish())
+    }
+    if s.ends_with("rem") && s.len() > 3 {
+        let nv: view str = s[0..s.len() - 3]
+        let num = try { std.num.parse_f64(nv.to_owned())? } catch { std.Malformed { .. } => return .None }
+        let ob = std.json.object()
+        ob.push("value", std.json.Value.from_f64(num))
+        ob.push("unit", .Str { value: "rem" })
+        return .Some(ob.finish())
+    }
+    .None
+}
+
+fn fix_json_node(v: std.json.Value, inherited_ty: Option<str>, mut fixed_count: u64) -> std.json.Value {
+    let .Object { keys, values } = v else { return v.clone() }
+    let own_ty: Option<str> = match v.get_view("$$type") {
+        .Some(tv) => tv.as_str(),
+        .None => inherited_ty.clone(),
+    }
+    let ob = std.json.object()
+    let n = if keys.len() < values.len() { keys.len() } else { values.len() }
+    for i in 0..n {
+        let k = keys.get(i)
+        let val = values.get(i)
+        if k == "$$value" {
+            if val.as_str() is .Some(s) {
+                if !s.starts_with("{") {
+                    if own_ty == .Some("color") || s.starts_with("#") {
+                        if parse_hex_to_color_json(s) is .Some(cval) {
+                            fixed_count += 1
+                            ob.push(k.clone(), cval)
+                            continue
+                        }
+                    }
+                    if own_ty == .Some("dimension") || s.ends_with("px") || s.ends_with("rem") {
+                        if parse_dim_str_to_json(s) is .Some(dval) {
+                            fixed_count += 1
+                            ob.push(k.clone(), dval)
+                            continue
+                        }
+                    }
+                }
+            } else if val is .Object { keys: ckeys, values: cvals } {
+                if val.get_view("colorSpace").is_some() {
+                    if val.get_view("hex") is .Some(hv) {
+                        if hv.as_str() is .Some(hs) {
+                            if hs.starts_with("#") && hs.len() == 4 {
+                                let b1 = hs.byte(1)
+                                let b2 = hs.byte(2)
+                                let b3 = hs.byte(3)
+                                if is_ascii_hex_digit(b1) && is_ascii_hex_digit(b2) && is_ascii_hex_digit(b3) {
+                                    let exp = std.bytes.Bytes.with_capacity(7)
+                                    exp.push_byte('#')
+                                    exp.push_byte(b1); exp.push_byte(b1)
+                                    exp.push_byte(b2); exp.push_byte(b2)
+                                    exp.push_byte(b3); exp.push_byte(b3)
+                                    let expanded_hex = exp.to_str() ?? hs.clone()
+                                    let cob = std.json.object()
+                                    let cn = std.num.min<u64>(ckeys.len(), cvals.len())
+                                    for ci in 0..cn {
+                                        let ck = ckeys.get(ci)
+                                        if ck == "hex" {
+                                            cob.push(ck.clone(), .Str { value: expanded_hex.clone() })
+                                        } else {
+                                            cob.push(ck.clone(), cvals.get(ci).clone())
+                                        }
+                                    }
+                                    fixed_count += 1
+                                    ob.push(k.clone(), cob.finish())
+                                    continue
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            ob.push(k.clone(), val.clone())
+        } else if k.starts_with("$$") {
+            ob.push(k.clone(), val.clone())
+        } else {
+            let child = fix_json_node(val, own_ty, mut fixed_count)
+            ob.push(k.clone(), child)
+        }
+    }
+    ob.finish()
+}
+
+pub fn fix_dtcg_str(raw: str) -> Result<(str, u64), str> {
+    let parsed = try { std.json.Value.parse(raw)? } catch { std.json.Bad { .. } => return .Err("invalid JSON") }
+    let count: u64 = 0
+    let fixed = fix_json_node(parsed, .None, mut count)
+    let pretty = try { std.json.format_pretty(fixed.encode())? } catch { std.json.Bad { .. } => fixed.encode() }
+    .Ok(("$pretty\n", count))
+}
+
+pub fn format_dtcg_str(raw: str) -> Result<str, str> {
+    let pretty = try { std.json.format_pretty(raw)? } catch { std.json.Bad { .. } => return .Err("invalid JSON") }
+    .Ok("$pretty\n")
+}
+
+// ===========================================================================
+// 5. Shared UI / TUI / Studio Token Row Model & Project Loading (`needs { Fs }`)
+// ===========================================================================
+
+pub struct TuiTokenRow {
+    pub path: str,
+    pub token_type: str,
+    pub css_var: str,
+    pub value: str,
+    pub hex_color: Option<(u8, u8, u8)> = .None,
+    pub contrast_white: Option<f64> = .None,
+    pub contrast_black: Option<f64> = .None,
+    pub alias_chain: str = "",
+}
+
+pub struct TuiState {
+    pub project_name: str,
+    pub rows: Vec<TuiTokenRow>,
+    pub selected: u64 = 0,
+}
+
+pub fn build_tui_state(project_name: str, resolved: Map<str, ResolvedToken>) -> TuiState {
+    let rows: Vec<TuiTokenRow> = []
+    let white = ColorValue { color_space: .Srgb, c0: .Number { v: 1.0 }, c1: .Number { v: 1.0 }, c2: .Number { v: 1.0 } }
+    let black = ColorValue { color_space: .Srgb, c0: .Number { v: 0.0 }, c1: .Number { v: 0.0 }, c2: .Number { v: 0.0 } }
+    let default_target = TargetConfig { name: "css", plugin: "css", output: "tokens.css" }
+
+    for path in resolved.keys_view() {
+        let .Some(tok) = resolved.get_view(path) else { continue }
+        let ty = match tok.token_type { .Some(t) => t.as_dtcg_str(), .None => "untyped" }
+        let css_var = to_css_var_for_target(path, default_target)
+        let val = format_css_value(tok)
+        let hex_rgb: Option<(u8, u8, u8)> = .None
+        let cw: Option<f64> = .None
+        let cb: Option<f64> = .None
+        if tok.typed is .Some(.Color { v: c }) {
+            let rgb: (f64, f64, f64) = try { c.to_srgb_gamut_mapped()? } catch { ColorError { .. } => (0.0, 0.0, 0.0) }
+            hex_rgb = .Some((
+                (std.f64.clamp(rgb.0, 0.0, 1.0) * 255.0).round().to_u8(),
+                (std.f64.clamp(rgb.1, 0.0, 1.0) * 255.0).round().to_u8(),
+                (std.f64.clamp(rgb.2, 0.0, 1.0) * 255.0).round().to_u8(),
+            ))
+            let r_w = try { c.contrast_ratio(white)? } catch { ColorError { .. } => 0.0 }
+            let r_b = try { c.contrast_ratio(black)? } catch { ColorError { .. } => 0.0 }
+            cw = .Some(r_w)
+            cb = .Some(r_b)
+        }
+        rows.push(TuiTokenRow {
+            path: path.clone(),
+            token_type: ty,
+            css_var,
+            value: val,
+            hex_color: hex_rgb,
+            contrast_white: cw,
+            contrast_black: cb,
+            alias_chain: std.text.join(tok.alias_chain, " -> "),
+        })
+    }
+    TuiState { project_name: project_name.clone(), rows, selected: 0 }
+}
+
+/// Pure in-memory dispatch for any of the 21 built-in platform targets (works identically on native & wasm32!).
+pub fn compile_single_target(
+    plugin: str,
+    graph: TokenGraph,
+    resolved: Map<str, ResolvedToken>,
+    target: TargetConfig,
+) -> Result<Vec<GeneratedFile>, str> {
+    let filtered = filter_resolved(resolved, target)
+    if target.split_by_group && plugin != "xcassets" && plugin != "ios-xcassets" && plugin != "docs" && plugin != "html" && plugin != "html-docs" {
+        let groups = split_resolved_by_group(filtered)
+        let out_files: Vec<GeneratedFile> = []
+        for gpair in groups {
+            let group_name = gpair.0
+            let sub_res = gpair.1
+            let sub_target = TargetConfig {
+                output: split_group_output_path(target.output, group_name),
+                split_by_group: false,
+                ..target.clone()
+            }
+            let sub_files = compile_single_target_unsplit(plugin, graph, sub_res, sub_target)?
+            for f in move sub_files { out_files.push(move f) }
+        }
+        return .Ok(out_files)
+    }
+    compile_single_target_unsplit(plugin, graph, filtered, target)
+}
+
+fn compile_single_target_unsplit(
+    plugin: str,
+    graph: TokenGraph,
+    filtered: Map<str, ResolvedToken>,
+    target: TargetConfig,
+) -> Result<Vec<GeneratedFile>, str> {
+    let files: Vec<GeneratedFile> = []
+    match plugin {
+        "css" => files.push(GeneratedFile { path: target.output.clone(), contents: render_css(graph, filtered, target) }),
+        "tailwind" | "tailwindcss" => files.push(GeneratedFile { path: target.output.clone(), contents: render_tailwind(graph, filtered, target) }),
+        "tailwind-v3" | "tailwind3" => files.push(GeneratedFile { path: target.output.clone(), contents: render_tailwind_v3(filtered, target) }),
+        "scss" | "sass" => files.push(GeneratedFile { path: target.output.clone(), contents: render_scss(graph, filtered, target) }),
+        "lit" | "css-sheet" | "constructable-css" => {
+            let lit_target = TargetConfig {
+                base_selector: match target.base_selector { .Some(s) => .Some(s.clone()), .None => .Some(":host, :root") },
+                ..target.clone()
+            }
+            let css = render_css(graph, filtered, lit_target)
+            files.push(GeneratedFile { path: target.output.clone(), contents: render_lit(css) })
+        },
+        "panda" | "pandacss" | "panda-css" => files.push(GeneratedFile { path: target.output.clone(), contents: render_panda(filtered, target) }),
+        "unocss" | "uno" => files.push(GeneratedFile { path: target.output.clone(), contents: render_unocss(filtered, target) }),
+        "stylex" => files.push(GeneratedFile { path: target.output.clone(), contents: render_stylex(filtered, target) }),
+        "vanilla-extract" | "ve" => files.push(GeneratedFile { path: target.output.clone(), contents: render_vanilla_extract(filtered, target) }),
+        "typescript" | "ts" => files.push(GeneratedFile { path: target.output.clone(), contents: render_typescript(filtered, target) }),
+        "json" => files.push(GeneratedFile { path: target.output.clone(), contents: render_json(filtered) }),
+        "dtcg" | "dtcg-bundle" | "bundle" => files.push(GeneratedFile { path: target.output.clone(), contents: render_dtcg_bundle(graph, filtered, target) }),
+        "react-native" | "rn" => files.push(GeneratedFile { path: target.output.clone(), contents: render_react_native(filtered, target) }),
+        "flutter" | "dart" => files.push(GeneratedFile { path: target.output.clone(), contents: render_flutter(filtered, target) }),
+        "swift" | "swiftui" | "ios" => files.push(GeneratedFile { path: target.output.clone(), contents: render_swift(filtered, target) }),
+        "xcassets" | "ios-xcassets" => {
+            let xfiles = render_xcassets(filtered, target)
+            for f in move xfiles { files.push(move f) }
+        },
+        "kotlin" | "compose" | "android" => files.push(GeneratedFile { path: target.output.clone(), contents: render_kotlin(filtered, target) }),
+        "android-xml" | "android_xml" | "xml" => files.push(GeneratedFile { path: target.output.clone(), contents: render_android_xml(filtered, target) }),
+        "figma" | "figma-variables" => files.push(GeneratedFile { path: target.output.clone(), contents: render_figma(graph, filtered, target) }),
+        "tokens-studio" | "tokens_studio" => files.push(GeneratedFile { path: target.output.clone(), contents: render_tokens_studio(graph, filtered, target) }),
+        "docs" | "html" | "html-docs" => files.push(GeneratedFile { path: target.output.clone(), contents: render_web_studio_html("Kento", graph, filtered, target, false) }),
+        other => return .Err("unknown target plugin '$other'"),
+    }
+    .Ok(files)
+}
+
+pub fn check_project(
+    cfg: Config,
+    base_dir: str,
+    ctx_overrides: Map<str, str>,
+) -> CheckOutput needs { std.sys.Fs } {
+    if cfg.project.resolver is .Some(rel) {
+        let full = std.path.join(base_dir, rel)
+        return resolve_document_file(full, ctx_overrides, cfg.strict)
+    }
+    let diagnostics: Vec<Diagnostic> = []
+    let merged = std.json.object().finish()
+    let spans: Map<str, SourceSpan> = Map.new()
+    let token_sources: Map<str, str> = Map.new()
+    let loaded: u64 = 0
+    for rel in cfg.project.sources {
+        let full = std.path.join(base_dir, rel)
+        let raw = try { std.sys.Fs.read_text(full)? } catch {
+            std.sys.IoError { .. } => {
+                diagnostics.push(Diagnostic {
+                    severity: .Error,
+                    code: "K001",
+                    message: "failed to read token source '$full'",
+                    source: .Some(full),
+                })
+                continue
+            },
+            std.Malformed { .. } => {
+                diagnostics.push(Diagnostic {
+                    severity: .Error,
+                    code: "K001",
+                    message: "invalid UTF-8 in '$full'",
+                    source: .Some(full),
+                })
+                continue
+            },
+        }
+        let val = try { std.json.Value.parse(raw)? } catch {
+            std.json.Bad { .. } => {
+                diagnostics.push(Diagnostic {
+                    severity: .Error,
+                    code: "K001",
+                    message: "invalid JSON in '$full'",
+                    source: .Some(full),
+                })
+                continue
+            },
+        }
+        let file_spans = index_json_key_spans(raw)
+        for sp_key in file_spans.keys_view() {
+            if file_spans.lookup(sp_key) is .Some(sp) {
+                spans.insert(sp_key.clone(), sp)
+                token_sources.insert(sp_key.clone(), rel.clone())
+            }
+        }
+        if loaded == 0 {
+            merged = val
+        } else {
+            merged = deep_merge_json(move merged, val)
+        }
+        loaded += 1
+    }
+    let graph = TokenGraph.new()
+    let default_src: Option<str> = if cfg.project.sources.len() == 1 { .Some(cfg.project.sources[0].clone()) } else { .None }
+    parse_value_with_spans(merged, default_src, spans, mut graph, mut diagnostics)
+    let node_keys: Vec<str> = []
+    for k in graph.nodes.keys_view() { node_keys.push(k.clone()) }
+    for k in node_keys {
+        if token_sources.get_view(k) is .Some(src_rel) {
+            if graph.nodes.get_view(k) is .Some(n) {
+                let updated = TokenNode { source: .Some(src_rel.to_owned()), ..n.to_owned() }
+                graph.nodes.insert(k.clone(), move updated)
+            }
+        }
+    }
+    if !cfg.strict {
+        for d in mut diagnostics {
+            if d.code == "K201" {
+                d.severity = .Warning
+            }
+        }
+    }
+    let res = resolve_graph(graph, cfg.strict)
+    for d in move res.diagnostics {
+        diagnostics.push(move d)
+    }
+    CheckOutput {
+        loaded_files: loaded,
+        active_contexts: Map.new(),
+        graph,
+        resolved: res.tokens,
+        diagnostics,
+    }
+}
+
+fn norm_vfs_path(p: str) -> str {
+    let s = p.replace("\\", "/")
+    if s.starts_with("./") {
+        let tail: view str = s[2..s.len()]
+        return tail.to_owned()
+    }
+    s
+}
+
+fn join_vfs_path(base_dir: str, rel: str) -> str {
+    let nb = norm_vfs_path(base_dir)
+    let nr = norm_vfs_path(rel)
+    if nb.is_empty() || nb == "." { nr } else { "$nb/$nr" }
+}
+
+fn vfs_parent_dir(p: str) -> str {
+    let n = norm_vfs_path(p)
+    let last_slash: Option<u64> = .None
+    for i in 0..n.len() {
+        if n.byte(i) == '/' { last_slash = .Some(i) }
+    }
+    match last_slash {
+        .Some(idx) => {
+            let head: view str = n[0..idx]
+            head.to_owned()
+        },
+        .None => ".",
+    }
+}
+
+fn lookup_vfs_text(files: Map<str, str>, path: str) -> Option<str> {
+    let n = norm_vfs_path(path)
+    match files.get_view(n) {
+        .Some(v) => .Some(v.to_owned()),
+        .None => match files.get_view(path) {
+            .Some(v) => .Some(v.to_owned()),
+            .None => .None,
+        },
+    }
+}
+
+fn discover_virtual_axes(doc: std.json.Value) -> Vec<ModifierAxis> {
+    let axes: Vec<ModifierAxis> = []
+    let .Some(order_v) = doc.get_view("resolutionOrder") else { return axes }
+    let .List { items } = order_v else { return axes }
+    let mods_opt = doc.get_view("modifiers")
+    for i in 0..items.len() {
+        let item = items.get(i)
+        let .Some(ref_v) = item.get_view("$$ref") else { continue }
+        let .Some(ref_s) = ref_v.as_str_view() else { continue }
+        if !ref_s.starts_with("#/modifiers/") { continue }
+        let mod_name_v: view str = ref_s[12..ref_s.len()]
+        let mod_name = mod_name_v.to_owned()
+        let .Some(mods_obj) = mods_opt else { continue }
+        let .Some(mod_def) = mods_obj.get_view(mod_name) else { continue }
+        let .Some(ctx_obj) = mod_def.get_view("contexts") else { continue }
+        let .Object { keys: ctx_keys, .. } = ctx_obj else { continue }
+        let vals: Vec<str> = []
+        for j in 0..ctx_keys.len() { vals.push(ctx_keys.get(j).clone()) }
+        vals.sort()
+        let default_val = match mod_def.get_view("default") {
+            .Some(dv) => dv.as_str() ?? (if !vals.is_empty() { vals[0].clone() } else { "" }),
+            .None => if !vals.is_empty() { vals[0].clone() } else { "" },
+        }
+        axes.push(ModifierAxis { name: mod_name, default_value: default_val, values: vals })
+    }
+    axes
+}
+
+/// Pure in-memory resolver over a virtual file map (zero OS/Fs/mutex deps — works on wasm32!).
+pub fn resolve_virtual_document(
+    doc: std.json.Value,
+    base_dir: str,
+    files: Map<str, str>,
+    ctx_overrides: Map<str, str>,
+    strict: bool,
+) -> CheckOutput {
+    let active_contexts: Map<str, str> = Map.new()
+    let diagnostics: Vec<Diagnostic> = []
+    let merged = std.json.object().finish()
+    let loaded_files: u64 = 0
+    let sets_opt = doc.get_view("sets")
+    let mods_opt = doc.get_view("modifiers")
+
+    if doc.get_view("resolutionOrder") is .Some(order_v) {
+        if order_v is .List { items } {
+            for i in 0..items.len() {
+                let item = items.get(i)
+                let .Some(ref_v) = item.get_view("$$ref") else { continue }
+                let .Some(ref_s) = ref_v.as_str_view() else { continue }
+                let sources_opt: Option<view std.json.Value> = .None
+                if ref_s.starts_with("#/sets/") {
+                    let sn: view str = ref_s[7..ref_s.len()]
+                    if sets_opt is .Some(so) {
+                        if so.get_view(sn.to_owned()) is .Some(sd) { sources_opt = sd.get_view("sources") }
+                    }
+                } else if ref_s.starts_with("#/modifiers/") {
+                    let mn_v: view str = ref_s[12..ref_s.len()]
+                    let mn = mn_v.to_owned()
+                    if mods_opt is .Some(mo) {
+                        if mo.get_view(mn) is .Some(md) {
+                            let ctx_opt: Option<str> = match ctx_overrides.get_view(mn) {
+                                .Some(ov) => .Some(ov.to_owned()),
+                                .None => match md.get_view("default") { .Some(dv) => dv.as_str(), .None => .None },
+                            }
+                            let .Some(ctx_name) = ctx_opt else {
+                                diagnostics.push(Diagnostic { severity: .Error, code: "K304", message: "modifier '$mn' requires an input context" })
+                                continue
+                            }
+                            active_contexts.insert(mn.clone(), ctx_name.clone())
+                            if md.get_view("contexts") is .Some(co) { sources_opt = co.get_view(ctx_name) }
+                        }
+                    }
+                }
+                if sources_opt is .Some(src_list) {
+                    if src_list is .List { items: srcs } {
+                        for j in 0..srcs.len() {
+                            let src = srcs.get(j)
+                            if src.get_view("$$ref") is .Some(sref_v) {
+                                if sref_v.as_str_view() is .Some(sref) {
+                                    if !sref.starts_with("#") {
+                                        let full = join_vfs_path(base_dir, sref.to_owned())
+                                        match lookup_vfs_text(files, full) {
+                                            .Some(raw) => {
+                                                let parsed_layer = try { std.json.Value.parse(raw)? } catch {
+                                                    std.json.Bad { .. } => {
+                                                        diagnostics.push(Diagnostic { severity: .Error, code: "K001", message: "invalid JSON in '$full'", source: .Some(full) })
+                                                        continue
+                                                    },
+                                                }
+                                                loaded_files += 1
+                                                merged = deep_merge_json(move merged, parsed_layer)
+                                            },
+                                            .None => diagnostics.push(Diagnostic { severity: .Error, code: "K001", message: "missing virtual file '$full'", source: .Some(full) }),
+                                        }
+                                    }
+                                }
+                            } else if src.is_object() {
+                                merged = deep_merge_json(move merged, src)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let graph = TokenGraph.new()
+    parse_value_into(merged, .None, mut graph, mut diagnostics)
+    if !strict {
+        for d in mut diagnostics { if d.code == "K201" { d.severity = .Warning } }
+    }
+    let res = resolve_graph(graph, strict)
+    for d in move res.diagnostics { diagnostics.push(move d) }
+    CheckOutput { loaded_files, active_contexts, graph, resolved: res.tokens, diagnostics }
+}
+
+/// Pure in-memory project checker (`needs {}`) for WebAssembly / browser / Figma runtimes.
+pub fn check_virtual_project(
+    cfg: Config,
+    files: Map<str, str>,
+    ctx_overrides: Map<str, str>,
+) -> CheckOutput {
+    if cfg.project.resolver is .Some(rel) {
+        let .Some(raw) = lookup_vfs_text(files, rel) else {
+            return CheckOutput {
+                loaded_files: 0,
+                active_contexts: Map.new(),
+                graph: TokenGraph.new(),
+                resolved: Map.new(),
+                diagnostics: [Diagnostic { severity: .Error, code: "K001", message: "missing virtual resolver '$rel'", source: .Some(rel.clone()) }],
+            }
+        }
+        let doc = try { std.json.Value.parse(raw)? } catch {
+            std.json.Bad { .. } => return CheckOutput {
+                loaded_files: 0,
+                active_contexts: Map.new(),
+                graph: TokenGraph.new(),
+                resolved: Map.new(),
+                diagnostics: [Diagnostic { severity: .Error, code: "K001", message: "invalid JSON in resolver '$rel'", source: .Some(rel.clone()) }],
+            },
+        }
+        return resolve_virtual_document(doc, vfs_parent_dir(rel), files, ctx_overrides, cfg.strict)
+    }
+
+    let diagnostics: Vec<Diagnostic> = []
+    let merged = std.json.object().finish()
+    let spans: Map<str, SourceSpan> = Map.new()
+    let loaded: u64 = 0
+    for rel in cfg.project.sources {
+        let .Some(raw) = lookup_vfs_text(files, rel) else {
+            diagnostics.push(Diagnostic { severity: .Error, code: "K001", message: "missing virtual source '$rel'", source: .Some(rel.clone()) })
+            continue
+        }
+        let val = try { std.json.Value.parse(raw)? } catch {
+            std.json.Bad { .. } => {
+                diagnostics.push(Diagnostic { severity: .Error, code: "K001", message: "invalid JSON in '$rel'", source: .Some(rel.clone()) })
+                continue
+            },
+        }
+        let fsp = index_json_key_spans(raw)
+        for sk in fsp.keys_view() {
+            if fsp.lookup(sk) is .Some(sp) { spans.insert(sk.clone(), sp) }
+        }
+        if loaded == 0 { merged = val } else { merged = deep_merge_json(move merged, val) }
+        loaded += 1
+    }
+    let graph = TokenGraph.new()
+    parse_value_with_spans(merged, .None, spans, mut graph, mut diagnostics)
+    if !cfg.strict {
+        for d in mut diagnostics { if d.code == "K201" { d.severity = .Warning } }
+    }
+    let res = resolve_graph(graph, cfg.strict)
+    for d in move res.diagnostics { diagnostics.push(move d) }
+    CheckOutput { loaded_files: loaded, active_contexts: Map.new(), graph, resolved: res.tokens, diagnostics }
+}
+
+/// Pure in-memory `MultiAxisIR` builder (`needs {}`) for WebAssembly multi-context builds.
+pub fn build_virtual_multi_axis_ir(
+    resolver_path: str,
+    files: Map<str, str>,
+    base_ctx: Map<str, str>,
+    strict: bool,
+) -> Result<MultiAxisIR, str> {
+    let .Some(raw) = lookup_vfs_text(files, resolver_path) else {
+        return .Err("missing virtual resolver '$resolver_path'")
+    }
+    let doc = try { std.json.Value.parse(raw)? } catch {
+        std.json.Bad { .. } => return .Err("invalid JSON in virtual resolver '$resolver_path'"),
+    }
+    let base_dir = vfs_parent_dir(resolver_path)
+    let base_run = resolve_virtual_document(doc, base_dir, files, base_ctx, strict)
+    if base_run.error_count() > 0 {
+        return .Err("baseline context failed to resolve")
+    }
+    let axes = discover_virtual_axes(doc)
+    let slices: Vec<ContextSlice> = []
+    for axis in axes {
+        let base_val = match base_ctx.get_view(axis.name) {
+            .Some(v) => v.to_owned(),
+            .None => axis.default_value.clone(),
+        }
+        for val in axis.values {
+            if val == base_val { continue }
+            let ov = base_ctx.clone()
+            ov.insert(axis.name.clone(), val.clone())
+            let run = resolve_virtual_document(doc, base_dir, files, ov, strict)
+            if run.error_count() > 0 {
+                return .Err("axis '${axis.name}', context '$val' failed to resolve")
+            }
+            slices.push(ContextSlice { axis: axis.name.clone(), value: val.clone(), graph: run.graph, resolved: run.resolved })
+        }
+    }
+
+    let compounds: Vec<CompoundOverride> = []
+    if axes.len() >= 2 {
+        let combos: Vec<Vec<(str, str)>> = [[]]
+        for axis in axes {
+            let base_val = match base_ctx.get_view(axis.name) {
+                .Some(v) => v.to_owned(),
+                .None => axis.default_value.clone(),
+            }
+            let next_combos: Vec<Vec<(str, str)>> = []
+            for c in combos {
+                next_combos.push(c.clone())
+                for val in axis.values {
+                    if val == base_val { continue }
+                    if next_combos.len() >= 64 { break }
+                    let extended = c.clone()
+                    extended.push((axis.name.clone(), val.clone()))
+                    next_combos.push(extended)
+                }
+                if next_combos.len() >= 64 { break }
+            }
+            combos = next_combos
+        }
+
+        for combo in combos {
+            if combo.len() < 2 { continue }
+            let ov = base_ctx.clone()
+            let key_parts: Vec<str> = []
+            for p in combo {
+                ov.insert(p.0.clone(), p.1.clone())
+                key_parts.push("${p.0}=${p.1}")
+            }
+            let run = resolve_virtual_document(doc, base_dir, files, ov, strict)
+            if run.error_count() > 0 { continue }
+
+            let diff_toks: Map<str, ResolvedToken> = Map.new()
+            for path in run.resolved.keys_view() {
+                let .Some(actual_tok) = run.resolved.get_view(path) else { continue }
+                let expected_css = match base_run.resolved.get_view(path) {
+                    .Some(bt) => format_css_value(bt.to_owned()),
+                    .None => "",
+                }
+                for p in combo {
+                    for sl in slices {
+                        if sl.axis == p.0 && sl.value == p.1 {
+                            if sl.resolved.get_view(path) is .Some(st) {
+                                let sc = format_css_value(st.to_owned())
+                                let bc = match base_run.resolved.get_view(path) {
+                                    .Some(bt) => format_css_value(bt.to_owned()),
+                                    .None => "",
+                                }
+                                if sc != bc { expected_css = sc }
+                            }
+                        }
+                    }
+                }
+                if format_css_value(actual_tok.to_owned()) != expected_css {
+                    diff_toks.insert(path.clone(), actual_tok.to_owned())
+                }
+            }
+            if !diff_toks.is_empty() {
+                compounds.push(CompoundOverride {
+                    key: std.text.join(key_parts, ","),
+                    non_default: combo.clone(),
+                    graph: run.graph,
+                    tokens: diff_toks,
+                })
+            }
+        }
+    }
+
+    .Ok(MultiAxisIR { axes, base_graph: base_run.graph, base_resolved: base_run.resolved, slices, compounds })
+}

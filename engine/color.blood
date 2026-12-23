@@ -1,0 +1,654 @@
+namespace kento
+
+/// All 14 color spaces defined by the DTCG 2025.10 Color module.
+@derive(Copy, Eq)
+pub enum ColorSpace {
+    Srgb,
+    SrgbLinear,
+    Hsl,
+    Hwb,
+    Lab,
+    Lch,
+    Oklab,
+    Oklch,
+    DisplayP3,
+    A98Rgb,
+    ProphotoRgb,
+    Rec2020,
+    XyzD50,
+    XyzD65,
+}
+
+pub fn ColorSpace.from_str(s: str) -> Option<ColorSpace> {
+    match s {
+        "srgb" => .Some(.Srgb),
+        "srgb-linear" => .Some(.SrgbLinear),
+        "hsl" => .Some(.Hsl),
+        "hwb" => .Some(.Hwb),
+        "lab" => .Some(.Lab),
+        "lch" => .Some(.Lch),
+        "oklab" => .Some(.Oklab),
+        "oklch" => .Some(.Oklch),
+        "display-p3" => .Some(.DisplayP3),
+        "a98-rgb" => .Some(.A98Rgb),
+        "prophoto-rgb" => .Some(.ProphotoRgb),
+        "rec2020" => .Some(.Rec2020),
+        "xyz-d50" => .Some(.XyzD50),
+        "xyz-d65" => .Some(.XyzD65),
+        _ => .None,
+    }
+}
+
+pub fn ColorSpace.as_str(cs: ColorSpace) -> str {
+    match cs {
+        .Srgb => "srgb",
+        .SrgbLinear => "srgb-linear",
+        .Hsl => "hsl",
+        .Hwb => "hwb",
+        .Lab => "lab",
+        .Lch => "lch",
+        .Oklab => "oklab",
+        .Oklch => "oklch",
+        .DisplayP3 => "display-p3",
+        .A98Rgb => "a98-rgb",
+        .ProphotoRgb => "prophoto-rgb",
+        .Rec2020 => "rec2020",
+        .XyzD50 => "xyz-d50",
+        .XyzD65 => "xyz-d65",
+    }
+}
+
+/// A channel component in a DTCG color value (`number` or `"none"`).
+@derive(Copy, Eq)
+pub enum ColorComponent {
+    Number { v: f64 },
+    None,
+}
+
+pub fn ColorComponent.as_f64_or_zero(c: ColorComponent) -> f64 {
+    match c {
+        .Number { v } => v,
+        .None => 0.0,
+    }
+}
+
+pub fn ColorComponent.is_none(c: ColorComponent) -> bool {
+    c is .None
+}
+
+/// Structured DTCG 2025.10 color value.
+@derive(Eq)
+pub struct ColorValue {
+    pub color_space: ColorSpace,
+    pub c0: ColorComponent,
+    pub c1: ColorComponent,
+    pub c2: ColorComponent,
+    pub alpha: f64 = 1.0,
+    pub hex: Option<str> = .None,
+}
+
+@derive(Eq)
+pub struct ColorError {
+    pub message: str,
+}
+
+pub fn fmt_f64(n: f64) -> str {
+    if n == 0.0 {
+        return "0"
+    }
+    let s = std.text.show(n)
+    if s.ends_with(".0") {
+        let trimmed: view str = s[0..s.len() - 2]
+        return trimmed.to_owned()
+    }
+    s
+}
+
+pub fn is_ascii_hex_digit(b: u8) -> bool {
+    (b >= '0' && b <= '9') || (b >= 'a' && b <= 'f') || (b >= 'A' && b <= 'F')
+}
+
+pub fn ColorValue.validate(c: ColorValue) fails { ColorError } {
+    if !c.alpha.is_finite() || c.alpha < 0.0 || c.alpha > 1.0 {
+        fail ColorError { message: "alpha channel must be a finite number between 0.0 and 1.0" }
+    }
+    if c.c0 is .Number { v } {
+        if !v.is_finite() {
+            fail ColorError { message: "color component at index 0 must be finite" }
+        }
+    }
+    if c.c1 is .Number { v } {
+        if !v.is_finite() {
+            fail ColorError { message: "color component at index 1 must be finite" }
+        }
+    }
+    if c.c2 is .Number { v } {
+        if !v.is_finite() {
+            fail ColorError { message: "color component at index 2 must be finite" }
+        }
+    }
+    if c.hex is .Some(h) {
+        if !h.starts_with("#") || h.len() != 7 {
+            fail ColorError { message: "hex fallback must be a 6-digit '#rrggbb' string, got '$h'" }
+        }
+        for i in 1..7 {
+            if !is_ascii_hex_digit(h.byte(i)) {
+                fail ColorError { message: "hex fallback must be a 6-digit '#rrggbb' string, got '$h'" }
+            }
+        }
+    }
+}
+
+pub fn ColorValue.is_opaque(c: ColorValue) -> bool {
+    (c.alpha - 1.0).abs() < std.f64.EPSILON
+}
+
+pub fn ColorValue.is_wide_gamut(c: ColorValue) -> bool {
+    !(c.color_space is .Srgb | .Hsl | .Hwb)
+}
+
+pub fn ColorValue.to_css(c: ColorValue) -> str {
+    if c.hex is .Some(h) {
+        if c.is_opaque() && c.color_space == .Srgb {
+            return h.clone()
+        }
+    }
+    let s0 = fmt_component(c.c0)
+    let s1 = fmt_component(c.c1)
+    let s2 = fmt_component(c.c2)
+    let alpha_suffix = if c.is_opaque() {
+        ""
+    } else {
+        " / ${fmt_f64(c.alpha)}"
+    }
+    match c.color_space {
+        .Oklch => "oklch($s0 $s1 $s2$alpha_suffix)",
+        .Oklab => "oklab($s0 $s1 $s2$alpha_suffix)",
+        .Lab => "lab($s0 $s1 $s2$alpha_suffix)",
+        .Lch => "lch($s0 $s1 $s2$alpha_suffix)",
+        .Hsl => "hsl($s0 $s1% $s2%$alpha_suffix)",
+        .Hwb => "hwb($s0 $s1% $s2%$alpha_suffix)",
+        space => "color(${space.as_str()} $s0 $s1 $s2$alpha_suffix)",
+    }
+}
+
+fn fmt_component(c: ColorComponent) -> str {
+    match c {
+        .Number { v } => fmt_f64(v),
+        .None => "none",
+    }
+}
+
+pub fn ColorValue.to_srgb(c: ColorValue) -> (f64, f64, f64) fails { ColorError } {
+    c.validate()?
+    let v0 = c.c0.as_f64_or_zero()
+    let v1 = c.c1.as_f64_or_zero()
+    let v2 = c.c2.as_f64_or_zero()
+
+    let xyz = match c.color_space {
+        .Srgb => return (v0, v1, v2),
+        .SrgbLinear => return (linear_to_srgb(v0), linear_to_srgb(v1), linear_to_srgb(v2)),
+        .Hsl => return hsl_to_srgb(v0, v1, v2),
+        .Hwb => return hwb_to_srgb(v0, v1, v2),
+        .Oklab => return oklab_to_srgb(v0, v1, v2),
+        .Oklch => {
+            let ab = polar_to_cartesian(v1, v2)
+            return oklab_to_srgb(v0, ab.0, ab.1)
+        },
+        .DisplayP3 => mat3_mul_display_p3_to_xyz(srgb_to_linear(v0), srgb_to_linear(v1), srgb_to_linear(v2)),
+        .A98Rgb => mat3_mul_a98_to_xyz(signed_pow(v0, 563.0 / 256.0), signed_pow(v1, 563.0 / 256.0), signed_pow(v2, 563.0 / 256.0)),
+        .Rec2020 => mat3_mul_rec2020_to_xyz(rec2020_to_linear(v0), rec2020_to_linear(v1), rec2020_to_linear(v2)),
+        .ProphotoRgb => {
+            let d50 = mat3_mul_prophoto_to_d50(prophoto_to_linear(v0), prophoto_to_linear(v1), prophoto_to_linear(v2))
+            mat3_mul_d50_to_d65(d50.0, d50.1, d50.2)
+        },
+        .Lab => {
+            let d50 = lab_to_xyz_d50(v0, v1, v2)
+            mat3_mul_d50_to_d65(d50.0, d50.1, d50.2)
+        },
+        .Lch => {
+            let ab = polar_to_cartesian(v1, v2)
+            let d50 = lab_to_xyz_d50(v0, ab.0, ab.1)
+            mat3_mul_d50_to_d65(d50.0, d50.1, d50.2)
+        },
+        .XyzD50 => mat3_mul_d50_to_d65(v0, v1, v2),
+        .XyzD65 => (v0, v1, v2),
+    }
+
+    let lin = mat3_mul_xyz_to_srgb(xyz.0, xyz.1, xyz.2)
+    (linear_to_srgb(lin.0), linear_to_srgb(lin.1), linear_to_srgb(lin.2))
+}
+
+pub fn ColorValue.to_srgb_gamut_mapped(c: ColorValue) -> (f64, f64, f64) fails { ColorError } {
+    let srgb = c.to_srgb()?
+    if srgb_in_gamut(srgb) {
+        return srgb
+    }
+    let oklch = match c.native_oklch() {
+        .Some(v) => v,
+        .None => srgb_to_oklch(srgb),
+    }
+    gamut_map_srgb(srgb, oklch)
+}
+
+fn ColorValue.native_oklch(c: ColorValue) -> Option<(f64, f64, f64)> {
+    let l = c.c0.as_f64_or_zero()
+    let c1 = c.c1.as_f64_or_zero()
+    let c2 = c.c2.as_f64_or_zero()
+    match c.color_space {
+        .Oklch => .Some((l, c1, c2.rem_euclid(360.0))),
+        .Oklab => .Some(oklab_to_oklch(l, c1, c2)),
+        _ => .None,
+    }
+}
+
+pub fn ColorValue.to_hex(c: ColorValue) -> str fails { ColorError } {
+    if c.hex is .Some(h) {
+        c.validate()?
+        return h.clone()
+    }
+    let rgb = c.to_srgb_gamut_mapped()?
+    rgb_to_hex(rgb.0, rgb.1, rgb.2)
+}
+
+pub fn ColorValue.format_srgb_fallback(c: ColorValue) -> str {
+    if c.is_opaque() {
+        let hex = try { c.to_hex()? } catch { ColorError { .. } => "" }
+        if !hex.is_empty() {
+            return hex
+        }
+    }
+    let mapped: (f64, f64, f64) = try { c.to_srgb_gamut_mapped()? } catch { ColorError { .. } => (-1.0, -1.0, -1.0) }
+    if mapped.0 >= 0.0 {
+        let r8 = (mapped.0 * 255.0).round().to_u64()
+        let g8 = (mapped.1 * 255.0).round().to_u64()
+        let b8 = (mapped.2 * 255.0).round().to_u64()
+        return "rgb($r8 $g8 $b8 / ${fmt_f64(c.alpha)})"
+    }
+    c.to_css()
+}
+
+/// Alpha-composites `c` (source) over `backdrop` (destination) using Porter-Duff `source-over`
+/// in gamut-mapped sRGB.
+pub fn ColorValue.composite_over(c: ColorValue, backdrop: ColorValue) -> ColorValue fails { ColorError } {
+    let fg = c.to_srgb_gamut_mapped()?
+    let bg = backdrop.to_srgb_gamut_mapped()?
+    let sa = std.f64.clamp(c.alpha, 0.0, 1.0)
+    let da = std.f64.clamp(backdrop.alpha, 0.0, 1.0)
+    let out_a = std.f64.clamp(sa + da * (1.0 - sa), 0.0, 1.0)
+    if out_a <= 1e-12 {
+        return ColorValue {
+            color_space: .Srgb,
+            c0: .Number { v: 0.0 },
+            c1: .Number { v: 0.0 },
+            c2: .Number { v: 0.0 },
+            alpha: 0.0,
+            hex: .None,
+        }
+    }
+    let r = std.f64.clamp((fg.0 * sa + bg.0 * da * (1.0 - sa)) / out_a, 0.0, 1.0)
+    let g = std.f64.clamp((fg.1 * sa + bg.1 * da * (1.0 - sa)) / out_a, 0.0, 1.0)
+    let b = std.f64.clamp((fg.2 * sa + bg.2 * da * (1.0 - sa)) / out_a, 0.0, 1.0)
+    let hex_opt: Option<str> = if (out_a - 1.0).abs() < 1e-9 {
+        .Some(rgb_to_hex(r, g, b))
+    } else {
+        .None
+    }
+    ColorValue {
+        color_space: .Srgb,
+        c0: .Number { v: r },
+        c1: .Number { v: g },
+        c2: .Number { v: b },
+        alpha: out_a,
+        hex: hex_opt,
+    }
+}
+
+pub fn ColorValue.relative_luminance(c: ColorValue) -> f64 fails { ColorError } {
+    let rgb = c.to_srgb_gamut_mapped()?
+    let lr = srgb_to_linear(rgb.0)
+    let lg = srgb_to_linear(rgb.1)
+    let lb = srgb_to_linear(rgb.2)
+    0.2126 * lr + 0.7152 * lg + 0.0722 * lb
+}
+
+pub fn ColorValue.contrast_ratio(c: ColorValue, other: ColorValue) -> f64 fails { ColorError } {
+    let l1 = c.relative_luminance()?
+    let l2 = other.relative_luminance()?
+    let lighter = if l1 >= l2 { l1 } else { l2 }
+    let darker = if l1 >= l2 { l2 } else { l1 }
+    let ratio = (lighter + 0.05) / (darker + 0.05)
+    if ratio > 21.0 { 21.0 } else { ratio }
+}
+
+/// Computes WCAG contrast ratio of `c` (foreground) painted over `background`,
+/// alpha-compositing `c` over `background` first when `c.alpha < 1.0`.
+pub fn ColorValue.contrast_ratio_over(c: ColorValue, background: ColorValue) -> f64 fails { ColorError } {
+    if c.is_opaque() {
+        return c.contrast_ratio(background)?
+    }
+    let comp = c.composite_over(background)?
+    comp.contrast_ratio(background)?
+}
+
+fn float_to_u8(v: f64) -> u8 {
+    let clamped = std.f64.clamp(v, 0.0, 1.0)
+    (clamped * 255.0).round().to_u8()
+}
+
+fn rgb_to_hex(r: f64, g: f64, b: f64) -> str {
+    let buf = std.bytes.Bytes.with_capacity(7)
+    buf.push_byte('#')
+    push_hex_u8(mut buf, float_to_u8(r))
+    push_hex_u8(mut buf, float_to_u8(g))
+    push_hex_u8(mut buf, float_to_u8(b))
+    buf.to_str() ?? "#000000"
+}
+
+fn push_hex_u8(mut out: std.bytes.Bytes, v: u8) {
+    let hi = (v >> 4) & 0x0f
+    let lo = v & 0x0f
+    out.push_byte(hex_nibble(hi))
+    out.push_byte(hex_nibble(lo))
+}
+
+fn hex_nibble(n: u8) -> u8 {
+    if n < 10 { '0' + n } else { 'a' + (n - 10) }
+}
+
+fn srgb_to_linear(c: f64) -> f64 {
+    let sign = c.signum()
+    let a = c.abs()
+    if a <= 0.04045 {
+        c / 12.92
+    } else {
+        sign * std.f64.pow((a + 0.055) / 1.055, 2.4)
+    }
+}
+
+fn linear_to_srgb(c: f64) -> f64 {
+    let sign = c.signum()
+    let a = c.abs()
+    if a <= 0.0031308 {
+        12.92 * c
+    } else {
+        sign * (1.055 * std.f64.pow(a, 1.0 / 2.4) - 0.055)
+    }
+}
+
+fn signed_pow(v: f64, exp: f64) -> f64 {
+    std.f64.copysign(std.f64.pow(v.abs(), exp), v)
+}
+
+fn prophoto_to_linear(v: f64) -> f64 {
+    if v.abs() <= 16.0 / 512.0 {
+        v / 16.0
+    } else {
+        signed_pow(v, 1.8)
+    }
+}
+
+fn rec2020_to_linear(v: f64) -> f64 {
+    let alpha = 1.09929682680944
+    let beta = 0.018053968510807
+    if v.abs() < 4.5 * beta {
+        v / 4.5
+    } else {
+        std.f64.copysign(std.f64.pow((v.abs() + (alpha - 1.0)) / alpha, 1.0 / 0.45), v)
+    }
+}
+
+fn lab_to_xyz_d50(lightness: f64, a: f64, b: f64) -> (f64, f64, f64) {
+    let fy = (lightness + 16.0) / 116.0
+    let fx = fy + a / 500.0
+    let fz = fy - b / 200.0
+    let d50x = 0.3457 / 0.3585
+    let d50y = 1.0
+    let d50z = (1.0 - 0.3457 - 0.3585) / 0.3585
+    (d50x * lab_coord(fx), d50y * lab_coord(fy), d50z * lab_coord(fz))
+}
+
+fn lab_coord(f: f64) -> f64 {
+    if f > 6.0 / 29.0 {
+        f * f * f
+    } else {
+        (116.0 * f - 16.0) / (24389.0 / 27.0)
+    }
+}
+
+fn mat3_mul_display_p3_to_xyz(x: f64, y: f64, z: f64) -> (f64, f64, f64) {
+    (
+        (608311.0 / 1250200.0) * x + (189793.0 / 714400.0) * y + (198249.0 / 1000160.0) * z,
+        (35783.0 / 156275.0) * x + (247089.0 / 357200.0) * y + (198249.0 / 2500400.0) * z,
+        (32229.0 / 714400.0) * y + (5220557.0 / 5000800.0) * z,
+    )
+}
+
+fn mat3_mul_a98_to_xyz(x: f64, y: f64, z: f64) -> (f64, f64, f64) {
+    (
+        (573536.0 / 994567.0) * x + (263643.0 / 1420810.0) * y + (187206.0 / 994567.0) * z,
+        (591459.0 / 1989134.0) * x + (6239551.0 / 9945670.0) * y + (374412.0 / 4972835.0) * z,
+        (53769.0 / 1989134.0) * x + (351524.0 / 4972835.0) * y + (4929758.0 / 4972835.0) * z,
+    )
+}
+
+fn mat3_mul_rec2020_to_xyz(x: f64, y: f64, z: f64) -> (f64, f64, f64) {
+    (
+        (63426534.0 / 99577255.0) * x + (20160776.0 / 139408157.0) * y + (47086771.0 / 278816314.0) * z,
+        (26158966.0 / 99577255.0) * x + (472592308.0 / 697040785.0) * y + (8267143.0 / 139408157.0) * z,
+        (19567812.0 / 697040785.0) * y + (295819943.0 / 278816314.0) * z,
+    )
+}
+
+fn mat3_mul_prophoto_to_d50(x: f64, y: f64, z: f64) -> (f64, f64, f64) {
+    (
+        0.7977666449006423 * x + 0.13518129740053308 * y + 0.0313477341283922 * z,
+        0.2880748288194013 * x + 0.711835234241873 * y + 0.00008993693872564 * z,
+        0.8251046025104602 * z,
+    )
+}
+
+fn mat3_mul_d50_to_d65(x: f64, y: f64, z: f64) -> (f64, f64, f64) {
+    (
+        0.955473421488075 * x - 0.02309845494876471 * y + 0.06325924320057072 * z,
+        -0.0283697093338637 * x + 1.0099953980813041 * y + 0.021041441191917323 * z,
+        0.012314014864481998 * x - 0.020507649298898964 * y + 1.330365926242124 * z,
+    )
+}
+
+fn mat3_mul_xyz_to_srgb(x: f64, y: f64, z: f64) -> (f64, f64, f64) {
+    (
+        (12831.0 / 3959.0) * x - (329.0 / 214.0) * y - (1974.0 / 3959.0) * z,
+        -(851781.0 / 878810.0) * x + (1648619.0 / 878810.0) * y + (36519.0 / 878810.0) * z,
+        (705.0 / 12673.0) * x - (2585.0 / 12673.0) * y + (705.0 / 667.0) * z,
+    )
+}
+
+fn polar_to_cartesian(chroma: f64, hue: f64) -> (f64, f64) {
+    let rad = hue.rem_euclid(360.0) * (std.f64.PI / 180.0)
+    let sc = std.f64.sin_cos(rad)
+    (chroma * sc.1, chroma * sc.0)
+}
+
+fn srgb_in_gamut(srgb: (f64, f64, f64)) -> bool {
+    srgb.0 >= 0.0 && srgb.0 <= 1.0 && srgb.1 >= 0.0 && srgb.1 <= 1.0 && srgb.2 >= 0.0 && srgb.2 <= 1.0
+}
+
+fn clip_channel(ch: f64) -> f64 {
+    if ch.is_nan() { 0.0 } else { std.f64.clamp(ch, 0.0, 1.0) }
+}
+
+fn clip_srgb(srgb: (f64, f64, f64)) -> (f64, f64, f64) {
+    (clip_channel(srgb.0), clip_channel(srgb.1), clip_channel(srgb.2))
+}
+
+fn gamut_map_srgb(srgb: (f64, f64, f64), oklch: (f64, f64, f64)) -> (f64, f64, f64) {
+    let jnd = 0.02
+    let eps = 0.0001
+    let round_eps = 1e-9
+    let clipped = clip_srgb(srgb)
+    if srgb.0 >= -round_eps && srgb.0 <= 1.0 + round_eps
+        && srgb.1 >= -round_eps && srgb.1 <= 1.0 + round_eps
+        && srgb.2 >= -round_eps && srgb.2 <= 1.0 + round_eps
+    {
+        return clipped
+    }
+    let lightness = oklch.0
+    let chroma = oklch.1
+    let hue = oklch.2
+    if lightness >= 1.0 { return (1.0, 1.0, 1.0) }
+    if lightness <= 0.0 { return (0.0, 0.0, 0.0) }
+    if !lightness.is_finite() || !hue.is_finite() { return clipped }
+
+    let ab0 = polar_to_cartesian(chroma, hue)
+    if delta_e_ok_srgb(lightness, ab0.0, ab0.1, clipped) < jnd {
+        return clipped
+    }
+
+    let lo = 0.0
+    let hi = std.f64.min(chroma.abs(), 1.0)
+    let best = clip_srgb(oklab_to_srgb(lightness, 0.0, 0.0))
+    let min_in_gamut = true
+    while hi - lo > eps {
+        let mid = lo + (hi - lo) * 0.5
+        let ab = polar_to_cartesian(std.f64.copysign(mid, chroma), hue)
+        let candidate = oklab_to_srgb(lightness, ab.0, ab.1)
+        if min_in_gamut && srgb_in_gamut(candidate) {
+            lo = mid
+            best = candidate
+        } else {
+            let cl = clip_srgb(candidate)
+            let delta = delta_e_ok_srgb(lightness, ab.0, ab.1, cl)
+            if delta < jnd {
+                if jnd - delta < eps {
+                    return cl
+                }
+                min_in_gamut = false
+                lo = mid
+                best = cl
+            } else {
+                hi = mid
+            }
+        }
+    }
+    best
+}
+
+fn delta_e_ok_srgb(l: f64, a: f64, b: f64, srgb: (f64, f64, f64)) -> f64 {
+    let other = srgb_to_oklab(srgb)
+    let dl = l - other.0
+    let da = a - other.1
+    let db = b - other.2
+    (dl * dl + da * da + db * db).sqrt()
+}
+
+fn srgb_to_oklab(srgb: (f64, f64, f64)) -> (f64, f64, f64) {
+    let lr = srgb_to_linear(srgb.0)
+    let lg = srgb_to_linear(srgb.1)
+    let lb = srgb_to_linear(srgb.2)
+    let lc = std.f64.cbrt(0.4122214708 * lr + 0.5363325363 * lg + 0.0514459929 * lb)
+    let mc = std.f64.cbrt(0.2119034982 * lr + 0.6806995451 * lg + 0.1073969566 * lb)
+    let sc = std.f64.cbrt(0.0883024619 * lr + 0.2817188376 * lg + 0.6299787005 * lb)
+    (
+        0.2104542553 * lc + 0.793617785 * mc - 0.0040720468 * sc,
+        1.9779984951 * lc - 2.428592205 * mc + 0.4505937099 * sc,
+        0.0259040371 * lc + 0.7827717662 * mc - 0.808675766 * sc,
+    )
+}
+
+fn oklab_to_oklch(lightness: f64, a_axis: f64, b_axis: f64) -> (f64, f64, f64) {
+    let chroma = std.f64.hypot(a_axis, b_axis)
+    let hue = (std.f64.atan2(b_axis, a_axis) * (180.0 / std.f64.PI)).rem_euclid(360.0)
+    (lightness, chroma, hue)
+}
+
+pub fn srgb_to_oklab_pub(r: f64, g: f64, b: f64) -> (f64, f64, f64) {
+    srgb_to_oklab((r, g, b))
+}
+
+fn srgb_to_oklch(srgb: (f64, f64, f64)) -> (f64, f64, f64) {
+    let lab = srgb_to_oklab(srgb)
+    oklab_to_oklch(lab.0, lab.1, lab.2)
+}
+
+fn oklab_to_srgb(l_in: f64, a_in: f64, b_in: f64) -> (f64, f64, f64) {
+    let l1 = l_in + 0.3963377774 * a_in + 0.2158037573 * b_in
+    let m1 = l_in - 0.1055613458 * a_in - 0.0638541728 * b_in
+    let s1 = l_in - 0.0894841775 * a_in - 1.291485548 * b_in
+    let lc = l1 * l1 * l1
+    let mc = m1 * m1 * m1
+    let sc = s1 * s1 * s1
+    let lr = 4.0767416621 * lc - 3.3077115913 * mc + 0.2309699292 * sc
+    let lg = -1.2684380046 * lc + 2.6097574011 * mc - 0.3413193965 * sc
+    let lb = -0.0041960863 * lc - 0.7034186147 * mc + 1.707614701 * sc
+    (linear_to_srgb(lr), linear_to_srgb(lg), linear_to_srgb(lb))
+}
+
+fn hsl_channel(offset: f64, hue: f64, sat: f64, lit: f64) -> f64 {
+    let sector = (offset + hue / 30.0).rem_euclid(12.0)
+    let amp = sat * std.f64.min(lit, 1.0 - lit)
+    let k = std.f64.clamp(std.f64.min(sector - 3.0, 9.0 - sector), -1.0, 1.0)
+    lit - amp * k
+}
+
+fn hsl_to_srgb(h_deg: f64, s_pct: f64, l_pct: f64) -> (f64, f64, f64) {
+    let hue = h_deg.rem_euclid(360.0)
+    let sat = s_pct / 100.0
+    let lit = l_pct / 100.0
+    (hsl_channel(0.0, hue, sat, lit), hsl_channel(8.0, hue, sat, lit), hsl_channel(4.0, hue, sat, lit))
+}
+
+fn hwb_to_srgb(h_deg: f64, w_pct: f64, b_pct: f64) -> (f64, f64, f64) {
+    let w = w_pct / 100.0
+    let b = b_pct / 100.0
+    if w + b >= 1.0 {
+        let gray = w / (w + b)
+        return (gray, gray, gray)
+    }
+    let rgb = hsl_to_srgb(h_deg, 100.0, 50.0)
+    let scale = 1.0 - w - b
+    (rgb.0 * scale + w, rgb.1 * scale + w, rgb.2 * scale + w)
+}
+
+test "color srgb hex and oklch gamut mapping" {
+    let blue = ColorValue {
+        color_space: .Srgb,
+        c0: .Number { v: 0.145 },
+        c1: .Number { v: 0.388 },
+        c2: .Number { v: 0.922 },
+        alpha: 1.0,
+        hex: .Some("#2563eb"),
+    }
+    assert blue.to_css() == "#2563eb"
+    let white = ColorValue {
+        color_space: .Srgb,
+        c0: .Number { v: 1.0 },
+        c1: .Number { v: 1.0 },
+        c2: .Number { v: 1.0 },
+    }
+    let cr = white.contrast_ratio(blue)?
+    assert cr > 5.0 && cr < 5.3
+
+    let p3 = ColorValue {
+        color_space: .DisplayP3,
+        c0: .Number { v: 1.0 },
+        c1: .Number { v: 0.0 },
+        c2: .Number { v: 0.0 },
+    }
+    assert p3.is_wide_gamut()
+    assert p3.to_css() == "color(display-p3 1 0 0)"
+    let mapped = p3.to_hex()?
+    assert mapped.starts_with("#") && mapped.len() == 7
+
+    let half_black = ColorValue {
+        color_space: .Srgb,
+        c0: .Number { v: 0.0 },
+        c1: .Number { v: 0.0 },
+        c2: .Number { v: 0.0 },
+        alpha: 0.5,
+    }
+    let comp = half_black.composite_over(white)?
+    assert comp.to_hex()? == "#808080"
+    let cr_alpha = half_black.contrast_ratio_over(white)?
+    assert cr_alpha > 3.8 && cr_alpha < 4.1
+}

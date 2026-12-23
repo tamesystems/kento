@@ -1,0 +1,260 @@
+namespace kento_cli
+
+/// Live Web Studio HTTP/1.1 handler (`kento serve`) powered by pure-Blood `pkg/http`.
+/// Serves the unified real-DOM Web Studio (`/`), live JSON graph (`/api/tokens`),
+/// on-demand 21-target compilation (`/api/target?name=css|tailwind|swift|...`),
+/// and content-hashed live-reload fingerprint (`/api/version`).
+pub struct StudioHttpHandler {
+    pub manifest_opt: Option<str>,
+    pub base_dir: str,
+    pub ctx_overrides: Map<str, str>,
+    pub project_name: str,
+    pub studio_html: str,
+    pub tokens_json: str,
+    pub graph: kento.TokenGraph,
+    pub resolved: Map<str, kento.ResolvedToken>,
+    pub version_tag: str,
+}
+
+pub fn build_studio_http_handler(
+    manifest_opt: Option<str>,
+    ctx_overrides: Map<str, str>,
+) -> Result<StudioHttpHandler, str> needs { std.sys.Fs } {
+    let loaded = try { kento.Config.load_or_discover(manifest_opt)? } catch {
+        kento.ConfigError { message } => return .Err(message),
+    }
+    let cfg = loaded.0
+    let base_dir = loaded.1
+    let out = kento.check_project(cfg, base_dir, ctx_overrides)
+    let default_target = kento.TargetConfig {
+        name: "css",
+        plugin: "css",
+        output: "tokens.css",
+        preserve_references: true,
+    }
+    let html = kento.render_web_studio_html(cfg.project.name, out.graph, out.resolved, default_target, true)
+    let json = kento.render_json(out.resolved)
+    let ver = std.text.show(kento.fnv1a_64(json))
+    .Ok(StudioHttpHandler {
+        manifest_opt: manifest_opt.clone(),
+        base_dir,
+        ctx_overrides: ctx_overrides.clone(),
+        project_name: cfg.project.name,
+        studio_html: html,
+        tokens_json: json,
+        graph: out.graph,
+        resolved: out.resolved,
+        version_tag: ver,
+    })
+}
+
+/// Re-reads the project from disk and updates the handler in place when token output changes.
+pub fn StudioHttpHandler.reload_if_changed(mut h: StudioHttpHandler) -> bool needs { std.sys.Fs } {
+    let loaded = try { kento.Config.load_or_discover(h.manifest_opt)? } catch {
+        kento.ConfigError { .. } => return false,
+    }
+    let cfg = loaded.0
+    let base_dir = loaded.1
+    let out = kento.check_project(cfg, base_dir, h.ctx_overrides)
+    let json = kento.render_json(out.resolved)
+    let ver = std.text.show(kento.fnv1a_64(json))
+    if ver == h.version_tag && cfg.project.name == h.project_name {
+        return false
+    }
+    let default_target = kento.TargetConfig {
+        name: "css",
+        plugin: "css",
+        output: "tokens.css",
+        preserve_references: true,
+    }
+    let html = kento.render_web_studio_html(cfg.project.name, out.graph, out.resolved, default_target, true)
+    h.base_dir = base_dir
+    h.project_name = cfg.project.name
+    h.studio_html = html
+    h.tokens_json = json
+    h.graph = out.graph
+    h.resolved = out.resolved
+    h.version_tag = ver
+    true
+}
+
+fn parse_query_param(target_str: str, key: str) -> Option<str> {
+    let needle = "$key="
+    let pos = try { target_str.find(needle)? } catch { NotFound => return .None }
+    let start = pos + needle.len()
+    let rest_v: view str = target_str[start..target_str.len()]
+    let rest = rest_v.to_owned()
+    let end = try { rest.find("&")? } catch { NotFound => rest.len() }
+    let val_v: view str = rest[0..end]
+    .Some(val_v.to_owned())
+}
+
+impl http.Handler for StudioHttpHandler {
+    fn check_head(mut h: StudioHttpHandler, head: http.RequestHead, rx: [u8], date: [u8], mut tx: std.bytes.Bytes) -> bool {
+        let _ = h.version_tag
+        let _ = head.method
+        let _ = rx
+        let _ = date
+        let _ = tx
+        true
+    }
+
+    fn handle(mut h: StudioHttpHandler, req: http.WireRequest, rx: [u8], date: [u8], close: bool, mut tx: std.bytes.Bytes) {
+        let sp = req.head.target
+        let target_bytes = rx[sp.off..sp.off + sp.len]
+        let target_str = try { std.text.from_utf8_slice(target_bytes)? } catch { std.Malformed { .. } => "/" }
+
+        if target_str == "/" || target_str.starts_with("/?") {
+            let body = std.bytes.of_str(h.studio_html)
+            http.write_bytes_response(mut tx, 200u16, "text/html; charset=utf-8", body.view_of(), date, close)
+            return
+        }
+        if target_str == "/api/tokens" {
+            let body = std.bytes.of_str(h.tokens_json)
+            http.write_bytes_response(mut tx, 200u16, "application/json; charset=utf-8", body.view_of(), date, close)
+            return
+        }
+        if target_str == "/api/version" {
+            let body = std.bytes.of_str(h.version_tag)
+            http.write_bytes_response(mut tx, 200u16, "text/plain; charset=utf-8", body.view_of(), date, close)
+            return
+        }
+        if target_str.starts_with("/api/target") {
+            let name = parse_query_param(target_str, "name") ?? "css"
+            let tcfg = kento.TargetConfig {
+                name: name.clone(),
+                plugin: name.clone(),
+                output: "out",
+                preserve_references: true,
+                gamut_fallbacks: true,
+            }
+            let payload = match kento.compile_single_target(name, h.graph, h.resolved, tcfg) {
+                .Ok(files) => if !files.is_empty() { files[0].contents.clone() } else { "" },
+                .Err(e) => "error: $e\n",
+            }
+            let body = std.bytes.of_str(payload)
+            http.write_bytes_response(mut tx, 200u16, "text/plain; charset=utf-8", body.view_of(), date, close)
+            return
+        }
+        let nf = std.bytes.of_str("Not Found\n")
+        http.write_bytes_response(mut tx, 404u16, "text/plain; charset=utf-8", nf.view_of(), date, close)
+    }
+}
+
+/// Runs `kento serve` live Web Studio on `127.0.0.1:<port>` with automatic disk reload.
+pub fn run_serve(
+    manifest_opt: Option<str>,
+    ctx_overrides: Map<str, str>,
+    port: u16,
+) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Net, std.sys.Poll, std.sys.Clock, std.os.Libc } {
+    let handler_res = build_studio_http_handler(manifest_opt, ctx_overrides)
+    let .Ok(handler) = handler_res else {
+        if handler_res is .Err(e) { std.sys.Stdio.eprintln("error: $e") }
+        return 1
+    }
+    let addr = std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port }
+    let listener = try { std.sys.Net.listen(addr, std.sys.ListenOptions {})? } catch {
+        std.sys.IoError { .. } => {
+            std.sys.Stdio.eprintln("error: failed to bind 127.0.0.1:${std.text.show(port)}")
+            return 1
+        },
+    }
+    let _ = try {
+        std.sys.Stdio.write_out("Kento Web Studio listening at http://127.0.0.1:${std.text.show(port)} (${std.text.show(handler.resolved.len())} tokens, live reload enabled)\n")?
+    } catch { std.sys.IoError { .. } => () }
+
+    let wcfg = watch.Config {
+        ignore: ["dist", "node_modules", ".git", ".blood", "target"],
+        coalesce_ms: 50,
+        gitignore: true,
+    }
+    let watcher = try { watch.Watch.open(move wcfg)? } catch {
+        std.sys.IoError { .. } => {
+            std.sys.Stdio.eprintln("error: failed to open native filesystem watcher")
+            std.sys.Net.close_quiet(move listener)
+            return 1
+        },
+    }
+    let _ = watcher.attach(handler.base_dir)
+
+    let serve_res = try {
+        std.sys.Net.set_nonblocking(listener, true)?
+        let raw = listener.borrow().raw_fd()
+        let sockets = http.SocketTransport { listener: raw }
+        let reactor = http.Reactor.open(http.Config {}, raw, 64)?
+        defer reactor.close_sockets(sockets)
+        let date = http.DateCache.new()
+        let ms = std.sys.Clock.now() / 1_000_000
+        let last_check_ms = ms
+        let watch_events: Vec<watch.Event> = []
+        while true {
+            reactor.wait_until(ms, Option.Some(150u64))?
+            let now = date.now()
+            let should_reload = false
+            watch_events.clear()
+            let ev_count = try { watcher.next_batch(mut watch_events, 0)? } catch { std.sys.IoError { .. } => 0 }
+            if ev_count > 0 {
+                for ev in watch_events {
+                    if ev.path.ends_with(".json") || ev.path.ends_with(".toml") {
+                        should_reload = true
+                    }
+                }
+            }
+            if !should_reload && now.ms >= last_check_ms + 500u64 {
+                should_reload = true
+            }
+            if should_reload {
+                last_check_ms = now.ms
+                if handler.reload_if_changed() {
+                    let _ = try {
+                        std.sys.Stdio.write_out("kento serve: reloaded (${std.text.show(handler.resolved.len())} tokens, v=${handler.version_tag})\n")?
+                    } catch { std.sys.IoError { .. } => () }
+                }
+            }
+            reactor.dispatch_with_sockets(sockets, mut handler, now)?
+            ms = now.ms
+        }
+    }
+    watch.Watch.close(move watcher)
+    std.sys.Net.close_quiet(move listener)
+    if serve_res is .Err(_) { return 1 }
+    0
+}
+
+test "kento serve HTTP handler renders live Web Studio and reloads when token files change" {
+    provide { std.sys.MemFs } {
+        let tokens_v1 = """
+{
+  "color": {
+    "$$type": "color",
+    "brand": { "$$value": { "colorSpace": "srgb", "components": [0.145, 0.388, 0.922], "alpha": 1, "hex": "#2563eb" } }
+  }
+}
+"""
+        std.sys.write_text("tokens.json", tokens_v1)?
+        std.sys.write_text("kento.toml", "[project]\nname = \"studio-test\"\nsources = [\"tokens.json\"]\n")?
+        let h_res = build_studio_http_handler(.Some("kento.toml"), Map.new())
+        assert h_res.is_ok()
+        if h_res is .Ok(h) {
+            assert h.studio_html.contains("studio-test")
+            assert h.studio_html.contains("Kento Web Studio")
+            assert h.studio_html.contains("/api/target")
+            assert h.studio_html.contains("#2563eb")
+            let v1 = h.version_tag.clone()
+            assert !h.reload_if_changed()
+
+            let tokens_v2 = """
+{
+  "color": {
+    "$$type": "color",
+    "brand": { "$$value": { "colorSpace": "srgb", "components": [0.9, 0.1, 0.2], "alpha": 1, "hex": "#e61933" } }
+  }
+}
+"""
+            std.sys.write_text("tokens.json", tokens_v2)?
+            assert h.reload_if_changed()
+            assert h.version_tag != v1
+            assert h.studio_html.contains("#e61933")
+        }
+    }
+}

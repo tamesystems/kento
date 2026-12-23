@@ -1,0 +1,880 @@
+namespace kento
+
+/// DTCG 2025.10 standard token types.
+@derive(Copy, Eq)
+pub enum TokenType {
+    Color,
+    Dimension,
+    FontFamily,
+    FontWeight,
+    Duration,
+    CubicBezier,
+    Number,
+    StrokeStyle,
+    Border,
+    Transition,
+    Shadow,
+    Gradient,
+    Typography,
+}
+
+pub fn TokenType.from_dtcg_str(s: str) -> Option<TokenType> {
+    match s {
+        "color" => .Some(.Color),
+        "dimension" => .Some(.Dimension),
+        "fontFamily" => .Some(.FontFamily),
+        "fontWeight" => .Some(.FontWeight),
+        "duration" => .Some(.Duration),
+        "cubicBezier" => .Some(.CubicBezier),
+        "number" => .Some(.Number),
+        "strokeStyle" => .Some(.StrokeStyle),
+        "border" => .Some(.Border),
+        "transition" => .Some(.Transition),
+        "shadow" => .Some(.Shadow),
+        "gradient" => .Some(.Gradient),
+        "typography" => .Some(.Typography),
+        _ => .None,
+    }
+}
+
+pub fn TokenType.as_dtcg_str(t: TokenType) -> str {
+    match t {
+        .Color => "color",
+        .Dimension => "dimension",
+        .FontFamily => "fontFamily",
+        .FontWeight => "fontWeight",
+        .Duration => "duration",
+        .CubicBezier => "cubicBezier",
+        .Number => "number",
+        .StrokeStyle => "strokeStyle",
+        .Border => "border",
+        .Transition => "transition",
+        .Shadow => "shadow",
+        .Gradient => "gradient",
+        .Typography => "typography",
+    }
+}
+
+@derive(Copy, Eq)
+pub enum DimensionUnit {
+    Px,
+    Rem,
+}
+
+pub fn DimensionUnit.as_str(u: DimensionUnit) -> str {
+    match u {
+        .Px => "px",
+        .Rem => "rem",
+    }
+}
+
+@derive(Copy, Eq)
+pub struct DimensionValue {
+    pub value: f64,
+    pub unit: DimensionUnit,
+}
+
+pub fn DimensionValue.format_css(d: DimensionValue) -> str {
+    "${fmt_f64(d.value)}${d.unit.as_str()}"
+}
+
+@derive(Copy, Eq)
+pub enum DurationUnit {
+    Ms,
+    S,
+}
+
+pub fn DurationUnit.as_str(u: DurationUnit) -> str {
+    match u {
+        .Ms => "ms",
+        .S => "s",
+    }
+}
+
+@derive(Copy, Eq)
+pub struct DurationValue {
+    pub value: f64,
+    pub unit: DurationUnit,
+}
+
+pub fn DurationValue.format_css(d: DurationValue) -> str {
+    "${fmt_f64(d.value)}${d.unit.as_str()}"
+}
+
+@derive(Eq)
+pub enum FontFamilyValue {
+    Single { name: str },
+    Stack { names: Vec<str> },
+}
+
+pub fn font_weight_keyword_to_u16(s: str) -> Option<u16> {
+    match s {
+        "thin" | "hairline" => .Some(100),
+        "extra-light" | "ultra-light" => .Some(200),
+        "light" => .Some(300),
+        "normal" | "regular" | "book" => .Some(400),
+        "medium" => .Some(500),
+        "semi-bold" | "demi-bold" => .Some(600),
+        "bold" => .Some(700),
+        "extra-bold" | "ultra-bold" => .Some(800),
+        "black" | "heavy" => .Some(900),
+        "extra-black" | "ultra-black" => .Some(950),
+        _ => .None,
+    }
+}
+
+@derive(Copy, Eq)
+pub enum StrokeStyleKeyword {
+    Solid,
+    Dashed,
+    Dotted,
+    Double,
+    Groove,
+    Ridge,
+    Outset,
+    Inset,
+}
+
+pub fn StrokeStyleKeyword.from_str(s: str) -> Option<StrokeStyleKeyword> {
+    match s {
+        "solid" => .Some(.Solid),
+        "dashed" => .Some(.Dashed),
+        "dotted" => .Some(.Dotted),
+        "double" => .Some(.Double),
+        "groove" => .Some(.Groove),
+        "ridge" => .Some(.Ridge),
+        "outset" => .Some(.Outset),
+        "inset" => .Some(.Inset),
+        _ => .None,
+    }
+}
+
+pub fn StrokeStyleKeyword.as_str(k: StrokeStyleKeyword) -> str {
+    match k {
+        .Solid => "solid",
+        .Dashed => "dashed",
+        .Dotted => "dotted",
+        .Double => "double",
+        .Groove => "groove",
+        .Ridge => "ridge",
+        .Outset => "outset",
+        .Inset => "inset",
+    }
+}
+
+@derive(Eq)
+pub enum StrokeStyleValue {
+    Keyword { kind: StrokeStyleKeyword },
+    Object { dash_array: Vec<DimensionValue>, line_cap: str },
+}
+
+@derive(Eq)
+pub struct BorderValue {
+    pub color: ColorValue,
+    pub width: DimensionValue,
+    pub style: StrokeStyleValue,
+}
+
+@derive(Copy, Eq)
+pub struct TransitionValue {
+    pub duration: DurationValue,
+    pub delay: DurationValue,
+    pub x1: f64,
+    pub y1: f64,
+    pub x2: f64,
+    pub y2: f64,
+}
+
+@derive(Eq)
+pub struct ShadowLayer {
+    pub color: ColorValue,
+    pub offset_x: DimensionValue,
+    pub offset_y: DimensionValue,
+    pub blur: DimensionValue,
+    pub spread: DimensionValue,
+    pub inset: bool,
+}
+
+@derive(Eq)
+pub struct GradientStop {
+    pub color: ColorValue,
+    pub position: f64,
+}
+
+@derive(Eq)
+pub struct TypographyValue {
+    pub font_family: FontFamilyValue,
+    pub font_size: DimensionValue,
+    pub font_weight: u16,
+    pub letter_spacing: DimensionValue,
+    pub line_height: f64,
+}
+
+/// Canonical validated typed value for all 13 DTCG 2025.10 token types.
+@derive(Eq)
+pub enum TypedValue {
+    Color { v: ColorValue },
+    Dimension { v: DimensionValue },
+    FontFamily { v: FontFamilyValue },
+    FontWeight { v: u16 },
+    Duration { v: DurationValue },
+    CubicBezier { x1: f64, y1: f64, x2: f64, y2: f64 },
+    Number { v: f64 },
+    StrokeStyle { v: StrokeStyleValue },
+    Border { v: BorderValue },
+    Transition { v: TransitionValue },
+    Shadow { layers: Vec<ShadowLayer> },
+    Gradient { stops: Vec<GradientStop> },
+    Typography { v: TypographyValue },
+}
+
+@derive(Copy, Eq)
+pub struct SourceSpan {
+    pub line: u64,
+    pub col: u64,
+    pub end_line: u64,
+    pub end_col: u64,
+}
+
+@derive(Copy, Eq)
+pub enum Severity {
+    Error,
+    Warning,
+}
+
+pub struct Diagnostic {
+    pub severity: Severity,
+    pub code: str,
+    pub message: str,
+    pub token_path: Option<str> = .None,
+    pub source: Option<str> = .None,
+    pub span: Option<SourceSpan> = .None,
+}
+
+pub enum TokenValue {
+    Alias { target: str },
+    Raw { value: std.json.Value },
+}
+
+pub struct TokenNode {
+    pub path: str,
+    pub token_type: Option<TokenType>,
+    pub custom_type: Option<str>,
+    pub value: TokenValue,
+    pub description: Option<str>,
+    pub deprecated: Option<str>,
+    pub source: Option<str>,
+    pub extensions: Map<str, std.json.Value> = Map.new(),
+    pub span: Option<SourceSpan> = .None,
+}
+
+pub struct TokenGraph {
+    pub nodes: Map<str, TokenNode>,
+}
+
+pub fn TokenGraph.new() -> TokenGraph {
+    TokenGraph { nodes: Map.new() }
+}
+
+pub fn TokenGraph.insert(mut g: TokenGraph, path: str, move node: TokenNode) {
+    g.nodes.insert(path.clone(), move node)
+}
+
+pub fn TokenGraph.len(g: TokenGraph) -> u64 {
+    g.nodes.len()
+}
+
+/// Validates a dot-separated DTCG 2025.10 token path.
+pub fn validate_token_path(raw: str) -> Result<str, str> {
+    if raw.is_empty() {
+        return .Err("token path cannot be empty")
+    }
+    let segs = raw.split(".")
+    let count = segs.len()
+    for i in 0..count {
+        let seg = segs[i]
+        if seg.is_empty() {
+            return .Err("token path segment cannot be empty in '$raw'")
+        }
+        if seg.starts_with("$$") && !(i + 1 == count && seg == "$$root") {
+            return .Err("token path segment '$seg' cannot start with '$$' (only terminal '$$root' is allowed)")
+        }
+        if seg.contains("{") || seg.contains("}") {
+            return .Err("token path segment '$seg' contains forbidden brace character")
+        }
+    }
+    .Ok(raw.clone())
+}
+
+/// Parses an RFC 6901 JSON Pointer (`#/a/b/c`) into a validated DTCG TokenPath.
+pub fn token_path_from_json_pointer(pointer: str) -> Result<str, str> {
+    let trimmed: str = if pointer.starts_with("#/") {
+        let v: view str = pointer[2..pointer.len()]
+        v.to_owned()
+    } else {
+        pointer.clone()
+    }
+    if trimmed.is_empty() {
+        return .Err("token path cannot be empty")
+    }
+    let parts = trimmed.split("/")
+    let decoded: Vec<str> = []
+    for p in parts {
+        let unescaped = p.replace("~1", "/").replace("~0", "~")
+        decoded.push(move unescaped)
+    }
+    if !decoded.is_empty() && decoded[decoded.len() - 1] == "$$value" {
+        let _ = try { decoded.pop()? } catch { NotFound => "" }
+    }
+    let joined = std.text.join(decoded, ".")
+    validate_token_path(joined)
+}
+
+/// Configuration structures parsed from `kento.toml`.
+pub struct TargetConfig {
+    pub name: str,
+    pub plugin: str,
+    pub output: str,
+    pub preserve_references: bool = false,
+    pub contexts: bool = false,
+    pub gamut_fallbacks: bool = false,
+    pub register_properties: bool = false,
+    pub mixins: bool = false,
+    pub css_vars: bool = true,
+    pub rem_base: f64 = 16.0,
+    pub layer: Option<str> = .None,
+    pub base_selector: Option<str> = .None,
+    pub prefix: Option<str> = .None,
+    pub strip_prefix: Option<str> = .None,
+    pub include: Vec<str> = [],
+    pub exclude: Vec<str> = [],
+    pub mode_selectors: Map<str, str> = Map.new(),
+    pub roles: bool = false,
+    pub split_by_group: bool = false,
+    pub light_dark: bool = false,
+    pub forced_colors: bool = true,
+    pub root_key: Option<str> = .None,
+}
+
+pub struct ProjectConfig {
+    pub name: str,
+    pub resolver: Option<str> = .None,
+    pub sources: Vec<str> = [],
+}
+
+pub struct LintRules {
+    pub naming_case: Option<str> = .None,
+    pub require_description: Vec<str> = [],
+    pub no_raw_values_in: Vec<str> = [],
+    pub allowed_color_spaces: Vec<str> = [],
+    pub max_alias_depth: Option<u64> = .None,
+}
+
+pub struct ContrastAssertion {
+    pub name: str,
+    pub foreground: str,
+    pub background: str,
+    pub over: Option<str> = .None,
+    pub min_ratio: f64 = 4.5,
+    pub contexts: Vec<str> = [],
+}
+
+pub struct RequireAssertion {
+    pub path: str,
+    pub expected_type: Option<str> = .None,
+    pub not_deprecated: bool = false,
+}
+
+pub struct TestsConfig {
+    pub all_contexts: bool = false,
+    pub no_deprecated_refs: bool = false,
+    pub contrast: Vec<ContrastAssertion> = [],
+    pub require: Vec<RequireAssertion> = [],
+}
+
+pub struct AuditConfig {
+    pub include: Vec<str> = [],
+    pub allow_z_index: Vec<i64> = [-1, 0, 1],
+    pub baseline: Option<str> = .None,
+}
+
+pub struct Config {
+    pub project: ProjectConfig,
+    pub targets: Vec<TargetConfig>,
+    pub strict: bool = true,
+    pub lint_rules: LintRules = LintRules {},
+    pub tests: TestsConfig = TestsConfig {},
+    pub audit: AuditConfig = AuditConfig {},
+}
+
+pub struct ConfigError {
+    pub message: str,
+}
+
+fn toml_get(entries: [toml.Entry], key: str) -> Option<toml.Value> {
+    for e in entries {
+        if e.key == key {
+            return .Some(e.value.clone())
+        }
+    }
+    .None
+}
+
+fn toml_as_str(val: toml.Value) -> Option<str> {
+    match val {
+        .Str { v } => .Some(v.clone()),
+        _ => .None,
+    }
+}
+
+fn toml_as_bool(val: toml.Value) -> Option<bool> {
+    match val {
+        .Bool { v } => .Some(v),
+        _ => .None,
+    }
+}
+
+fn toml_as_f64(val: toml.Value) -> Option<f64> {
+    match val {
+        .Float { v } => .Some(v),
+        .Int { v } => .Some(v.to_f64()),
+        _ => .None,
+    }
+}
+
+fn toml_as_u64(val: toml.Value) -> Option<u64> {
+    match val {
+        .Int { v } if v >= 0 => .Some(v.to_u64()),
+        _ => .None,
+    }
+}
+
+fn toml_as_str_vec(val: toml.Value) -> Vec<str> {
+    let out: Vec<str> = []
+    if val is .Array { items } {
+        for item in items {
+            if toml_as_str(item) is .Some(s) {
+                out.push(move s)
+            }
+        }
+    }
+    out
+}
+
+/// Simple `*` glob matcher for `include`/`exclude` token path filters.
+pub fn glob_match(pattern: str, text: str) -> bool {
+    let p_len = pattern.len()
+    let t_len = text.len()
+    let pi: u64 = 0
+    let ti: u64 = 0
+    let star_p: u64 = p_len + 1
+    let star_t: u64 = 0
+    while ti < t_len {
+        if pi < p_len && (pattern.byte(pi) == '?' || pattern.byte(pi) == text.byte(ti)) {
+            pi += 1
+            ti += 1
+        } else if pi < p_len && pattern.byte(pi) == '*' {
+            star_p = pi
+            star_t = ti
+            pi += 1
+        } else if star_p <= p_len {
+            pi = star_p + 1
+            star_t += 1
+            ti = star_t
+        } else {
+            return false
+        }
+    }
+    while pi < p_len && pattern.byte(pi) == '*' {
+        pi += 1
+    }
+    pi == p_len
+}
+
+pub fn matches_target_filters(path: str, target: TargetConfig) -> bool {
+    if !target.include.is_empty() {
+        let hit = false
+        for pat in target.include {
+            if glob_match(pat, path) { hit = true }
+        }
+        if !hit { return false }
+    }
+    for pat in target.exclude {
+        if glob_match(pat, path) { return false }
+    }
+    true
+}
+
+pub fn Config.parse_toml(raw: str) -> Config fails { ConfigError } {
+    let doc = try { toml.parse(raw)? } catch { toml.Error { .. } => fail ConfigError { message: "failed to parse kento.toml" } }
+    let .Table { entries } = doc else {
+        fail ConfigError { message: "kento.toml root must be a table" }
+    }
+
+    let proj_name = "design-system"
+    let proj_resolver: Option<str> = .None
+    let proj_sources: Vec<str> = []
+    if toml_get(entries.view_of(), "project") is .Some(pv) {
+        if pv is .Table { entries: pe } {
+            if toml_get(pe.view_of(), "name") is .Some(nv) {
+                if toml_as_str(nv) is .Some(s) { proj_name = s }
+            }
+            if toml_get(pe.view_of(), "resolver") is .Some(rv) {
+                if toml_as_str(rv) is .Some(s) { proj_resolver = .Some(s) }
+            }
+            if toml_get(pe.view_of(), "sources") is .Some(sv) {
+                if sv is .Array { items } {
+                    for item in items {
+                        if toml_as_str(item) is .Some(s) {
+                            proj_sources.push(move s)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let strict = true
+    let lint_rules = LintRules {}
+    if toml_get(entries.view_of(), "validation") is .Some(vv) {
+        if vv is .Table { entries: ve } {
+            if toml_get(ve.view_of(), "strict") is .Some(sv) {
+                if toml_as_bool(sv) is .Some(b) { strict = b }
+            }
+            if toml_get(ve.view_of(), "rules") is .Some(rv) {
+                if rv is .Table { entries: re } {
+                    let naming_case: Option<str> = match toml_get(re.view_of(), "naming_case") { .Some(x) => toml_as_str(x), .None => .None }
+                    let require_description: Vec<str> = match toml_get(re.view_of(), "require_description") { .Some(x) => toml_as_str_vec(x), .None => [] }
+                    let no_raw_values_in: Vec<str> = match toml_get(re.view_of(), "no_raw_values_in") { .Some(x) => toml_as_str_vec(x), .None => [] }
+                    let allowed_color_spaces: Vec<str> = match toml_get(re.view_of(), "allowed_color_spaces") { .Some(x) => toml_as_str_vec(x), .None => [] }
+                    let max_alias_depth: Option<u64> = match toml_get(re.view_of(), "max_alias_depth") { .Some(x) => toml_as_u64(x), .None => .None }
+                    lint_rules = LintRules { naming_case, require_description, no_raw_values_in, allowed_color_spaces, max_alias_depth }
+                }
+            }
+        }
+    }
+
+    let tests = TestsConfig {}
+    if toml_get(entries.view_of(), "tests") is .Some(tv_root) {
+        if tv_root is .Table { entries: te_root } {
+            let all_ctx = match toml_get(te_root.view_of(), "all_contexts") { .Some(x) => toml_as_bool(x) ?? false, .None => false }
+            let no_dep = match toml_get(te_root.view_of(), "no_deprecated_refs") { .Some(x) => toml_as_bool(x) ?? false, .None => false }
+            let contrast_list: Vec<ContrastAssertion> = []
+            if toml_get(te_root.view_of(), "contrast") is .Some(cv) {
+                if cv is .Array { items: citems } {
+                    for ci in citems {
+                        if ci is .Table { entries: ce } {
+                            let cname = match toml_get(ce.view_of(), "name") { .Some(x) => toml_as_str(x) ?? "contrast", .None => "contrast" }
+                            let fg = match toml_get(ce.view_of(), "foreground") { .Some(x) => toml_as_str(x) ?? "", .None => "" }
+                            let bg = match toml_get(ce.view_of(), "background") { .Some(x) => toml_as_str(x) ?? "", .None => "" }
+                            let over_tok: Option<str> = match toml_get(ce.view_of(), "over") { .Some(x) => toml_as_str(x), .None => .None }
+                            let min_r = match toml_get(ce.view_of(), "min_ratio") { .Some(x) => toml_as_f64(x) ?? 4.5, .None => 4.5 }
+                            let ctx_list: Vec<str> = match toml_get(ce.view_of(), "contexts") { .Some(x) => toml_as_str_vec(x), .None => [] }
+                            contrast_list.push(ContrastAssertion { name: cname, foreground: fg, background: bg, over: over_tok, min_ratio: min_r, contexts: ctx_list })
+                        }
+                    }
+                }
+            }
+            let require_list: Vec<RequireAssertion> = []
+            if toml_get(te_root.view_of(), "require") is .Some(rqv) {
+                if rqv is .Array { items: ritems } {
+                    for ri in ritems {
+                        if ri is .Table { entries: rqe } {
+                            let rpath = match toml_get(rqe.view_of(), "path") { .Some(x) => toml_as_str(x) ?? "", .None => "" }
+                            let rty: Option<str> = match toml_get(rqe.view_of(), "type") { .Some(x) => toml_as_str(x), .None => .None }
+                            let nd = match toml_get(rqe.view_of(), "not_deprecated") { .Some(x) => toml_as_bool(x) ?? false, .None => false }
+                            require_list.push(RequireAssertion { path: rpath, expected_type: rty, not_deprecated: nd })
+                        }
+                    }
+                }
+            }
+            tests = TestsConfig { all_contexts: all_ctx, no_deprecated_refs: no_dep, contrast: contrast_list, require: require_list }
+        }
+    }
+
+    let audit_cfg = AuditConfig {}
+    if toml_get(entries.view_of(), "audit") is .Some(av_root) {
+        if av_root is .Table { entries: ae } {
+            let inc: Vec<str> = match toml_get(ae.view_of(), "include") { .Some(x) => toml_as_str_vec(x), .None => [] }
+            let base: Option<str> = match toml_get(ae.view_of(), "baseline") { .Some(x) => toml_as_str(x), .None => .None }
+            let allow_z: Vec<i64> = [-1, 0, 1]
+            if toml_get(ae.view_of(), "allow_z_index") is .Some(zv) {
+                if zv is .Array { items: zitems } {
+                    let parsed_z: Vec<i64> = []
+                    for zi in zitems {
+                        if zi is .Int { v } { parsed_z.push(v) }
+                    }
+                    allow_z = parsed_z
+                }
+            }
+            audit_cfg = AuditConfig { include: inc, allow_z_index: allow_z, baseline: base }
+        }
+    }
+
+    let targets: Vec<TargetConfig> = []
+    if toml_get(entries.view_of(), "targets") is .Some(tv) {
+        if tv is .Table { entries: te } {
+            for entry in te {
+                if entry.value is .Table { entries: tfields } {
+                    let plugin = match toml_get(tfields.view_of(), "plugin") {
+                        .Some(v) => toml_as_str(v) ?? entry.key.clone(),
+                        .None => entry.key.clone(),
+                    }
+                    let output = match toml_get(tfields.view_of(), "output") {
+                        .Some(v) => toml_as_str(v) ?? "dist/tokens.css",
+                        .None => "dist/tokens.css",
+                    }
+                    let preserve_references = match toml_get(tfields.view_of(), "preserve_references") {
+                        .Some(v) => toml_as_bool(v) ?? false,
+                        .None => false,
+                    }
+                    let contexts = match toml_get(tfields.view_of(), "contexts") {
+                        .Some(v) => toml_as_bool(v) ?? false,
+                        .None => false,
+                    }
+                    let gamut_fallbacks = match toml_get(tfields.view_of(), "gamut_fallbacks") {
+                        .Some(v) => toml_as_bool(v) ?? false,
+                        .None => false,
+                    }
+                    let register_properties = match toml_get(tfields.view_of(), "register_properties") {
+                        .Some(v) => toml_as_bool(v) ?? false,
+                        .None => false,
+                    }
+                    let mixins = match toml_get(tfields.view_of(), "mixins") {
+                        .Some(v) => toml_as_bool(v) ?? false,
+                        .None => false,
+                    }
+                    let css_vars = match toml_get(tfields.view_of(), "css_vars") {
+                        .Some(v) => toml_as_bool(v) ?? true,
+                        .None => true,
+                    }
+                    let rem_base = match toml_get(tfields.view_of(), "rem_base") {
+                        .Some(v) => toml_as_f64(v) ?? 16.0,
+                        .None => 16.0,
+                    }
+                    let include: Vec<str> = match toml_get(tfields.view_of(), "include") {
+                        .Some(v) => toml_as_str_vec(v),
+                        .None => [],
+                    }
+                    let exclude: Vec<str> = match toml_get(tfields.view_of(), "exclude") {
+                        .Some(v) => toml_as_str_vec(v),
+                        .None => [],
+                    }
+                    let layer: Option<str> = match toml_get(tfields.view_of(), "layer") {
+                        .Some(v) => toml_as_str(v),
+                        .None => .None,
+                    }
+                    let base_selector: Option<str> = match toml_get(tfields.view_of(), "base_selector") {
+                        .Some(v) => toml_as_str(v),
+                        .None => .None,
+                    }
+                    let prefix: Option<str> = match toml_get(tfields.view_of(), "prefix") {
+                        .Some(v) => toml_as_str(v),
+                        .None => .None,
+                    }
+                    let strip_prefix: Option<str> = match toml_get(tfields.view_of(), "strip_prefix") {
+                        .Some(v) => toml_as_str(v),
+                        .None => .None,
+                    }
+                    let mode_selectors: Map<str, str> = Map.new()
+                    if toml_get(tfields.view_of(), "mode_selectors") is .Some(mv) {
+                        if mv is .Table { entries: me } {
+                            for m in me {
+                                if toml_as_str(m.value) is .Some(sel) {
+                                    mode_selectors.insert(m.key.clone(), move sel)
+                                }
+                            }
+                        }
+                    }
+                    let roles = match toml_get(tfields.view_of(), "roles") {
+                        .Some(v) => toml_as_bool(v) ?? false,
+                        .None => false,
+                    }
+                    let split_by_group = match toml_get(tfields.view_of(), "split_by_group") {
+                        .Some(v) => toml_as_bool(v) ?? false,
+                        .None => false,
+                    }
+                    let light_dark = match toml_get(tfields.view_of(), "light_dark") {
+                        .Some(v) => toml_as_bool(v) ?? false,
+                        .None => false,
+                    }
+                    let forced_colors = match toml_get(tfields.view_of(), "forced_colors") {
+                        .Some(v) => toml_as_bool(v) ?? true,
+                        .None => true,
+                    }
+                    let root_key: Option<str> = match toml_get(tfields.view_of(), "root_key") {
+                        .Some(v) => toml_as_str(v),
+                        .None => .None,
+                    }
+                    targets.push(TargetConfig {
+                        name: entry.key.clone(),
+                        plugin,
+                        output,
+                        preserve_references,
+                        contexts,
+                        gamut_fallbacks,
+                        register_properties,
+                        mixins,
+                        css_vars,
+                        rem_base,
+                        layer,
+                        base_selector,
+                        prefix,
+                        strip_prefix,
+                        include,
+                        exclude,
+                        mode_selectors,
+                        roles,
+                        split_by_group,
+                        light_dark,
+                        forced_colors,
+                        root_key,
+                    })
+                }
+            }
+        }
+    }
+
+    Config {
+        project: ProjectConfig { name: proj_name, resolver: proj_resolver, sources: proj_sources },
+        targets,
+        strict,
+        lint_rules,
+        tests,
+        audit: audit_cfg,
+    }
+}
+
+pub fn Config.default_targets() -> Vec<TargetConfig> {
+    [
+        TargetConfig { name: "css", plugin: "css", output: "dist/css/tokens.css", preserve_references: true, contexts: true },
+        TargetConfig { name: "typescript", plugin: "typescript", output: "dist/typescript/tokens.ts" },
+        TargetConfig { name: "json", plugin: "json", output: "dist/json/tokens.resolved.json" },
+    ]
+}
+
+pub fn Config.zero_config(name: str, resolver: Option<str>, sources: Vec<str>) -> Config {
+    Config {
+        project: ProjectConfig { name: name.clone(), resolver: resolver.clone(), sources: sources.clone() },
+        targets: Config.default_targets(),
+        strict: true,
+    }
+}
+
+pub fn Config.load(path: str) -> Config needs { std.sys.Fs } fails { ConfigError } {
+    let raw = try { std.sys.Fs.read_text(path)? } catch {
+        std.sys.IoError { .. } => fail ConfigError { message: "failed to read config '$path'" },
+        std.Malformed { .. } => fail ConfigError { message: "invalid UTF-8 in config '$path'" },
+    }
+    Config.parse_toml(raw)?
+}
+
+/// Auto-discovers a Kento project in `dir`: `kento.toml`, `*.resolver.json`, or `*.tokens.json`/`tokens.json`.
+pub fn Config.discover(dir: str) -> (Config, str) needs { std.sys.Fs } fails { ConfigError } {
+    let manifest = std.path.join(dir, "kento.toml")
+    let has_manifest = try { std.sys.Fs.exists(manifest)? } catch { std.sys.IoError { .. } => false }
+    if has_manifest {
+        let cfg = Config.load(manifest)?
+        return (cfg, dir.clone())
+    }
+
+    let preferred = [
+        "system.resolver.json",
+        "tokens.resolver.json",
+        "design-system.resolver.json",
+        "tokens/system.resolver.json",
+        "tokens/tokens.resolver.json",
+    ]
+    for rel in preferred {
+        let full = std.path.join(dir, rel)
+        let ok = try { std.sys.Fs.exists(full)? } catch { std.sys.IoError { .. } => false }
+        if ok {
+            return (Config.zero_config("design-system", .Some(rel.clone()), []), dir.clone())
+        }
+    }
+
+    let entries = try { std.sys.Fs.list(dir)? } catch {
+        std.sys.IoError { .. } => fail ConfigError { message: "failed to list directory '$dir'" },
+    }
+    for e in entries {
+        if e.name.ends_with(".resolver.json") {
+            return (Config.zero_config("design-system", .Some(e.name.clone()), []), dir.clone())
+        }
+    }
+
+    let sources: Vec<str> = []
+    for e in entries {
+        if e.name.ends_with(".tokens.json") || e.name == "tokens.json" {
+            sources.push(e.name.clone())
+        }
+    }
+    let tok_sub = std.path.join(dir, "tokens")
+    let has_tok_sub = try { std.sys.Fs.exists(tok_sub)? } catch { std.sys.IoError { .. } => false }
+    if has_tok_sub {
+        let sub_entries = try { std.sys.Fs.list(tok_sub)? } catch { std.sys.IoError { .. } => [] }
+        for e in sub_entries {
+            if e.name.ends_with(".tokens.json") || e.name == "tokens.json" {
+                sources.push("tokens/${e.name}")
+            }
+        }
+    }
+    sources.sort()
+    if !sources.is_empty() {
+        return (Config.zero_config("design-system", .None, sources), dir.clone())
+    }
+    fail ConfigError { message: "no kento.toml, *.resolver.json, or *.tokens.json found in '$dir'; run 'kento init' or pass '--manifest <path>'" }
+}
+
+/// Loads an explicit manifest (`kento.toml`, directory, `.resolver.json`, or `.tokens.json`) or auto-discovers from `.`.
+pub fn Config.load_or_discover(manifest: Option<str>) -> (Config, str) needs { std.sys.Fs } fails { ConfigError } {
+    let .Some(path) = manifest else {
+        return Config.discover(".")?
+    }
+    let st_kind = try { std.sys.Fs.stat(path)?.kind } catch { std.sys.IoError { .. } => std.sys.FileKind.File }
+    if st_kind == .Dir {
+        return Config.discover(path)?
+    }
+    let base_dir = try { std.path.parent(path)? } catch { NotFound => "." }
+    if path.ends_with(".resolver.json") {
+        let fname = file_basename(path)
+        return (Config.zero_config("design-system", .Some(fname), []), base_dir)
+    }
+    if path.ends_with(".json") {
+        let fname = file_basename(path)
+        return (Config.zero_config("design-system", .None, [fname]), base_dir)
+    }
+    let cfg = Config.load(path)?
+    (cfg, base_dir)
+}
+
+fn file_basename(path: str) -> str {
+    let parts = path.split("/")
+    if parts.is_empty() { path.clone() } else { parts[parts.len() - 1].clone() }
+}
+
+test "token path validation and config toml parse" {
+    assert validate_token_path("color.button.primary").is_ok()
+    assert validate_token_path("color.accent.$$root").is_ok()
+    assert validate_token_path("color.$$bad.foo").is_err()
+    assert validate_token_path("color.{bad}").is_err()
+    assert token_path_from_json_pointer("#/color/blue/500/$$value") == .Ok("color.blue.500")
+
+    let toml_text = """
+[project]
+name = "bench"
+sources = ["tokens.json"]
+
+[validation]
+strict = true
+
+[targets.css]
+plugin = "css"
+output = "out/tokens.css"
+preserve_references = true
+"""
+    let cfg = Config.parse_toml(toml_text)?
+    assert cfg.project.name == "bench"
+    assert cfg.project.sources.len() == 1
+    assert cfg.targets.len() == 1
+    assert cfg.targets[0].preserve_references
+}

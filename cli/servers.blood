@@ -1,0 +1,256 @@
+namespace kento_cli
+
+fn quote_json_str(s: str) -> str {
+    let b = std.bytes.Bytes.with_capacity(s.len() + 2)
+    std.json.push_str(mut b, s)
+    b.to_str() ?? "\"\""
+}
+
+pub struct McpHandler {
+    pub project_name: str,
+    pub resolved: Map<str, kento.ResolvedToken>,
+}
+
+impl jsonrpc.Handler for McpHandler {
+    fn call(mut h: McpHandler, req: jsonrpc.RequestView, mut out: jsonrpc.ResultWriter) fails { jsonrpc.RpcError } {
+        if req.method_eq("initialize") {
+            let payload = "{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"kento\",\"version\":\"0.6.0-blood\"}}"
+            try { out.raw(payload)? } catch { jsonrpc.Error { .. } => fail jsonrpc.RpcError { code: -32603, message: "internal encode error" } }
+            return
+        }
+        if req.method_eq("tools/list") {
+            let payload = "{\"tools\":[{\"name\":\"list_tokens\",\"description\":\"List all resolved design tokens\"},{\"name\":\"inspect_token\",\"description\":\"Inspect resolved value, type, and alias chain for a token path\"},{\"name\":\"search_tokens\",\"description\":\"Search design tokens by substring\"},{\"name\":\"check_contrast\",\"description\":\"Compute WCAG contrast ratio between two color tokens\"}]}"
+            try { out.raw(payload)? } catch { jsonrpc.Error { .. } => fail jsonrpc.RpcError { code: -32603, message: "internal encode error" } }
+            return
+        }
+        if req.method_eq("tools/call") {
+            let params_str = try { std.text.from_utf8_slice(req.params_raw)? } catch {
+                std.Malformed { .. } => fail jsonrpc.RpcError { code: -32602, message: "invalid UTF-8 params" },
+            }
+            let params_val = try { std.json.Value.parse(params_str)? } catch {
+                std.json.Bad { .. } => fail jsonrpc.RpcError { code: -32602, message: "invalid JSON params" },
+            }
+            let name = match params_val.get_view("name") { .Some(nv) => nv.as_str() ?? "", .None => "" }
+            let args_opt = params_val.get_view("arguments")
+            let text_out = h.dispatch_tool(name, args_opt)
+            let wrapped = "{\"content\":[{\"type\":\"text\",\"text\":${quote_json_str(text_out)}}]}"
+            try { out.raw(wrapped)? } catch { jsonrpc.Error { .. } => fail jsonrpc.RpcError { code: -32603, message: "internal encode error" } }
+            return
+        }
+        fail jsonrpc.RpcError { code: -32601, message: "method not found" }
+    }
+
+    fn notify(mut h: McpHandler, req: jsonrpc.RequestView) {
+        let _ = h.project_name
+        let _ = req.has_params
+    }
+}
+
+fn McpHandler.dispatch_tool(h: McpHandler, name: str, args: Option<view std.json.Value>) -> str {
+    match name {
+        "list_tokens" => {
+            let b = std.bytes.Bytes.new()
+            for k in h.resolved.keys_view() {
+                if h.resolved.get_view(k) is .Some(tok) {
+                    b.push_str(k)
+                    b.push_str(" = ")
+                    b.push_str(kento.format_css_value(tok))
+                    b.push_byte('\n')
+                }
+            }
+            b.to_str() ?? ""
+        },
+        "inspect_token" => {
+            let path = match args {
+                .Some(a) => match a.get_view("path") { .Some(p) => p.as_str() ?? "", .None => "" },
+                .None => "",
+            }
+            match h.resolved.get_view(path) {
+                .Some(tok) => {
+                    let tok_own = tok.to_owned()
+                    let ty = match tok_own.token_type { .Some(t) => t.as_dtcg_str(), .None => "untyped" }
+                    let val = kento.format_css_value(tok_own)
+                    let role = kento.classify_token_role(tok_own, h.resolved).0.as_str()
+                    let chain = std.text.join(tok_own.alias_chain, " -> ")
+                    let loc = match (tok_own.source, tok_own.span) {
+                        (.Some(s), .Some(sp)) => "\nlocation: $s:${std.text.show(sp.line)}:${std.text.show(sp.col)}",
+                        (.None, .Some(sp)) => "\nlocation: line ${std.text.show(sp.line)}:${std.text.show(sp.col)}",
+                        _ => "",
+                    }
+                    "path: $path\ntype: $ty\nrole: $role\nvalue: $val\nalias_chain: $chain$loc"
+                },
+                .None => "token '$path' not found",
+            }
+        },
+        "search_tokens" => {
+            let query = lower_ascii(match args {
+                .Some(a) => match a.get_view("query") { .Some(q) => q.as_str() ?? "", .None => "" },
+                .None => "",
+            })
+            let b = std.bytes.Bytes.new()
+            for k in h.resolved.keys_view() {
+                if lower_ascii(k).contains(query) {
+                    if h.resolved.get_view(k) is .Some(tok) {
+                        b.push_str(k)
+                        b.push_str(": ")
+                        b.push_str(kento.format_css_value(tok))
+                        b.push_byte('\n')
+                    }
+                }
+            }
+            b.to_str() ?? ""
+        },
+        "check_contrast" => {
+            let fg_p = match args { .Some(a) => match a.get_view("foreground") { .Some(x) => x.as_str() ?? "", .None => "" }, .None => "" }
+            let bg_p = match args { .Some(a) => match a.get_view("background") { .Some(x) => x.as_str() ?? "", .None => "" }, .None => "" }
+            let res = kento.evaluate_contrast_assertions(h.resolved, [kento.ContrastAssertion { name: "wcag", foreground: fg_p, background: bg_p, min_ratio: 4.5 }])
+            if !res.is_empty() {
+                let r = res[0]
+                let status = if r.passed { "PASS (AA)" } else { "FAIL (AA)" }
+                "$status: ${r.detail}"
+            } else { "invalid contrast request" }
+        },
+        _ => "unknown tool '$name'",
+    }
+}
+
+pub fn run_mcp_stdio(project_name: str, resolved: Map<str, kento.ResolvedToken>) -> u8 needs { std.sys.Stdio } {
+    let server = jsonrpc.Server.new(McpHandler { project_name: project_name.clone(), resolved: resolved.clone() })
+    let buf = std.bytes.Bytes.new()
+    loop {
+        buf.clear()
+        let n = try { std.sys.Stdio.read_in(mut buf)? } catch { std.sys.IoError { .. } => break }
+        if n == 0 { break }
+        let chunk = buf.to_str() ?? ""
+        for line in chunk.lines() {
+            let trimmed = line.trim()
+            if trimmed.is_empty() { continue }
+            if server.handle_str(trimmed) is .Some(resp) {
+                let _ = try { std.sys.Stdio.write_out("$resp\n")? } catch { std.sys.IoError { .. } => () }
+            }
+        }
+    }
+    0
+}
+
+pub struct LspHandler {
+    pub resolved: Map<str, kento.ResolvedToken>,
+    pub shutdown_requested: bool = false,
+}
+
+impl jsonrpc.Handler for LspHandler {
+    fn call(mut h: LspHandler, req: jsonrpc.RequestView, mut out: jsonrpc.ResultWriter) fails { jsonrpc.RpcError } {
+        if req.method_eq("initialize") {
+            let payload = "{\"capabilities\":{\"textDocumentSync\":1,\"hoverProvider\":true,\"completionProvider\":{\"triggerCharacters\":[\"{\",\".\"]}},\"serverInfo\":{\"name\":\"kento-lsp\",\"version\":\"0.6.0-blood\"}}"
+            try { out.raw(payload)? } catch { jsonrpc.Error { .. } => fail jsonrpc.RpcError { code: -32603, message: "encode error" } }
+            return
+        }
+        if req.method_eq("textDocument/completion") {
+            let b = std.bytes.Bytes.with_capacity(h.resolved.len() * 96 + 32)
+            b.push_str("{\"isIncomplete\":false,\"items\":[")
+            let keys = h.resolved.keys_view()
+            for i in 0..keys.len() {
+                let k = keys[i]
+                let .Some(tok) = h.resolved.get_view(k) else { continue }
+                if i > 0 { b.push_byte(',') }
+                b.push_str("{\"label\":")
+                std.json.push_str(mut b, "{$k}")
+                b.push_str(",\"kind\":12,\"detail\":")
+                std.json.push_str(mut b, kento.format_css_value(tok))
+                b.push_byte('}')
+            }
+            b.push_str("]}")
+            try { out.raw(b.to_str() ?? "[]")? } catch { jsonrpc.Error { .. } => fail jsonrpc.RpcError { code: -32603, message: "encode error" } }
+            return
+        }
+        if req.method_eq("textDocument/hover") {
+            let hover_text = "Kento DTCG 2025.10 Token Graph (${std.text.show(h.resolved.len())} resolved tokens)"
+            let params_str = try { std.text.from_utf8_slice(req.params_raw)? } catch { std.Malformed { .. } => "" }
+            if !params_str.is_empty() {
+                let pval = try { std.json.Value.parse(params_str)? } catch { std.json.Bad { .. } => std.json.Value.Null }
+                if pval.get_view("position") is .Some(pos_v) {
+                    if pos_v.get_view("line") is .Some(lv) {
+                        if lv.as_f64() is .Some(l0) {
+                            let target_line = l0.to_u64() + 1
+                            for k in h.resolved.keys_view() {
+                                if h.resolved.get_view(k) is .Some(tok) {
+                                    if tok.span is .Some(sp) {
+                                        if sp.line == target_line {
+                                            let tok_own = tok.to_owned()
+                                            let val = kento.format_css_value(tok_own)
+                                            let role = kento.classify_token_role(tok_own, h.resolved).0.as_str()
+                                            hover_text = "**`$k`** (`$role`) = `$val` (line ${std.text.show(sp.line)}:${std.text.show(sp.col)})"
+                                            break
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            let payload = "{\"contents\":{\"kind\":\"markdown\",\"value\":${quote_json_str(hover_text)}}}"
+            try { out.raw(payload)? } catch { jsonrpc.Error { .. } => fail jsonrpc.RpcError { code: -32603, message: "encode error" } }
+            return
+        }
+        if req.method_eq("shutdown") {
+            h.shutdown_requested = true
+            out.null()
+            return
+        }
+        fail jsonrpc.RpcError { code: -32601, message: "method not found" }
+    }
+
+    fn notify(mut h: LspHandler, req: jsonrpc.RequestView) {
+        let _ = h.shutdown_requested
+        let _ = req.has_params
+    }
+}
+
+pub fn run_lsp_stdio(resolved: Map<str, kento.ResolvedToken>) -> u8 needs { std.sys.Stdio } {
+    let server = jsonrpc.Server.new(LspHandler { resolved: resolved.clone() })
+    let input = std.bytes.Bytes.new()
+    loop {
+        let n = try { std.sys.Stdio.read_in(mut input)? } catch { std.sys.IoError { .. } => break }
+        if n == 0 { break }
+        let raw = input.to_str() ?? ""
+        let sep_pos = try { raw.find("\r\n\r\n")? } catch { NotFound => continue }
+        let body_start = sep_pos + 4
+        if body_start >= raw.len() { continue }
+        let body_v: view str = raw[body_start..raw.len()]
+        if server.handle_str(body_v.to_owned()) is .Some(resp) {
+            let header = "Content-Length: ${std.text.show(resp.len())}\r\n\r\n$resp"
+            let _ = try { std.sys.Stdio.write_out(header)? } catch { std.sys.IoError { .. } => () }
+        }
+        input.clear()
+    }
+    0
+}
+
+test "MCP and LSP JSON-RPC servers work sans-I/O" {
+    let raw = """
+{
+  "color": {
+    "$$type": "color",
+    "white": { "$$value": { "colorSpace": "srgb", "components": [1, 1, 1], "alpha": 1, "hex": "#ffffff" } },
+    "blue": { "$$value": { "colorSpace": "srgb", "components": [0.145, 0.388, 0.922], "alpha": 1, "hex": "#2563eb" } }
+  }
+}
+"""
+    let parsed = kento.parse_str(raw, .None)
+    let res = kento.resolve_graph(parsed.graph, true)
+
+    let mcp = jsonrpc.Server.new(McpHandler { project_name: "demo", resolved: res.tokens.clone() })
+    let init_r = mcp.handle_str("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\"}")
+    assert init_r.is_some()
+    if init_r is .Some(s) { assert s.contains("0.6.0-blood") }
+
+    let contrast_r = mcp.handle_str("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"check_contrast\",\"arguments\":{\"foreground\":\"color.white\",\"background\":\"color.blue\"}}}")
+    assert contrast_r.is_some()
+    if contrast_r is .Some(s) { assert s.contains("PASS (AA)") }
+
+    let lsp = jsonrpc.Server.new(LspHandler { resolved: res.tokens })
+    let comp_r = lsp.handle_str("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"textDocument/completion\",\"params\":{}}")
+    assert comp_r.is_some()
+    if comp_r is .Some(s) { assert s.contains("{color.blue}") && s.contains("#2563eb") }
+}

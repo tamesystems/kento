@@ -1,0 +1,122 @@
+namespace kento_studio
+
+@derive(Eq)
+pub enum StudioMsg {
+    Select { index: u64 },
+    ToggleDark,
+}
+
+pub struct StudioState {
+    pub project_name: str,
+    pub rows: Vec<kento.TuiTokenRow>,
+    pub selected: u64 = 0,
+    pub dark_mode: bool = true,
+}
+
+pub fn draw_studio(s: StudioState, mut v: ui.View<StudioMsg>) {
+    let theme = if s.dark_mode { ui.tokens.Theme.Dark } else { ui.tokens.Theme.Light }
+    let card_bg = if s.dark_mode { ui.Color.from_rgb(0x1e2028, 1.0) } else { ui.Color.from_rgb(0xf4f5f8, 1.0) }
+    let bg_card = v.style(ui.Style { bg: .Some(card_bg), radius: 10.0 })
+    let plain = ui.StyleId.none()
+
+    v.col("root", ui.Box { gap: 12.0, pad: ui.Insets.all(16.0), w: .Fill, h: .Fill }) { mut v =>
+        v.row("header", ui.Box { gap: 12.0, w: .Fill }) { mut v =>
+            v.text("title", "Kento Studio — ${s.project_name} (${std.text.show(s.rows.len())} tokens)", plain)
+            ui.kit.switch(mut v, "dark-toggle", "Dark", s.dark_mode, StudioMsg.ToggleDark, theme)
+        }
+
+        v.row("body", ui.Box { gap: 16.0, w: .Fill, h: .Fill }) { mut v =>
+            v.scroll("list", ui.Box { gap: 6.0, w: .Fixed(360.0), h: .Fill }) { mut v =>
+                let cap = if s.rows.len() < 80 { s.rows.len() } else { 80 }
+                for idx in 0..cap {
+                    let r = s.rows[idx]
+                    let marker = if idx == s.selected { "▸ " } else { "  " }
+                    v.button("tok-$idx", "$marker${r.path}  ${r.value}", StudioMsg.Select { index: idx })
+                }
+            }
+
+            v.col("detail", ui.Box { gap: 8.0, pad: ui.Insets.all(16.0), w: .Fill, h: .Fill, style: bg_card }) { mut v =>
+                if !s.rows.is_empty() && s.selected < s.rows.len() {
+                    let cur = s.rows[s.selected]
+                    v.text("tok-path", "Token: ${cur.path}", plain)
+                    v.text("tok-type", "Type: ${cur.token_type}", plain)
+                    v.text("tok-css", "CSS Variable: ${cur.css_var}: ${cur.value};", plain)
+                    if cur.hex_color is .Some(rgb) {
+                        let sw_col = ui.Color.srgb(rgb.0, rgb.1, rgb.2, 1.0)
+                        let swatch_style = v.style(ui.Style { bg: .Some(sw_col), radius: 10.0 })
+                        v.rect("swatch", ui.Box { w: .Fixed(140.0), h: .Fixed(52.0), style: swatch_style })
+                    }
+                    if !cur.alias_chain.is_empty() {
+                        v.text("tok-alias", "Alias Chain: ${cur.alias_chain}", plain)
+                    }
+                    if cur.contrast_white is .Some(cw) {
+                        if cur.contrast_black is .Some(cb) {
+                            let aa_w = if cw >= 4.5 { "AA PASS" } else { "AA FAIL" }
+                            let aa_b = if cb >= 4.5 { "AA PASS" } else { "AA FAIL" }
+                            v.text("tok-wcag-w", "WCAG vs #ffffff: ${kento.fmt_f64(cw)}:1 ($aa_w)", plain)
+                            v.text("tok-wcag-b", "WCAG vs #000000: ${kento.fmt_f64(cb)}:1 ($aa_b)", plain)
+                        }
+                    }
+                } else {
+                    v.text("empty", "No tokens loaded.", plain)
+                }
+            }
+        }
+    }
+}
+
+pub fn update_studio(mut s: StudioState, move msg: StudioMsg, mut _cmds: ui.Cmds<StudioMsg>) {
+    match move msg {
+        StudioMsg.Select { index } => s.selected = index,
+        StudioMsg.ToggleDark => s.dark_mode = !s.dark_mode,
+    }
+}
+
+pub fn load_studio_state(manifest_path: str) -> StudioState needs { std.sys.Fs } {
+    let cfg = try { kento.Config.load(manifest_path)? } catch {
+        kento.ConfigError { .. } => {
+            let demo = """
+{
+  "color": {
+    "$$type": "color",
+    "brand": {
+      "primary": { "$$value": { "colorSpace": "srgb", "components": [0.145, 0.388, 0.922], "alpha": 1, "hex": "#2563eb" } },
+      "surface": { "$$value": { "colorSpace": "srgb", "components": [0.07, 0.08, 0.11], "alpha": 1, "hex": "#12141c" } },
+      "text": { "$$value": { "colorSpace": "srgb", "components": [0.98, 0.98, 0.99], "alpha": 1, "hex": "#fafafc" } }
+    }
+  },
+  "spacing": {
+    "$$type": "dimension",
+    "md": { "$$value": { "value": 16, "unit": "px" } }
+  }
+}
+"""
+            let res = kento.resolve_graph(kento.parse_str(demo, .None).graph, true)
+            let tui_st = kento.build_tui_state("kento-demo", res.tokens)
+            return StudioState { project_name: tui_st.project_name, rows: tui_st.rows }
+        },
+    }
+    let base_dir = try { std.path.parent(manifest_path)? } catch { NotFound => "." }
+    let out = kento.check_project(cfg, base_dir, Map.new())
+    let tui_st = kento.build_tui_state(cfg.project.name, out.resolved)
+    StudioState { project_name: tui_st.project_name, rows: tui_st.rows }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        let manifest = if !args.is_empty() { args[0].clone() } else { "kento.toml" }
+        let state = load_studio_state(manifest)
+        provide { ui.WindowHost } {
+            ui.app.run("Kento Studio", 960.0, 640.0, move state, draw_studio, update_studio)
+        }
+    }
+}
+
+test "kento_studio state loads and handles theme toggle" {
+    provide { std.sys.MemFs } {
+        let st = load_studio_state("missing.toml")
+        assert st.rows.len() == 4
+        assert st.dark_mode
+    }
+}

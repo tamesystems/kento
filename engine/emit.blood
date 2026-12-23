@@ -1,0 +1,657 @@
+namespace kento
+
+pub struct GeneratedFile {
+    pub path: str,
+    pub contents: str,
+}
+
+pub fn transform_token_path(path: str, target: TargetConfig) -> str {
+    let cur = path.clone()
+    if cur.ends_with(".$$root") {
+        let head: view str = cur[0..cur.len() - 6]
+        cur = head.to_owned()
+    } else if cur == "$$root" {
+        cur = "root"
+    }
+    if target.strip_prefix is .Some(sp) {
+        if !sp.is_empty() {
+            let dot_sp = "$sp."
+            if cur.starts_with(dot_sp) {
+                let tail: view str = cur[dot_sp.len()..cur.len()]
+                cur = tail.to_owned()
+            }
+        }
+    }
+    if target.prefix is .Some(pref) {
+        if !pref.is_empty() {
+            cur = "$pref.$cur"
+        }
+    }
+    cur
+}
+
+pub fn to_css_var_for_target(path: str, target: TargetConfig) -> str {
+    let transformed = transform_token_path(path, target)
+    "--${transformed.replace(".", "-")}"
+}
+
+fn quote_font_name(name: str) -> str {
+    if name.contains(" ") && !name.starts_with("\"") && !name.starts_with("'") {
+        "\"$name\""
+    } else {
+        name.clone()
+    }
+}
+
+fn format_font_family(ff: FontFamilyValue) -> str {
+    match ff {
+        .Single { name } => quote_font_name(name),
+        .Stack { names } => {
+            let parts: Vec<str> = []
+            for n in names {
+                parts.push(quote_font_name(n))
+            }
+            std.text.join(parts, ", ")
+        },
+    }
+}
+
+fn format_stroke_style(style: StrokeStyleValue) -> str {
+    match style {
+        .Keyword { kind } => kind.as_str(),
+        .Object { .. } => "dashed",
+    }
+}
+
+pub fn format_css_value(resolved: ResolvedToken) -> str {
+    let .Some(typed) = resolved.typed else {
+        return format_untyped_css_value(resolved.value)
+    }
+    match typed {
+        .Color { v } => v.to_css(),
+        .Dimension { v } => v.format_css(),
+        .Duration { v } => v.format_css(),
+        .FontFamily { v } => format_font_family(v),
+        .FontWeight { v } => std.text.show(v),
+        .CubicBezier { x1, y1, x2, y2 } => "cubic-bezier(${fmt_f64(x1)}, ${fmt_f64(y1)}, ${fmt_f64(x2)}, ${fmt_f64(y2)})",
+        .Number { v } => fmt_f64(v),
+        .StrokeStyle { v } => format_stroke_style(v),
+        .Border { v } => "${v.width.format_css()} ${format_stroke_style(v.style)} ${v.color.to_css()}",
+        .Transition { v } => "${v.duration.format_css()} cubic-bezier(${fmt_f64(v.x1)}, ${fmt_f64(v.y1)}, ${fmt_f64(v.x2)}, ${fmt_f64(v.y2)}) ${v.delay.format_css()}",
+        .Shadow { layers } => {
+            let parts: Vec<str> = []
+            for l in layers {
+                let inset = if l.inset { "inset " } else { "" }
+                parts.push("$inset${l.offset_x.format_css()} ${l.offset_y.format_css()} ${l.blur.format_css()} ${l.spread.format_css()} ${l.color.to_css()}")
+            }
+            std.text.join(parts, ", ")
+        },
+        .Gradient { stops } => {
+            let parts: Vec<str> = []
+            for s in stops {
+                parts.push("${s.color.to_css()} ${fmt_f64(s.position * 100.0)}%")
+            }
+            "linear-gradient(${std.text.join(parts, ", ")})"
+        },
+        .Typography { v } => "${std.text.show(v.font_weight)} ${v.font_size.format_css()}/${fmt_f64(v.line_height)} ${format_font_family(v.font_family)}",
+    }
+}
+
+fn format_untyped_css_value(val: std.json.Value) -> str {
+    if val.as_str() is .Some(s) {
+        return s
+    }
+    if val is .Object { keys, .. } {
+        if keys.len() == 2 {
+            if val.get_view("value") is .Some(vv) {
+                if val.get_view("unit") is .Some(uv) {
+                    if vv.as_f64() is .Some(num) {
+                        if uv.as_str_view() is .Some(unit) {
+                            if unit.is_empty() && num == 0.0 {
+                                return "0"
+                            }
+                            return "${fmt_f64(num)}$unit"
+                        }
+                    }
+                }
+            }
+        }
+        if val.get_view("colorSpace").is_some() {
+            if parse_color_value(val) is .Ok(c) {
+                return c.to_css()
+            }
+        }
+        if val.get_view("fontFamily") is .Some(ffv) {
+            if val.get_view("fontSize") is .Some(fsv) {
+                if val.get_view("fontWeight") is .Some(fwv) {
+                    if parse_font_family_value(ffv) is .Ok(ff) {
+                        if parse_font_weight_value(fwv) is .Ok(fw) {
+                            let size = format_untyped_css_value(fsv.to_owned())
+                            let fam = format_font_family(ff)
+                            if val.get_view("lineHeight") is .Some(lhv) {
+                                let lh = format_untyped_css_value(lhv.to_owned())
+                                return "${std.text.show(fw)} $size/$lh $fam"
+                            }
+                            return "${std.text.show(fw)} $size $fam"
+                        }
+                    }
+                }
+            }
+        }
+        return val.encode()
+    }
+    if val.as_f64() is .Some(n) {
+        return fmt_f64(n)
+    }
+    val.encode()
+}
+
+pub fn render_css_entries(
+    graph: TokenGraph,
+    resolved: Map<str, ResolvedToken>,
+    target: TargetConfig,
+) -> Vec<(str, str)> {
+    let entries: Map<str, str> = Map.new()
+    let keys = resolved.keys_view()
+    for path in keys {
+        let .Some(tok) = resolved.get_view(path) else { continue }
+        let var_name = to_css_var_for_target(path, target)
+        let css_val: str = compute_css_entry_value(graph, resolved, path, tok, target)
+        entries.insert(move var_name, move css_val)
+    }
+    let var_names = entries.keys_view()
+    let sorted: Vec<str> = []
+    for k in var_names {
+        sorted.push(k.clone())
+    }
+    sorted.sort()
+    let out: Vec<(str, str)> = []
+    for k in sorted {
+        if entries.get_view(k) is .Some(v) {
+            out.push((k.clone(), v.to_owned()))
+        }
+    }
+    out
+}
+
+fn parse_len_to_px(raw: str, rem_base: f64) -> Option<f64> {
+    let base = if rem_base.is_finite() && rem_base > 0.0 { rem_base } else { 16.0 }
+    let s = raw.trim()
+    if s.ends_with("rem") {
+        let num_v: view str = s[0..s.len() - 3]
+        let v = try { std.num.parse_f64(num_v.to_owned().trim())? } catch { std.Malformed { .. } => return .None }
+        if v.is_finite() { return .Some(v * base) }
+    } else if s.ends_with("px") {
+        let num_v: view str = s[0..s.len() - 2]
+        let v = try { std.num.parse_f64(num_v.to_owned().trim())? } catch { std.Malformed { .. } => return .None }
+        if v.is_finite() { return .Some(v) }
+    }
+    .None
+}
+
+fn fmt_f64_4(v: f64) -> str {
+    let rounded = (v * 10000.0).round() / 10000.0
+    if rounded.abs() < 1e-9 { return "0" }
+    fmt_f64(rounded)
+}
+
+/// Formats CSS `clamp(...)` when a token carries `$extensions["org.kento.fluid"]`.
+pub fn format_fluid_clamp(resolved: ResolvedToken, rem_base: f64) -> Option<str> {
+    let .Some(ext) = resolved.extensions.get_view("org.kento.fluid") else { return .None }
+    if !ext.is_object() { return .None }
+    let .Some(min_v) = ext.get_view("min") else { return .None }
+    let .Some(max_v) = ext.get_view("max") else { return .None }
+    let .Some(min_raw) = min_v.as_str() else { return .None }
+    let .Some(max_raw) = max_v.as_str() else { return .None }
+    let min_str = min_raw.trim()
+    let max_str = max_raw.trim()
+    if min_str.is_empty() || max_str.is_empty() { return .None }
+
+    if ext.get_view("preferred") is .Some(pv) {
+        if pv.as_str() is .Some(ps) {
+            let pt = ps.trim()
+            if !pt.is_empty() {
+                return .Some("clamp($min_str, $pt, $max_str)")
+            }
+        }
+    }
+
+    let .Some(min_vp_v) = ext.get_view("minViewport") else { return .None }
+    let .Some(max_vp_v) = ext.get_view("maxViewport") else { return .None }
+    let .Some(min_vp_s) = min_vp_v.as_str() else { return .None }
+    let .Some(max_vp_s) = max_vp_v.as_str() else { return .None }
+    let .Some(min_vp) = parse_len_to_px(min_vp_s, rem_base) else { return .None }
+    let .Some(max_vp) = parse_len_to_px(max_vp_s, rem_base) else { return .None }
+    let .Some(min_px) = parse_len_to_px(min_str, rem_base) else { return .None }
+    let .Some(max_px) = parse_len_to_px(max_str, rem_base) else { return .None }
+
+    let vp_span = max_vp - min_vp
+    if vp_span.abs() < 1e-9 || !vp_span.is_finite() { return .None }
+    let base = if rem_base.is_finite() && rem_base > 0.0 { rem_base } else { 16.0 }
+    let slope_vw = ((max_px - min_px) / vp_span) * 100.0
+    let intercept_rem = (min_px - (slope_vw / 100.0) * min_vp) / base
+    let slope_str = fmt_f64_4(slope_vw)
+    let intercept_abs = fmt_f64_4(intercept_rem.abs())
+    let preferred = if intercept_rem >= 0.0 {
+        "${intercept_abs}rem + ${slope_str}vw"
+    } else {
+        "${slope_str}vw - ${intercept_abs}rem"
+    }
+    .Some("clamp($min_str, $preferred, $max_str)")
+}
+
+/// Returns the canonical CSS Color 4 System Color keyword (case-insensitive).
+pub fn canonical_system_color(raw: str) -> Option<str> {
+    let lower = std.bytes.Bytes.with_capacity(raw.len())
+    let trimmed = raw.trim()
+    for i in 0..trimmed.len() {
+        let b = trimmed.byte(i)
+        if b >= 'A' && b <= 'Z' { lower.push_byte(b + 32) } else { lower.push_byte(b) }
+    }
+    let key = lower.to_str() ?? ""
+    match key {
+        "canvas" => .Some("Canvas"),
+        "canvastext" => .Some("CanvasText"),
+        "linktext" => .Some("LinkText"),
+        "visitedtext" => .Some("VisitedText"),
+        "activetext" => .Some("ActiveText"),
+        "buttonface" => .Some("ButtonFace"),
+        "buttontext" => .Some("ButtonText"),
+        "buttonborder" => .Some("ButtonBorder"),
+        "field" => .Some("Field"),
+        "fieldtext" => .Some("FieldText"),
+        "highlight" => .Some("Highlight"),
+        "highlighttext" => .Some("HighlightText"),
+        "selecteditem" => .Some("SelectedItem"),
+        "selecteditemtext" => .Some("SelectedItemText"),
+        "mark" => .Some("Mark"),
+        "marktext" => .Some("MarkText"),
+        "graytext" => .Some("GrayText"),
+        "accentcolor" => .Some("AccentColor"),
+        "accentcolortext" => .Some("AccentColorText"),
+        _ => .None,
+    }
+}
+
+pub fn forced_color_for_token(resolved: ResolvedToken) -> Option<str> {
+    let .Some(v) = resolved.extensions.get_view("org.kento.forcedColors") else { return .None }
+    let .Some(s) = v.as_str() else { return .None }
+    canonical_system_color(s)
+}
+
+/// Splits a resolved token map into deterministic per-top-level-group subsets for `split_by_group = true`.
+pub fn split_resolved_by_group(resolved: Map<str, ResolvedToken>) -> Vec<(str, Map<str, ResolvedToken>)> {
+    let group_names: Set<str> = Set.new()
+    for path in resolved.keys_view() {
+        let segs = path.split(".")
+        let g = if !segs.is_empty() && !segs[0].is_empty() { segs[0].clone() } else { "tokens" }
+        let _ = group_names.insert(g)
+    }
+    let sorted: Vec<str> = []
+    for g in group_names.items_view() { sorted.push(g.clone()) }
+    sorted.sort()
+    let out: Vec<(str, Map<str, ResolvedToken>)> = []
+    for g in sorted {
+        let sub: Map<str, ResolvedToken> = Map.new()
+        let prefix = "$g."
+        for path in resolved.keys_view() {
+            if path == g || path.starts_with(prefix) {
+                if resolved.get_view(path) is .Some(tok) {
+                    sub.insert(path.clone(), tok.to_owned())
+                }
+            }
+        }
+        if !sub.is_empty() {
+            out.push((g.clone(), sub))
+        }
+    }
+    out
+}
+
+/// Computes the per-group output file path for `split_by_group = true` (e.g. `dist/css/tokens.css` -> `dist/css/color.css`).
+pub fn split_group_output_path(base_output: str, group: str) -> str {
+    let parent = try { std.path.parent(base_output)? } catch { NotFound => "" }
+    let parts = base_output.split("/")
+    let fname = if parts.is_empty() { base_output.clone() } else { parts[parts.len() - 1].clone() }
+    let dot_idx: Option<u64> = .None
+    for i in 0..fname.len() {
+        if fname.byte(i) == '.' { dot_idx = .Some(i) }
+    }
+    let ext = match dot_idx {
+        .Some(di) => {
+            let ev: view str = fname[di..fname.len()]
+            ev.to_owned()
+        },
+        .None => "",
+    }
+    let leaf = "$group$ext"
+    if parent.is_empty() || parent == "." { leaf } else { std.path.join(parent, leaf) }
+}
+
+fn compute_css_entry_value(
+    graph: TokenGraph,
+    resolved: Map<str, ResolvedToken>,
+    path: str,
+    tok: ResolvedToken,
+    target: TargetConfig,
+) -> str {
+    if target.preserve_references {
+        if graph.nodes.get_view(path) is .Some(node) {
+            if node.value is .Alias { target: alias_target } {
+                if resolved.contains(alias_target) {
+                    return "var(${to_css_var_for_target(alias_target, target)})"
+                }
+            }
+        }
+    }
+    if format_fluid_clamp(tok, target.rem_base) is .Some(clamp_expr) {
+        return clamp_expr
+    }
+    if target.gamut_fallbacks {
+        if tok.typed is .Some(.Color { v }) {
+            if v.is_wide_gamut() {
+                return v.format_srgb_fallback()
+            }
+        }
+    }
+    format_css_value(tok)
+}
+
+pub fn render_css(
+    graph: TokenGraph,
+    resolved: Map<str, ResolvedToken>,
+    target: TargetConfig,
+) -> str {
+    let base_selector = match target.base_selector {
+        .Some(s) => s.clone(),
+        .None => ":root",
+    }
+    let out = std.bytes.Bytes.with_capacity(resolved.len() * 64 + 128)
+    out.push_str("/* Generated by Kento — do not edit manually */\n")
+
+    if target.register_properties {
+        write_css_properties(mut out, resolved, target)
+    }
+
+    out.push_str(base_selector)
+    out.push_str(" {\n")
+    let entries = render_css_entries(graph, resolved, target)
+    for pair in entries {
+        out.push_str("  ")
+        out.push_str(pair.0)
+        out.push_str(": ")
+        out.push_str(pair.1)
+        out.push_str(";\n")
+    }
+    out.push_str("}\n")
+
+    if target.gamut_fallbacks {
+        write_wide_gamut_supports(mut out, base_selector, graph, resolved, target)
+    }
+    if target.forced_colors {
+        write_forced_colors_media(mut out, base_selector, resolved, target)
+    }
+
+    let raw = out.to_str() ?? ""
+    wrap_layer(raw, target.layer)
+}
+
+fn write_forced_colors_media(
+    mut out: std.bytes.Bytes,
+    selector: str,
+    resolved: Map<str, ResolvedToken>,
+    target: TargetConfig,
+) {
+    let entries: Vec<(str, str)> = []
+    let keys = resolved.keys_view()
+    let sorted: Vec<str> = []
+    for k in keys { sorted.push(k.clone()) }
+    sorted.sort()
+    for path in sorted {
+        let .Some(tok) = resolved.get_view(path) else { continue }
+        if forced_color_for_token(tok.to_owned()) is .Some(sys_col) {
+            entries.push((to_css_var_for_target(path, target), sys_col))
+        }
+    }
+    if entries.is_empty() { return }
+    out.push_str("\n@media (forced-colors: active) {\n  ")
+    out.push_str(selector)
+    out.push_str(" {\n")
+    for p in entries {
+        out.push_str("    ")
+        out.push_str(p.0)
+        out.push_str(": ")
+        out.push_str(p.1)
+        out.push_str(";\n")
+    }
+    out.push_str("  }\n}\n")
+}
+
+fn write_css_properties(
+    mut out: std.bytes.Bytes,
+    resolved: Map<str, ResolvedToken>,
+    target: TargetConfig,
+) {
+    let emitted = false
+    let keys = resolved.keys_view()
+    for path in keys {
+        let .Some(tok) = resolved.get_view(path) else { continue }
+        let .Some(typed) = tok.typed else { continue }
+        let pair: Option<(str, str)> = match typed {
+            .Color { v } => {
+                let init = if target.gamut_fallbacks && v.is_wide_gamut() {
+                    v.format_srgb_fallback()
+                } else {
+                    v.to_css()
+                }
+                .Some(("<color>", init))
+            },
+            .Dimension { v } => .Some(("<length>", v.format_css())),
+            .Duration { v } => .Some(("<time>", v.format_css())),
+            .Number { v } => .Some(("<number>", fmt_f64(v))),
+            _ => .None,
+        }
+        if pair is .Some(p) {
+            let var_name = to_css_var_for_target(path, target)
+            out.push_str("@property ")
+            out.push_str(var_name)
+            out.push_str(" {\n  syntax: \"")
+            out.push_str(p.0)
+            out.push_str("\";\n  inherits: true;\n  initial-value: ")
+            out.push_str(p.1)
+            out.push_str(";\n}\n")
+            emitted = true
+        }
+    }
+    if emitted {
+        out.push_byte('\n')
+    }
+}
+
+fn write_wide_gamut_supports(
+    mut out: std.bytes.Bytes,
+    selector: str,
+    graph: TokenGraph,
+    resolved: Map<str, ResolvedToken>,
+    target: TargetConfig,
+) {
+    let wide: Vec<(str, str)> = []
+    let keys = resolved.keys_view()
+    for path in keys {
+        let .Some(tok) = resolved.get_view(path) else { continue }
+        if target.preserve_references {
+            if graph.nodes.get_view(path) is .Some(node) {
+                if node.value is .Alias { target: alias_target } {
+                    if resolved.contains(alias_target) {
+                        continue
+                    }
+                }
+            }
+        }
+        if tok.typed is .Some(.Color { v }) {
+            if v.is_wide_gamut() {
+                wide.push((to_css_var_for_target(path, target), v.to_css()))
+            }
+        }
+    }
+    if wide.is_empty() { return }
+    out.push_str("\n@supports (color: oklch(0 0 0)) {\n  ")
+    out.push_str(selector)
+    out.push_str(" {\n")
+    for pair in wide {
+        out.push_str("    ")
+        out.push_str(pair.0)
+        out.push_str(": ")
+        out.push_str(pair.1)
+        out.push_str(";\n")
+    }
+    out.push_str("  }\n}\n")
+}
+
+fn wrap_layer(contents: str, layer: Option<str>) -> str {
+    let .Some(l) = layer else { return contents.clone() }
+    let out = std.bytes.Bytes.with_capacity(contents.len() + 64)
+    out.push_str("@layer ")
+    out.push_str(l)
+    out.push_str(" {\n")
+    let lines = contents.lines()
+    for line in lines {
+        if !line.is_empty() {
+            out.push_str("  ")
+        }
+        out.push_str(line)
+        out.push_byte('\n')
+    }
+    out.push_str("}\n")
+    out.to_str() ?? contents.clone()
+}
+
+/// Renders multi-context CSS (baseline + per-axis context delta blocks) using a shared file cache.
+pub fn render_multi_context_css(
+    resolver_path: str,
+    strict: bool,
+    target: TargetConfig,
+) -> str needs { std.sys.Fs } {
+    let raw = try { std.sys.Fs.read_text(resolver_path)? } catch {
+        std.sys.IoError { .. } => return "",
+        std.Malformed { .. } => return "",
+    }
+    let doc = try { std.json.Value.parse(raw)? } catch { std.json.Bad { .. } => return "" }
+    let base_dir = try { std.path.parent(resolver_path)? } catch { NotFound => "." }
+    let cache: Map<str, std.json.Value> = Map.new()
+
+    let empty_ctx: Map<str, str> = Map.new()
+    let base_run = resolve_document_parsed(doc, base_dir, empty_ctx, strict, mut cache)
+    let base_entries = render_css_entries(base_run.graph, base_run.resolved, target)
+    let base_map: Map<str, str> = Map.new()
+    for p in base_entries {
+        base_map.insert(p.0.clone(), p.1.clone())
+    }
+
+    let base_selector = match target.base_selector {
+        .Some(s) => s.clone(),
+        .None => ":root",
+    }
+    let out = std.bytes.Bytes.with_capacity(base_entries.len() * 80 + 256)
+    out.push_str("/* Generated by Kento — do not edit manually */\n")
+    out.push_str(base_selector)
+    out.push_str(" {\n")
+    for pair in base_entries {
+        out.push_str("  ")
+        out.push_str(pair.0)
+        out.push_str(": ")
+        out.push_str(pair.1)
+        out.push_str(";\n")
+    }
+    out.push_str("}\n")
+
+    let axes = discover_resolver_axes(resolver_path)
+    for axis in axes {
+        for ctx_val in axis.values {
+            if ctx_val == axis.default_value {
+                continue
+            }
+            let ov: Map<str, str> = Map.new()
+            ov.insert(axis.name.clone(), ctx_val.clone())
+            let ctx_run = resolve_document_parsed(doc, base_dir, ov, strict, mut cache)
+            let ctx_entries = render_css_entries(ctx_run.graph, ctx_run.resolved, target)
+
+            let diffs: Vec<(str, str)> = []
+            for p in ctx_entries {
+                let changed = match base_map.get_view(p.0) {
+                    .Some(bv) => bv != p.1,
+                    .None => true,
+                }
+                if changed {
+                    diffs.push((p.0.clone(), p.1.clone()))
+                }
+            }
+            if !diffs.is_empty() {
+                let full_key = "${axis.name}=$ctx_val"
+                let sel = match target.mode_selectors.get_view(full_key) {
+                    .Some(s) => s.to_owned(),
+                    .None => match target.mode_selectors.get_view(ctx_val) {
+                        .Some(s) => s.to_owned(),
+                        .None => "[data-${axis.name}=\"$ctx_val\"]",
+                    },
+                }
+                out.push_byte('\n')
+                out.push_str(sel)
+                out.push_str(" {\n")
+                for pair in diffs {
+                    out.push_str("  ")
+                    out.push_str(pair.0)
+                    out.push_str(": ")
+                    out.push_str(pair.1)
+                    out.push_str(";\n")
+                }
+                out.push_str("}\n")
+            }
+        }
+    }
+
+    let rendered = out.to_str() ?? ""
+    wrap_layer(rendered, target.layer)
+}
+
+/// Renders a TypeScript tokens module.
+pub fn render_typescript(resolved: Map<str, ResolvedToken>, target: TargetConfig) -> str {
+    let out = std.bytes.Bytes.with_capacity(resolved.len() * 64 + 256)
+    out.push_str("// Generated by Kento — do not edit manually\n\nexport const tokens = {\n")
+    let keys = resolved.keys_view()
+    for path in keys {
+        let .Some(tok) = resolved.get_view(path) else { continue }
+        out.push_str("  ")
+        std.json.push_str(mut out, path)
+        out.push_str(": ")
+        std.json.push_str(mut out, format_css_value(tok))
+        out.push_str(",\n")
+    }
+    out.push_str("} as const;\n\nexport type TokenName = keyof typeof tokens;\nexport type TokenMap = Record<TokenName, string>;\n")
+    out.to_str() ?? ""
+}
+
+/// Renders resolved tokens as formatted JSON.
+pub fn render_json(resolved: Map<str, ResolvedToken>) -> str {
+    let out = std.bytes.Bytes.with_capacity(resolved.len() * 96 + 64)
+    out.push_str("{\n")
+    let keys = resolved.keys_view()
+    let total = keys.len()
+    for i in 0..total {
+        let path = keys[i]
+        let .Some(tok) = resolved.get_view(path) else { continue }
+        out.push_str("  ")
+        std.json.push_str(mut out, path)
+        out.push_str(": {\n    \"path\": ")
+        std.json.push_str(mut out, tok.path)
+        out.push_str(",\n    \"value\": ")
+        out.push_str(tok.value.encode())
+        out.push_str("\n  }")
+        if i + 1 < total {
+            out.push_byte(',')
+        }
+        out.push_byte('\n')
+    }
+    out.push_str("}\n")
+    out.to_str() ?? "{}\n"
+}

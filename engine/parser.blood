@@ -1,0 +1,1007 @@
+namespace kento
+
+pub struct ParseOutput {
+    pub graph: TokenGraph,
+    pub diagnostics: Vec<Diagnostic>,
+}
+
+/// Checks if a JSON value is a single DTCG token reference (`"{a.b}"` or `{"$ref": "#/a/b"}`).
+pub fn parse_inline_ref(val: std.json.Value) -> Option<Result<str, str>> {
+    if val.as_str_view() is .Some(s) {
+        if s.len() > 2 && s.starts_with("{") && s.ends_with("}") {
+            let inner: view str = s[1..s.len() - 1]
+            return .Some(validate_token_path(inner.to_owned()))
+        }
+    }
+    if val is .Object { keys, values } {
+        if keys.len() == 1 && values.len() == 1 && keys.get(0) == "$$ref" {
+            if values.get(0).as_str_view() is .Some(ref_str) {
+                if ref_str.starts_with("#/") {
+                    return .Some(token_path_from_json_pointer(ref_str.to_owned()))
+                }
+            }
+        }
+    }
+    .None
+}
+
+/// Parses a `#/.../$value/...` property JSON Pointer into `(token_path, sub_pointer)`.
+pub fn parse_property_ref(val: std.json.Value) -> Option<(str, str)> {
+    if val is .Object { keys, values } {
+        if keys.len() != 1 || values.len() != 1 || keys.get(0) != "$$ref" {
+            return .None
+        }
+        let .Some(ref_str) = values.get(0).as_str_view() else { return .None }
+        if !ref_str.starts_with("#/") {
+            return .None
+        }
+        let needle = "/$$value/"
+        let pos = try { ref_str.find(needle)? } catch { NotFound => return .None }
+        if pos <= 2 {
+            return .None
+        }
+        let tok_ptr: view str = ref_str[0..pos]
+        let prop_start = pos + needle.len() - 1
+        let prop_ptr: view str = ref_str[prop_start..ref_str.len()]
+        if token_path_from_json_pointer(tok_ptr.to_owned()) is .Ok(tp) {
+            return .Some((tp, prop_ptr.to_owned()))
+        }
+    }
+    .None
+}
+
+/// Deep-merges `overlay` into owned `base` in place (O(|overlay| + |touched group keys|), no full-tree clone).
+pub fn deep_merge_json(move base: std.json.Value, overlay: std.json.Value) -> std.json.Value {
+    if base.get_view("$$value").is_some() || overlay.get_view("$$value").is_some() {
+        return overlay.clone()
+    }
+    if !base.is_object() || !overlay.is_object() {
+        return overlay.clone()
+    }
+    let .Object { keys: bkeys, values: bvals } = move base else { return overlay.clone() }
+    let .Object { keys: okeys, values: ovals } = overlay else { return overlay.clone() }
+
+    let bn = if bkeys.len() < bvals.len() { bkeys.len() } else { bvals.len() }
+    let on = if okeys.len() < ovals.len() { okeys.len() } else { ovals.len() }
+
+    if bn <= 24 {
+        for i in 0..on {
+            let k = okeys.get(i)
+            let v = ovals.get(i)
+            let found: Option<u64> = .None
+            let cur_len = bkeys.len()
+            for j in 0..cur_len {
+                if bkeys.get(j) == k {
+                    found = .Some(j)
+                }
+            }
+            match found {
+                .Some(idx) => {
+                    let prev = bvals.get(idx).clone()
+                    let merged = deep_merge_json(move prev, v)
+                    std.buf.set(mut bvals, idx, move merged)
+                },
+                .None => {
+                    std.buf.push(mut bkeys, k.clone())
+                    std.buf.push(mut bvals, v.clone())
+                },
+            }
+        }
+    } else {
+        let index_map: Map<str, u64> = Map.new()
+        for j in 0..bn {
+            index_map.insert(bkeys.get(j).clone(), j)
+        }
+        for i in 0..on {
+            let k = okeys.get(i)
+            let v = ovals.get(i)
+            match index_map.lookup(k) {
+                .Some(idx) => {
+                    let prev = bvals.get(idx).clone()
+                    let merged = deep_merge_json(move prev, v)
+                    std.buf.set(mut bvals, idx, move merged)
+                },
+                .None => {
+                    let idx = bkeys.len()
+                    index_map.insert(k.clone(), idx)
+                    std.buf.push(mut bkeys, k.clone())
+                    std.buf.push(mut bvals, v.clone())
+                },
+            }
+        }
+    }
+
+    .Object { keys: bkeys, values: bvals }
+}
+
+/// Resolves an RFC 6901 JSON Pointer (`#/a/b` or `/a/b` or `""`) within a JSON value.
+pub fn resolve_json_pointer(doc: std.json.Value, pointer: str) -> Option<std.json.Value> {
+    let raw: str = if pointer.starts_with("#") {
+        let v: view str = pointer[1..pointer.len()]
+        v.to_owned()
+    } else {
+        pointer.clone()
+    }
+    if raw.is_empty() {
+        return .Some(doc.clone())
+    }
+    if !raw.starts_with("/") {
+        return .None
+    }
+    let rest_view: view str = raw[1..raw.len()]
+    let rest = rest_view.to_owned()
+    let segs = rest.split("/")
+    let cur = doc.clone()
+    for seg in segs {
+        let key = seg.replace("~1", "/").replace("~0", "~")
+        match cur {
+            .Object { .. } => {
+                let .Some(next) = cur.get_view(key) else { return .None }
+                cur = next.to_owned()
+            },
+            .List { items } => {
+                let idx = try { std.num.parse_u64(key)? } catch {
+                    std.Malformed { .. } => return .None,
+                    std.Overflow { .. } => return .None,
+                }
+                if idx >= items.len() {
+                    return .None
+                }
+                cur = items.get(idx).clone()
+            },
+            _ => return .None,
+        }
+    }
+    .Some(cur)
+}
+
+/// Expands group-level `$extends` references up to a bounded number of passes.
+pub fn expand_extends(root: std.json.Value, source: Option<str>, mut diagnostics: Vec<Diagnostic>) -> std.json.Value {
+    let cur = root.clone()
+    for _step in 0..64 {
+        let changed = false
+        let next = expand_extends_node(cur, cur, source, mut diagnostics, mut changed)
+        cur = next
+        if !changed {
+            break
+        }
+    }
+    cur
+}
+
+fn expand_extends_node(
+    root: std.json.Value,
+    node: std.json.Value,
+    source: Option<str>,
+    mut diagnostics: Vec<Diagnostic>,
+    mut changed: bool,
+) -> std.json.Value {
+    let .Object { keys, values } = node else { return node.clone() }
+    if node.get_view("$$value").is_some() {
+        return node.clone()
+    }
+
+    let n = std.num.min<u64>(keys.len(), values.len())
+    let out_keys: buf<str> = std.buf.new()
+    let out_vals: buf<std.json.Value> = std.buf.new()
+    let ext_target: Option<str> = .None
+
+    for i in 0..n {
+        let k = keys.get(i)
+        let v = values.get(i)
+        if k == "$$extends" {
+            if v.as_str_view() is .Some(s) {
+                ext_target = .Some(s.to_owned())
+            }
+        } else {
+            let child = expand_extends_node(root, v, source, mut diagnostics, mut changed)
+            std.buf.push(mut out_keys, k.clone())
+            std.buf.push(mut out_vals, move child)
+        }
+    }
+
+    let self_obj = std.json.Value.Object { keys: out_keys, values: out_vals }
+    let .Some(target_ref) = ext_target else { return self_obj }
+
+    changed = true
+    let ptr = if target_ref.starts_with("{") && target_ref.ends_with("}") && target_ref.len() > 2 {
+        let inner_v: view str = target_ref[1..target_ref.len() - 1]
+        let inner = inner_v.to_owned()
+        let parts = inner.split(".")
+        let b = std.bytes.Bytes.new()
+        b.push_str("#")
+        for p in parts {
+            b.push_byte('/')
+            b.push_str(p.replace("~", "~0").replace("/", "~1"))
+        }
+        b.to_str() ?? ""
+    } else {
+        target_ref.clone()
+    }
+
+    let .Some(base_val) = resolve_json_pointer(root, ptr) else {
+        diagnostics.push(Diagnostic {
+            severity: .Error,
+            code: "K106",
+            message: "unresolved $$extends target '$target_ref'",
+            source: source.clone(),
+        })
+        return self_obj
+    }
+
+    deep_merge_json(move base_val, self_obj)
+}
+
+/// Parses a single DTCG 2025.10 JSON string into a TokenGraph + diagnostics.
+pub fn parse_str(input: str, source: Option<str>) -> ParseOutput {
+    let graph = TokenGraph.new()
+    let diagnostics: Vec<Diagnostic> = []
+    parse_str_into(input, source, mut graph, mut diagnostics)
+    ParseOutput { graph, diagnostics }
+}
+
+@derive(Copy, Eq)
+enum SpanContainer {
+    Object { expect_key: bool, after_colon: bool },
+    Array,
+}
+
+fn is_ws_byte(b: u8) -> bool {
+    b == ' ' || b == '\t' || b == '\n' || b == '\r'
+}
+
+fn join_key_stack(stack: [str], tail: Option<str>) -> str {
+    let out = std.bytes.Bytes.new()
+    for i in 0..stack.len() {
+        if i > 0 { out.push_byte('.') }
+        out.push_str(stack[i])
+    }
+    if tail is .Some(t) {
+        if !stack.is_empty() { out.push_byte('.') }
+        out.push_str(t)
+    }
+    out.to_str() ?? ""
+}
+
+/// Lightweight, panic-free 1-based JSON key-path span indexer.
+pub fn index_json_key_spans(raw: str) -> Map<str, SourceSpan> {
+    let spans: Map<str, SourceSpan> = Map.new()
+    let containers: Vec<SpanContainer> = []
+    let key_stack: Vec<str> = []
+    let has_pending = false
+    let pending_key = ""
+    let pending_span = SourceSpan { line: 1, col: 1, end_line: 1, end_col: 1 }
+
+    let pos: u64 = 0
+    let n = raw.len()
+    let line: u64 = 1
+    let col: u64 = 1
+
+    while pos < n {
+        let b = raw.byte(pos)
+        if is_ws_byte(b) {
+            if b == '\n' { line += 1; col = 1 } else { col += 1 }
+            pos += 1
+            continue
+        }
+        if b == '{' {
+            if has_pending && containers.len() < 128 {
+                key_stack.push(pending_key.clone())
+                spans.insert(join_key_stack(key_stack.view_of(), .None), pending_span)
+                has_pending = false
+            }
+            pos += 1
+            col += 1
+            if containers.len() < 128 {
+                containers.push(.Object { expect_key: true, after_colon: false })
+            }
+            continue
+        }
+        if b == '}' {
+            pos += 1
+            col += 1
+            has_pending = false
+            if !containers.is_empty() {
+                let top: Option<SpanContainer> = try { Option<SpanContainer>.Some(containers.pop()?) } catch { NotFound => .None }
+                if top is .Some(.Object { .. }) && !containers.is_empty() {
+                    let parent_idx = containers.len() - 1
+                    if containers[parent_idx] is .Object { after_colon: true, .. } {
+                        let _ = try { key_stack.pop()? } catch { NotFound => "" }
+                        containers[parent_idx] = .Object { expect_key: false, after_colon: false }
+                    }
+                }
+            }
+            continue
+        }
+        if b == '[' {
+            if has_pending && containers.len() < 128 {
+                key_stack.push(pending_key.clone())
+                spans.insert(join_key_stack(key_stack.view_of(), .None), pending_span)
+                has_pending = false
+            }
+            pos += 1
+            col += 1
+            if containers.len() < 128 {
+                containers.push(.Array)
+            }
+            continue
+        }
+        if b == ']' {
+            pos += 1
+            col += 1
+            has_pending = false
+            if !containers.is_empty() {
+                let top: Option<SpanContainer> = try { Option<SpanContainer>.Some(containers.pop()?) } catch { NotFound => .None }
+                if top is .Some(.Array) && !containers.is_empty() {
+                    let parent_idx = containers.len() - 1
+                    if containers[parent_idx] is .Object { after_colon: true, .. } {
+                        let _ = try { key_stack.pop()? } catch { NotFound => "" }
+                        containers[parent_idx] = .Object { expect_key: false, after_colon: false }
+                    }
+                }
+            }
+            continue
+        }
+        if b == ':' {
+            pos += 1
+            col += 1
+            if !containers.is_empty() {
+                let idx = containers.len() - 1
+                if containers[idx] is .Object { .. } {
+                    containers[idx] = .Object { expect_key: false, after_colon: true }
+                }
+            }
+            continue
+        }
+        if b == ',' {
+            pos += 1
+            col += 1
+            has_pending = false
+            if !containers.is_empty() {
+                let idx = containers.len() - 1
+                if containers[idx] is .Object { .. } {
+                    containers[idx] = .Object { expect_key: true, after_colon: false }
+                }
+            }
+            continue
+        }
+        if b == '"' {
+            let start_line = line
+            let start_col = col
+            pos += 1
+            col += 1
+            let sbuf = std.bytes.Bytes.new()
+            let closed = false
+            while pos < n {
+                let ch = raw.byte(pos)
+                if ch == '\\' && pos + 1 < n {
+                    pos += 1
+                    col += 1
+                    let esc = raw.byte(pos)
+                    match esc {
+                        'n' => sbuf.push_byte('\n'),
+                        't' => sbuf.push_byte('\t'),
+                        'r' => sbuf.push_byte('\r'),
+                        '"' => sbuf.push_byte('"'),
+                        '\\' => sbuf.push_byte('\\'),
+                        '/' => sbuf.push_byte('/'),
+                        _ => sbuf.push_byte(esc),
+                    }
+                    pos += 1
+                    col += 1
+                } else if ch == '"' {
+                    pos += 1
+                    col += 1
+                    closed = true
+                    break
+                } else {
+                    sbuf.push_byte(ch)
+                    if ch == '\n' { line += 1; col = 1 } else { col += 1 }
+                    pos += 1
+                }
+            }
+            if !closed { break }
+            let sp = SourceSpan { line: start_line, col: start_col, end_line: line, end_col: col }
+            let decoded = sbuf.to_str() ?? ""
+            if !containers.is_empty() {
+                let idx = containers.len() - 1
+                if containers[idx] is .Object { expect_key, after_colon } {
+                    if expect_key {
+                        pending_key = decoded
+                        pending_span = sp
+                        has_pending = true
+                        containers[idx] = .Object { expect_key: false, after_colon: false }
+                    } else if after_colon {
+                        if has_pending {
+                            let full = join_key_stack(key_stack.view_of(), .Some(pending_key.clone()))
+                            spans.insert(full, pending_span)
+                            has_pending = false
+                        }
+                        containers[idx] = .Object { expect_key: false, after_colon: false }
+                    }
+                }
+            }
+            continue
+        }
+        // Primitive token (number, true, false, null)
+        while pos < n {
+            let ch = raw.byte(pos)
+            if is_ws_byte(ch) || ch == ',' || ch == '}' || ch == ']' { break }
+            pos += 1
+            col += 1
+        }
+        if !containers.is_empty() {
+            let idx = containers.len() - 1
+            if containers[idx] is .Object { after_colon: true, .. } {
+                if has_pending {
+                    let full = join_key_stack(key_stack.view_of(), .Some(pending_key.clone()))
+                    spans.insert(full, pending_span)
+                    has_pending = false
+                }
+                containers[idx] = .Object { expect_key: false, after_colon: false }
+            }
+        }
+    }
+    spans
+}
+
+pub fn parse_str_into(
+    input: str,
+    source: Option<str>,
+    mut graph: TokenGraph,
+    mut diagnostics: Vec<Diagnostic>,
+) {
+    let root = try { std.json.Value.parse(input)? } catch {
+        std.json.Bad { .. } => {
+            diagnostics.push(Diagnostic {
+                severity: .Error,
+                code: "K001",
+                message: "invalid JSON document",
+                source: source.clone(),
+            })
+            return
+        },
+    }
+    let spans = index_json_key_spans(input)
+    parse_value_with_spans(root, source, spans, mut graph, mut diagnostics)
+}
+
+pub fn parse_value_into(
+    root: std.json.Value,
+    source: Option<str>,
+    mut graph: TokenGraph,
+    mut diagnostics: Vec<Diagnostic>,
+) {
+    let empty_spans: Map<str, SourceSpan> = Map.new()
+    parse_value_with_spans(root, source, empty_spans, mut graph, mut diagnostics)
+}
+
+pub fn parse_value_with_spans(
+    root: std.json.Value,
+    source: Option<str>,
+    spans: Map<str, SourceSpan>,
+    mut graph: TokenGraph,
+    mut diagnostics: Vec<Diagnostic>,
+) {
+    if !root.is_object() {
+        diagnostics.push(Diagnostic {
+            severity: .Error,
+            code: "K001",
+            message: "DTCG token document root must be a JSON object",
+            source: source.clone(),
+        })
+        return
+    }
+    let expanded = if has_extends(root) {
+        expand_extends(root, source, mut diagnostics)
+    } else {
+        root.clone()
+    }
+    walk_group(expanded, .None, .None, .None, source, spans, mut graph, mut diagnostics)
+}
+
+fn has_extends(v: std.json.Value) -> bool {
+    let .Object { keys, values } = v else { return false }
+    let n = std.num.min<u64>(keys.len(), values.len())
+    for i in 0..n {
+        if keys.get(i) == "$$extends" {
+            return true
+        }
+        if has_extends(values.get(i)) {
+            return true
+        }
+    }
+    false
+}
+
+fn parse_type_field(
+    obj: std.json.Value,
+    path_hint: Option<str>,
+    source: Option<str>,
+    mut diagnostics: Vec<Diagnostic>,
+) -> (Option<TokenType>, Option<str>) {
+    let .Some(tv) = obj.get_view("$$type") else { return (.None, .None) }
+    let .Some(ts) = tv.as_str_view() else {
+        diagnostics.push(Diagnostic {
+            severity: .Error,
+            code: "K201",
+            message: "$$type must be a string",
+            token_path: path_hint.clone(),
+            source: source.clone(),
+        })
+        return (.None, .None)
+    }
+    if TokenType.from_dtcg_str(ts.to_owned()) is .Some(tt) {
+        return (.Some(tt), .None)
+    }
+    diagnostics.push(Diagnostic {
+        severity: .Error,
+        code: "K201",
+        message: "unknown DTCG $$type '$ts'",
+        token_path: path_hint.clone(),
+        source: source.clone(),
+    })
+    (.None, .Some(ts.to_owned()))
+}
+
+fn parse_deprecated_field(obj: std.json.Value) -> Option<str> {
+    let .Some(dv) = obj.get_view("$$deprecated") else { return .None }
+    if dv.as_bool() is .Some(b) {
+        if b { return .Some("true") } else { return .None }
+    }
+    if dv.as_str() is .Some(s) {
+        return .Some(s)
+    }
+    .None
+}
+
+fn parse_extensions_field(obj: std.json.Value) -> Map<str, std.json.Value> {
+    let out: Map<str, std.json.Value> = Map.new()
+    let .Some(ev) = obj.get_view("$$extensions") else { return out }
+    if ev is .Object { keys, values } {
+        let n = std.num.min<u64>(keys.len(), values.len())
+        for i in 0..n {
+            out.insert(keys.get(i).clone(), values.get(i).clone())
+        }
+    }
+    out
+}
+
+fn walk_group(
+    obj: std.json.Value,
+    prefix: Option<str>,
+    inherited_type: Option<TokenType>,
+    inherited_custom: Option<str>,
+    source: Option<str>,
+    spans: Map<str, SourceSpan>,
+    mut graph: TokenGraph,
+    mut diagnostics: Vec<Diagnostic>,
+) {
+    let .Object { keys, values } = obj else { return }
+    let ty_pair = parse_type_field(obj, prefix, source, mut diagnostics)
+    let group_type: Option<TokenType> = match ty_pair.0 {
+        .Some(t) => .Some(t),
+        .None => inherited_type,
+    }
+    let group_custom: Option<str> = match ty_pair.0 {
+        .Some(_) => .None,
+        .None => match ty_pair.1 {
+            .Some(c) => .Some(c),
+            .None => inherited_custom.clone(),
+        },
+    }
+
+    if obj.get_view("$$root") is .Some(root_tok) {
+        let root_path = match prefix {
+            .Some(p) => "$p.$$root",
+            .None => "$$root",
+        }
+        if root_tok.is_object() && root_tok.get_view("$$value").is_some() {
+            parse_token(root_tok, root_path, group_type, group_custom, source, spans, mut graph, mut diagnostics)
+        }
+    }
+
+    let n = std.num.min<u64>(keys.len(), values.len())
+    for i in 0..n {
+        let key = keys.get(i)
+        if key.starts_with("$$") {
+            continue
+        }
+        let raw_path = match prefix {
+            .Some(p) => "$p.$key",
+            .None => key.clone(),
+        }
+        let path = match validate_token_path(raw_path) {
+            .Ok(p) => p,
+            .Err(msg) => {
+                diagnostics.push(Diagnostic {
+                    severity: .Error,
+                    code: "K101",
+                    message: msg,
+                    source: source.clone(),
+                })
+                continue
+            },
+        }
+        let child = values.get(i)
+        if !child.is_object() {
+            let sp = spans.lookup(path)
+            diagnostics.push(Diagnostic {
+                severity: .Error,
+                code: "K001",
+                message: "expected token or group object at '$path'",
+                token_path: .Some(path),
+                source: source.clone(),
+                span: sp,
+            })
+            continue
+        }
+        if child.get_view("$$value").is_some() {
+            parse_token(child, path, group_type, group_custom, source, spans, mut graph, mut diagnostics)
+        } else {
+            walk_group(child, .Some(path), group_type, group_custom, source, spans, mut graph, mut diagnostics)
+        }
+    }
+}
+
+fn parse_token(
+    obj: std.json.Value,
+    path: str,
+    inherited_type: Option<TokenType>,
+    inherited_custom: Option<str>,
+    source: Option<str>,
+    spans: Map<str, SourceSpan>,
+    mut graph: TokenGraph,
+    mut diagnostics: Vec<Diagnostic>,
+) {
+    let tok_span = spans.lookup(path)
+    let ty_pair = parse_type_field(obj, .Some(path.clone()), source, mut diagnostics)
+    let token_type: Option<TokenType> = match ty_pair.0 {
+        .Some(t) => .Some(t),
+        .None => inherited_type,
+    }
+    let custom_type: Option<str> = match ty_pair.0 {
+        .Some(_) => .None,
+        .None => match ty_pair.1 {
+            .Some(c) => .Some(c),
+            .None => inherited_custom.clone(),
+        },
+    }
+    let .Some(val_view) = obj.get_view("$$value") else { return }
+    let value = match parse_inline_ref(val_view) {
+        .Some(.Ok(target)) => TokenValue.Alias { target },
+        .Some(.Err(msg)) => {
+            diagnostics.push(Diagnostic {
+                severity: .Error,
+                code: "K101",
+                message: msg,
+                token_path: .Some(path.clone()),
+                source: source.clone(),
+                span: tok_span,
+            })
+            TokenValue.Raw { value: val_view.to_owned() }
+        },
+        .None => TokenValue.Raw { value: val_view.to_owned() },
+    }
+    let description: Option<str> = match obj.get_view("$$description") {
+        .Some(v) => v.as_str(),
+        .None => .None,
+    }
+    let deprecated = parse_deprecated_field(obj)
+    let extensions = parse_extensions_field(obj)
+    let node = TokenNode {
+        path: path.clone(),
+        token_type,
+        custom_type,
+        value,
+        description,
+        deprecated,
+        source: source.clone(),
+        extensions,
+        span: tok_span,
+    }
+    graph.insert(path, move node)
+}
+
+/// Validates a resolved JSON value against its DTCG 2025.10 TokenType.
+pub fn validate_typed_value(ty: TokenType, val: std.json.Value) -> Result<TypedValue, str> {
+    match ty {
+        .Color => match parse_color_value(val) {
+            .Ok(c) => .Ok(.Color { v: c }),
+            .Err(e) => .Err(e),
+        },
+        .Dimension => match parse_dimension_value(val) {
+            .Ok(d) => .Ok(.Dimension { v: d }),
+            .Err(e) => .Err(e),
+        },
+        .FontFamily => match parse_font_family_value(val) {
+            .Ok(f) => .Ok(.FontFamily { v: f }),
+            .Err(e) => .Err(e),
+        },
+        .FontWeight => match parse_font_weight_value(val) {
+            .Ok(w) => .Ok(.FontWeight { v: w }),
+            .Err(e) => .Err(e),
+        },
+        .Duration => match parse_duration_value(val) {
+            .Ok(d) => .Ok(.Duration { v: d }),
+            .Err(e) => .Err(e),
+        },
+        .CubicBezier => match parse_cubic_bezier_value(val) {
+            .Ok(cb) => .Ok(.CubicBezier { x1: cb.0, y1: cb.1, x2: cb.2, y2: cb.3 }),
+            .Err(e) => .Err(e),
+        },
+        .Number => match val.as_f64() {
+            .Some(n) if n.is_finite() => .Ok(.Number { v: n }),
+            _ => .Err("invalid number token (expected finite JSON number)"),
+        },
+        .StrokeStyle => match parse_stroke_style_value(val) {
+            .Ok(s) => .Ok(.StrokeStyle { v: s }),
+            .Err(e) => .Err(e),
+        },
+        .Border => match parse_border_value(val) {
+            .Ok(b) => .Ok(.Border { v: b }),
+            .Err(e) => .Err(e),
+        },
+        .Transition => match parse_transition_value(val) {
+            .Ok(t) => .Ok(.Transition { v: t }),
+            .Err(e) => .Err(e),
+        },
+        .Shadow => match parse_shadow_value(val) {
+            .Ok(s) => .Ok(.Shadow { layers: s }),
+            .Err(e) => .Err(e),
+        },
+        .Gradient => match parse_gradient_value(val) {
+            .Ok(g) => .Ok(.Gradient { stops: g }),
+            .Err(e) => .Err(e),
+        },
+        .Typography => match parse_typography_value(val) {
+            .Ok(t) => .Ok(.Typography { v: t }),
+            .Err(e) => .Err(e),
+        },
+    }
+}
+
+pub fn parse_color_value(val: std.json.Value) -> Result<ColorValue, str> {
+    if !val.is_object() {
+        return .Err("invalid DTCG color object")
+    }
+    let .Some(cs_val) = val.get_view("colorSpace") else { return .Err("missing colorSpace") }
+    let .Some(cs_str) = cs_val.as_str_view() else { return .Err("colorSpace must be a string") }
+    let .Some(space) = ColorSpace.from_str(cs_str.to_owned()) else {
+        return .Err("unknown colorSpace '$cs_str'")
+    }
+    let .Some(comp_val) = val.get_view("components") else { return .Err("missing components") }
+    let .List { items } = comp_val else { return .Err("components must be an array") }
+    if items.len() != 3 {
+        return .Err("components must have length 3")
+    }
+    let c0 = parse_color_component(items.get(0))?
+    let c1 = parse_color_component(items.get(1))?
+    let c2 = parse_color_component(items.get(2))?
+    let alpha = match val.get_view("alpha") {
+        .Some(av) => match av.as_f64() {
+            .Some(a) => a,
+            .None => return .Err("color alpha must be a number"),
+        },
+        .None => 1.0,
+    }
+    let hex: Option<str> = match val.get_view("hex") {
+        .Some(hv) => match hv.as_str() {
+            .Some(h) => .Some(h),
+            .None => return .Err("color hex must be a string"),
+        },
+        .None => .None,
+    }
+    let color = ColorValue { color_space: space, c0, c1, c2, alpha, hex }
+    try { color.validate()? } catch { ColorError { message } => return .Err(message) }
+    .Ok(color)
+}
+
+fn parse_color_component(v: std.json.Value) -> Result<ColorComponent, str> {
+    if v.as_f64() is .Some(n) {
+        return .Ok(.Number { v: n })
+    }
+    if v.as_str_view() is .Some(s) {
+        if s == "none" {
+            return .Ok(.None)
+        }
+    }
+    .Err("color component must be a number or 'none'")
+}
+
+fn parse_dimension_value(val: std.json.Value) -> Result<DimensionValue, str> {
+    if !val.is_object() { return .Err("invalid dimension object") }
+    let .Some(vv) = val.get_view("value") else { return .Err("dimension missing value") }
+    let .Some(num) = vv.as_f64() else { return .Err("dimension value must be a number") }
+    if !num.is_finite() { return .Err("dimension value must be finite") }
+    let .Some(uv) = val.get_view("unit") else { return .Err("dimension missing unit") }
+    let .Some(us) = uv.as_str_view() else { return .Err("dimension unit must be a string") }
+    let unit = match us {
+        "px" => DimensionUnit.Px,
+        "rem" => DimensionUnit.Rem,
+        _ => return .Err("invalid dimension unit '$us'"),
+    }
+    .Ok(DimensionValue { value: num, unit })
+}
+
+fn parse_duration_value(val: std.json.Value) -> Result<DurationValue, str> {
+    if !val.is_object() { return .Err("invalid duration object") }
+    let .Some(vv) = val.get_view("value") else { return .Err("duration missing value") }
+    let .Some(num) = vv.as_f64() else { return .Err("duration value must be a number") }
+    if !num.is_finite() || num < 0.0 { return .Err("duration value must be non-negative") }
+    let .Some(uv) = val.get_view("unit") else { return .Err("duration missing unit") }
+    let .Some(us) = uv.as_str_view() else { return .Err("duration unit must be a string") }
+    let unit = match us {
+        "ms" => DurationUnit.Ms,
+        "s" => DurationUnit.S,
+        _ => return .Err("invalid duration unit '$us'"),
+    }
+    .Ok(DurationValue { value: num, unit })
+}
+
+pub fn parse_font_family_value(val: std.json.Value) -> Result<FontFamilyValue, str> {
+    if val.as_str() is .Some(s) {
+        if s.trim().is_empty() { return .Err("fontFamily string cannot be empty") }
+        return .Ok(.Single { name: s })
+    }
+    if val is .List { items } {
+        if items.len() == 0 { return .Err("fontFamily array cannot be empty") }
+        let names: Vec<str> = []
+        for i in 0..items.len() {
+            let .Some(s) = items.get(i).as_str() else { return .Err("fontFamily array entries must be strings") }
+            if s.trim().is_empty() { return .Err("fontFamily entry cannot be empty") }
+            names.push(move s)
+        }
+        return .Ok(.Stack { names })
+    }
+    .Err("invalid fontFamily (expected string or string[])")
+}
+
+pub fn parse_font_weight_value(val: std.json.Value) -> Result<u16, str> {
+    if val.as_u64() is .Some(n) {
+        if n < 1 || n > 1000 { return .Err("numeric fontWeight must be in 1..=1000") }
+        return .Ok(n.to_u16())
+    }
+    if val.as_str_view() is .Some(s) {
+        if font_weight_keyword_to_u16(s.to_owned()) is .Some(n) {
+            return .Ok(n)
+        }
+    }
+    .Err("invalid fontWeight (expected 1..=1000 or named keyword)")
+}
+
+fn parse_cubic_bezier_value(val: std.json.Value) -> Result<(f64, f64, f64, f64), str> {
+    let .List { items } = val else { return .Err("cubicBezier must be an array of 4 numbers") }
+    if items.len() != 4 { return .Err("cubicBezier must have 4 elements") }
+    let .Some(x1) = items.get(0).as_f64() else { return .Err("cubicBezier[0] must be a number") }
+    let .Some(y1) = items.get(1).as_f64() else { return .Err("cubicBezier[1] must be a number") }
+    let .Some(x2) = items.get(2).as_f64() else { return .Err("cubicBezier[2] must be a number") }
+    let .Some(y2) = items.get(3).as_f64() else { return .Err("cubicBezier[3] must be a number") }
+    if !x1.is_finite() || !y1.is_finite() || !x2.is_finite() || !y2.is_finite() {
+        return .Err("cubicBezier coordinates must be finite")
+    }
+    if x1 < 0.0 || x1 > 1.0 || x2 < 0.0 || x2 > 1.0 {
+        return .Err("cubicBezier P1x and P2x must be in 0..=1")
+    }
+    .Ok((x1, y1, x2, y2))
+}
+
+fn parse_stroke_style_value(val: std.json.Value) -> Result<StrokeStyleValue, str> {
+    if val.as_str_view() is .Some(s) {
+        if StrokeStyleKeyword.from_str(s.to_owned()) is .Some(k) {
+            return .Ok(.Keyword { kind: k })
+        }
+        return .Err("unknown strokeStyle keyword '$s'")
+    }
+    if val.is_object() {
+        let .Some(da) = val.get_view("dashArray") else { return .Err("strokeStyle missing dashArray") }
+        let .List { items } = da else { return .Err("strokeStyle dashArray must be array") }
+        if items.len() == 0 { return .Err("strokeStyle dashArray cannot be empty") }
+        let dims: Vec<DimensionValue> = []
+        for i in 0..items.len() {
+            let d = parse_dimension_value(items.get(i))?
+            if d.value < 0.0 { return .Err("dashArray dimension must be non-negative") }
+            dims.push(d)
+        }
+        let .Some(lc_v) = val.get_view("lineCap") else { return .Err("strokeStyle missing lineCap") }
+        let .Some(lc) = lc_v.as_str() else { return .Err("strokeStyle lineCap must be string") }
+        return .Ok(.Object { dash_array: dims, line_cap: lc })
+    }
+    .Err("invalid strokeStyle")
+}
+
+fn parse_border_value(val: std.json.Value) -> Result<BorderValue, str> {
+    if !val.is_object() { return .Err("invalid border object") }
+    let .Some(cv) = val.get_view("color") else { return .Err("border missing color") }
+    let .Some(wv) = val.get_view("width") else { return .Err("border missing width") }
+    let .Some(sv) = val.get_view("style") else { return .Err("border missing style") }
+    let color = parse_color_value(cv)?
+    let width = parse_dimension_value(wv)?
+    let style = parse_stroke_style_value(sv)?
+    .Ok(BorderValue { color, width, style })
+}
+
+fn parse_transition_value(val: std.json.Value) -> Result<TransitionValue, str> {
+    if !val.is_object() { return .Err("invalid transition object") }
+    let .Some(dv) = val.get_view("duration") else { return .Err("transition missing duration") }
+    let .Some(tfv) = val.get_view("timingFunction") else { return .Err("transition missing timingFunction") }
+    let duration = parse_duration_value(dv)?
+    let delay = match val.get_view("delay") {
+        .Some(v) => parse_duration_value(v)?,
+        .None => DurationValue { value: 0.0, unit: .Ms },
+    }
+    let cb = parse_cubic_bezier_value(tfv)?
+    .Ok(TransitionValue { duration, delay, x1: cb.0, y1: cb.1, x2: cb.2, y2: cb.3 })
+}
+
+fn parse_shadow_layer(val: std.json.Value) -> Result<ShadowLayer, str> {
+    if !val.is_object() { return .Err("invalid shadow layer") }
+    let .Some(cv) = val.get_view("color") else { return .Err("shadow missing color") }
+    let .Some(oxv) = val.get_view("offsetX") else { return .Err("shadow missing offsetX") }
+    let .Some(oyv) = val.get_view("offsetY") else { return .Err("shadow missing offsetY") }
+    let .Some(bv) = val.get_view("blur") else { return .Err("shadow missing blur") }
+    let color = parse_color_value(cv)?
+    let offset_x = parse_dimension_value(oxv)?
+    let offset_y = parse_dimension_value(oyv)?
+    let blur = parse_dimension_value(bv)?
+    if blur.value < 0.0 { return .Err("shadow blur must be non-negative") }
+    let spread = match val.get_view("spread") {
+        .Some(sv) => parse_dimension_value(sv)?,
+        .None => DimensionValue { value: 0.0, unit: .Px },
+    }
+    let inset = match val.get_view("inset") {
+        .Some(iv) => iv.as_bool() ?? false,
+        .None => false,
+    }
+    .Ok(ShadowLayer { color, offset_x, offset_y, blur, spread, inset })
+}
+
+fn parse_shadow_value(val: std.json.Value) -> Result<Vec<ShadowLayer>, str> {
+    if val is .List { items } {
+        if items.len() == 0 { return .Err("shadow array cannot be empty") }
+        let out: Vec<ShadowLayer> = []
+        for i in 0..items.len() {
+            let layer = parse_shadow_layer(items.get(i))?
+            out.push(move layer)
+        }
+        return .Ok(out)
+    }
+    let layer = parse_shadow_layer(val)?
+    let out: Vec<ShadowLayer> = []
+    out.push(move layer)
+    .Ok(out)
+}
+
+fn parse_gradient_value(val: std.json.Value) -> Result<Vec<GradientStop>, str> {
+    let .List { items } = val else { return .Err("gradient must be an array") }
+    if items.len() == 0 { return .Err("gradient cannot be empty") }
+    let out: Vec<GradientStop> = []
+    for i in 0..items.len() {
+        let item = items.get(i)
+        let .Some(cv) = item.get_view("color") else { return .Err("gradient stop missing color") }
+        let .Some(pv) = item.get_view("position") else { return .Err("gradient stop missing position") }
+        let color = parse_color_value(cv)?
+        let .Some(pos) = pv.as_f64() else { return .Err("gradient position must be number") }
+        if !pos.is_finite() || pos < 0.0 || pos > 1.0 { return .Err("gradient position must be in 0..=1") }
+        out.push(GradientStop { color, position: pos })
+    }
+    .Ok(out)
+}
+
+fn parse_typography_value(val: std.json.Value) -> Result<TypographyValue, str> {
+    if !val.is_object() { return .Err("invalid typography object") }
+    let .Some(ffv) = val.get_view("fontFamily") else { return .Err("typography missing fontFamily") }
+    let .Some(fsv) = val.get_view("fontSize") else { return .Err("typography missing fontSize") }
+    let .Some(fwv) = val.get_view("fontWeight") else { return .Err("typography missing fontWeight") }
+    let .Some(lhv) = val.get_view("lineHeight") else { return .Err("typography missing lineHeight") }
+    let font_family = parse_font_family_value(ffv)?
+    let font_size = parse_dimension_value(fsv)?
+    let font_weight = parse_font_weight_value(fwv)?
+    let letter_spacing = match val.get_view("letterSpacing") {
+        .Some(lsv) => parse_dimension_value(lsv)?,
+        .None => DimensionValue { value: 0.0, unit: .Px },
+    }
+    let .Some(line_height) = lhv.as_f64() else { return .Err("typography lineHeight must be number") }
+    if !line_height.is_finite() || line_height < 0.0 { return .Err("typography lineHeight must be non-negative") }
+    .Ok(TypographyValue { font_family, font_size, font_weight, letter_spacing, line_height })
+}

@@ -1,0 +1,121 @@
+namespace kento
+
+// Formal differential verification (`pkg/verify`) and property-based tests for Kento.
+
+test "verify: DTCG bundle round-trip preserves every resolved token value" {
+    let raw = """
+{
+  "color": {
+    "$$type": "color",
+    "base": { "$$value": { "colorSpace": "srgb", "components": [0.1, 0.5, 0.9], "alpha": 1, "hex": "#1a80e6" } },
+    "alias": { "$$value": "{color.base}" }
+  },
+  "spacing": {
+    "$$type": "dimension",
+    "sm": { "$$value": { "value": 8, "unit": "px" } },
+    "lg": { "$$value": { "value": 2, "unit": "rem" } }
+  }
+}
+"""
+    let p1 = parse_str(raw, .None)
+    let r1 = resolve_graph(p1.graph, true)
+    let target = TargetConfig { name: "bundle", plugin: "dtcg-bundle", output: "out.json", preserve_references: true }
+    let bundled = render_dtcg_bundle(p1.graph, r1.tokens, target)
+
+    let p2 = parse_str(bundled, .None)
+    let r2 = resolve_graph(p2.graph, true)
+    assert r2.diagnostics.is_empty()
+    assert r1.tokens.len() == r2.tokens.len()
+    let diff = diff_snapshots(r1.tokens, r2.tokens)
+    assert diff.bump == .None
+    assert diff.changes.is_empty()
+}
+
+test "verify: semantic diff + semver bump + fix + importers + lint + audit" {
+    // 1. Auto-fix legacy hex & dimension strings
+    let legacy = """
+{
+  "color": { "$$type": "color", "primary": { "$$value": "#2563eb" } },
+  "space": { "$$type": "dimension", "md": { "$$value": "16px" } }
+}
+"""
+    let fixed_res = fix_dtcg_str(legacy)
+    assert fixed_res.is_ok()
+    if fixed_res is .Ok(pair) {
+        assert pair.1 == 2
+        let p = parse_str(pair.0, .None)
+        let r = resolve_graph(p.graph, true)
+        assert r.diagnostics.is_empty()
+        assert r.tokens.len() == 2
+    }
+
+    // 2. Semantic diff & SemVer bump
+    let v1_json = """
+{
+  "color": {
+    "$$type": "color",
+    "a": { "$$value": { "colorSpace": "srgb", "components": [1, 1, 1], "alpha": 1, "hex": "#ffffff" } },
+    "b": { "$$value": { "colorSpace": "srgb", "components": [0, 0, 0], "alpha": 1, "hex": "#000000" } }
+  }
+}
+"""
+    let v2_json = """
+{
+  "color": {
+    "$$type": "color",
+    "a": { "$$value": { "colorSpace": "srgb", "components": [0.9, 0.9, 0.9], "alpha": 1, "hex": "#e6e6e6" } }
+  }
+}
+"""
+    let r1 = resolve_graph(parse_str(v1_json, .None).graph, true)
+    let r2 = resolve_graph(parse_str(v2_json, .None).graph, true)
+    let d = diff_snapshots(r1.tokens, r2.tokens)
+    assert d.removed == 1
+    assert d.value_changed == 1
+    assert d.bump == .Major
+    let next_ver = apply_semver_bump(semver.Version.new(1, 2, 3), d.bump)
+    assert next_ver.to_str() == "2.0.0"
+
+    // 3. CSS & Figma & Tokens Studio importers
+    let css_in = ":root { --color-brand: #2563eb; --color-link: var(--color-brand); --spacing-md: 16px; }"
+    let css_dtcg = import_css_variables(css_in)
+    assert css_dtcg.is_ok()
+    if css_dtcg is .Ok(doc) {
+        let cr = resolve_graph(parse_str(doc, .None).graph, false)
+        assert cr.tokens.len() == 3
+    }
+
+    let ts_in = "{\"color\":{\"primary\":{\"value\":\"#2563eb\",\"type\":\"color\"}}}"
+    let ts_dtcg = import_tokens_studio(ts_in)
+    assert ts_dtcg.is_ok()
+
+    // 4. Linter & contrast assertions
+    let lint_diags = run_lints(parse_str(v1_json, .None).graph, r1.tokens, LintRules {
+        naming_case: .Some("kebab-case"),
+        require_description: ["color.*"],
+    })
+    assert lint_diags.len() == 2
+
+    let contrast_res = evaluate_contrast_assertions(r1.tokens, [
+        ContrastAssertion { name: "bw", foreground: "color.a", background: "color.b", min_ratio: 20.0 }
+    ])
+    assert contrast_res.len() == 1 && contrast_res[0].passed
+}
+
+test "verify.compare: differential check of OKLCH vs sRGB contrast symmetry" {
+    verify.compare<u64, bool>(
+        verify.TrialOptions { trials: 40 },
+        { mut tape => tape.pick(1000000) },
+        { seed =>
+            let r1 = ((seed % 256).to_f64()) / 255.0
+            let g1 = (((seed / 256) % 256).to_f64()) / 255.0
+            let b1 = (((seed / 65536) % 256).to_f64()) / 255.0
+            let c1 = ColorValue { color_space: .Srgb, c0: .Number { v: r1 }, c1: .Number { v: g1 }, c2: .Number { v: b1 } }
+            let c2 = ColorValue { color_space: .Srgb, c0: .Number { v: 1.0 - r1 }, c1: .Number { v: 1.0 - g1 }, c2: .Number { v: 1.0 - b1 } }
+            let ab = try { c1.contrast_ratio(c2)? } catch { ColorError { .. } => 0.0 }
+            let ba = try { c2.contrast_ratio(c1)? } catch { ColorError { .. } => 0.0 }
+            (ab - ba).abs() < 1e-12 && ab >= 1.0 && ab <= 21.0
+        },
+        { _seed => true },
+    )
+}

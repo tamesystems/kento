@@ -1,7 +1,16 @@
-# Rust / Cargo
-/target
-examples/plugins/*/target
-**/*.rs.bk
+# Blood toolchain cache & native binaries
+.blood/
+/kento
+/kento-blood
+/kento-studio
+/kento_wasm.wasm
+*.exe
+*.dll
+*.pdb
+*.lib
+*.exp
+*.o
+*.obj
 
 # Build artifacts
 /dist
@@ -20,9 +29,6 @@ editors/vscode/dist
 editors/vscode/node_modules
 *.vsix
 *.tgz
-
-# Tear property-test failure replays
-.tear-failures/
 
 # OS & editors
 .DS_Store

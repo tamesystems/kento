@@ -335,26 +335,17 @@ kento lsp        Start stdio Language Server for editors
 
 ## Contributing & Architecture
 
-Building from source, running the Tear property-based conformance suite, and workspace crate layout are documented in [`CONTRIBUTING.md`](CONTRIBUTING.md). Security reporting and the WASM plugin sandbox model are covered in [`SECURITY.md`](SECURITY.md).
+Building from source, running the Blood conformance suite, and the 4-package Blood workspace layout are documented in [`CONTRIBUTING.md`](CONTRIBUTING.md). Security reporting and capability-enforced plugin isolation are covered in [`SECURITY.md`](SECURITY.md).
 
 <details>
-<summary>Workspace crates</summary>
+<summary>Blood workspace packages</summary>
 
-| Crate | Responsibility |
+| Package | Responsibility |
 | :--- | :--- |
-| [`kento-core`](crates/kento-core) | Canonical token model, typed dependency graph, diagnostics, and `kento.toml` config |
-| [`kento-color`](crates/kento-color) | All 14 DTCG Color spaces, CSS Color 4 gamut mapping, and WCAG contrast |
-| [`kento-parser`](crates/kento-parser) | DTCG 2025.10 Format parser (`$value`, `$type` inheritance, `$extends`, `$root`) |
-| [`kento-resolver`](crates/kento-resolver) | DTCG 2025.10 Resolver (`sets`, `modifiers`, `contexts`) and alias resolution |
-| [`kento-plugin`](crates/kento-plugin) | Generator/validator traits and `kento_plugin_v1` WASM ABI wire types |
-| [`kento-plugin-sdk`](crates/kento-plugin-sdk) | Zero-`unsafe` Rust SDK (`kento_generator!`, `kento_validator!`) |
-| [`kento-plugin-wasm`](crates/kento-plugin-wasm) | Sandboxed, fuel-metered (`wasmi`) WASM host with SHA-256 verification |
-| [`kento-compiler`](crates/kento-compiler) | Compilation pipeline, 17 built-in targets, diff, test runner, lint, interop, docs, watch |
-| [`kento-wasm`](crates/kento-wasm) | Portable `wasm-bindgen` WebAssembly & in-memory runtime (`wasm32-unknown-unknown`) |
-| [`kento-mcp`](crates/kento-mcp) | Model Context Protocol (MCP) JSON-RPC 2.0 server |
-| [`kento-lsp`](crates/kento-lsp) | Language Server Protocol (LSP) server |
-| [`kento-conformance`](crates/kento-conformance) | DTCG 2025.10 conformance suite + Tear (`tear-pbt`) property & fuzz tests |
-| [`kento-cli`](crates/kento-cli) | `kento` CLI binary |
+| [`engine/`](engine) (`kento`) | Pure-Blood DTCG 2025.10 core (zero FFI, zero OS deps): 14 color spaces + OKLCH gamut mapping + Porter-Duff alpha contrast, parser with 1-based JSON `SourceSpan`s, resolver & `MultiAxisIR`, all 21 platform emitters, `TokenRole`, `EmitLedger` collision checks, capability-enforced `Generator`/`Validator` traits, importers, linter, diff, and conformance suite |
+| [`cli/`](cli) (`kento_cli`) | Native `kento` CLI binary: `init`, `check`, `resolve`, `build` (`--check`), `test`, `docs`, `serve` (live-reload Web Studio via `pkg/http` + `pkg/watch`), `tui` (interactive terminal UI via `pkg/tui`), `watch`, `diff` (`pkg/git` + `pkg/semver`), `audit` (`pkg/walk` + `pkg/regex` + SARIF), `lsp`, `mcp` (`pkg/jsonrpc`), `export`, `import`, `lint`, `fix`, `format`, `inspect` |
+| [`studio/`](studio) (`kento_studio`) | Native GPU desktop Token Studio (`pkg/ui` + `pkg/ui/app`) |
+| [`wasm/`](wasm) (`kento_wasm`) | Pure-Blood, zero-`unsafe`, zero-host-imports `wasm32` core powering `@tamesystems/kento`, the offline Figma plugin, and the Browser Playground |
 
 </details>
 

@@ -10,12 +10,9 @@ permissions:
   contents: write
   id-token: write
 
-env:
-  CARGO_TERM_COLOR: always
-
 jobs:
   build-native:
-    name: Build Native CLI (${{ matrix.target }})
+    name: Build Native Blood CLI (${{ matrix.target }})
     strategy:
       fail-fast: false
       matrix:
@@ -29,33 +26,24 @@ jobs:
           - os: macos-latest
             target: x86_64-apple-darwin
             archive: tar.gz
-          - os: windows-latest
-            target: x86_64-pc-windows-msvc
-            archive: zip
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
 
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ matrix.target }}
+      - name: Install Blood toolchain
+        shell: bash
+        run: |
+          curl -fsSL https://blood-lang.org/install.sh | sh
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
 
-      - name: Build kento binary
-        run: cargo build --release -p kento-cli --target ${{ matrix.target }}
+      - name: Build native kento binary
+        run: blood build kento_cli.main --target ${{ matrix.target }} -o ./kento
 
-      - name: Package archive (Unix)
-        if: matrix.archive == 'tar.gz'
+      - name: Package archive
         shell: bash
         run: |
           mkdir -p release
-          tar -czf "release/kento-${{ matrix.target }}.tar.gz" -C "target/${{ matrix.target }}/release" kento
-
-      - name: Package archive (Windows)
-        if: matrix.archive == 'zip'
-        shell: pwsh
-        run: |
-          New-Item -ItemType Directory -Force -Path release | Out-Null
-          Compress-Archive -Path "target/${{ matrix.target }}/release/kento.exe" -DestinationPath "release/kento-${{ matrix.target }}.zip"
+          tar -czf "release/kento-${{ matrix.target }}.tar.gz" kento
 
       - uses: actions/upload-artifact@v4
         with:
@@ -63,26 +51,27 @@ jobs:
           path: release/*
 
   publish-npm:
-    name: Build & Publish @tamesystems/kento (WASM)
+    name: Build & Publish @tamesystems/kento (Pure-Blood WASM)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: wasm32-unknown-unknown
+      - name: Install Blood toolchain & lld
+        run: |
+          sudo apt-get update && sudo apt-get install -y lld
+          curl -fsSL https://blood-lang.org/install.sh | sh
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
 
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
 
-      - name: Install wasm-bindgen-cli
-        run: cargo install --locked wasm-bindgen-cli --version 0.2.130
-
-      - name: Build WASM bundle & test package
+      - name: Build pure-Blood WASM bundle & test package + Figma plugin
         run: |
           npm --prefix packages/kento run build:wasm
           npm --prefix packages/kento test
+          node apps/figma-plugin/scripts/build.mjs
+          node --test apps/figma-plugin/test/*.test.mjs
 
       - name: Publish to npm (OIDC Trusted Publishing)
         if: startsWith(github.ref, 'refs/tags/v')

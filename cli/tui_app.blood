@@ -1,0 +1,174 @@
+namespace kento_cli
+
+@derive(Copy, Eq)
+pub enum TuiMsg {
+    Next,
+    Prev,
+    First,
+    Last,
+    Quit,
+}
+
+pub fn draw_kento_tui(state: kento.TuiState, mut v: tui.View<TuiMsg>) {
+    v.col(tui.Box {}) { mut v =>
+        v.text(" Kento TUI — ${state.project_name} (${std.text.show(state.rows.len())} tokens)  [j/k/arrows: move | g/G: top/bottom | q: quit] ")
+        v.divider()
+
+        let limit: u64 = 16
+        let start: u64 = if state.selected >= limit { state.selected - limit + 1 } else { 0 }
+        let end: u64 = if start + limit < state.rows.len() { start + limit } else { state.rows.len() }
+
+        for i in start..end {
+            let r = state.rows[i]
+            let marker = if i == state.selected { "> " } else { "  " }
+            let line = "$marker${r.path}  [${r.token_type}]  ${r.value}"
+            v.text_untrusted(line)
+        }
+
+        v.divider()
+        if !state.rows.is_empty() && state.selected < state.rows.len() {
+            let cur = state.rows[state.selected]
+            v.text_untrusted("Selected: ${cur.path} (${std.text.show(state.selected + 1)}/${std.text.show(state.rows.len())})")
+            v.text_untrusted("CSS Var : ${cur.css_var}: ${cur.value};")
+            if !cur.alias_chain.is_empty() {
+                v.text_untrusted("Aliases : ${cur.alias_chain}")
+            }
+            if cur.contrast_white is .Some(cw) {
+                if cur.contrast_black is .Some(cb) {
+                    v.text("WCAG    : vs #fff = ${kento.fmt_f64(cw)}:1  |  vs #000 = ${kento.fmt_f64(cb)}:1")
+                }
+            }
+        }
+    }
+}
+
+pub fn handle_tui_msg(mut state: kento.TuiState, msg: TuiMsg) -> tui.Action {
+    match msg {
+        .Next => {
+            if !state.rows.is_empty() && state.selected + 1 < state.rows.len() {
+                state.selected += 1
+                return .Redraw
+            }
+            .None
+        },
+        .Prev => {
+            if state.selected > 0 {
+                state.selected -= 1
+                return .Redraw
+            }
+            .None
+        },
+        .First => {
+            if state.selected != 0 {
+                state.selected = 0
+                return .Redraw
+            }
+            .None
+        },
+        .Last => {
+            if !state.rows.is_empty() {
+                let last = state.rows.len() - 1
+                if state.selected != last {
+                    state.selected = last
+                    return .Redraw
+                }
+            }
+            .None
+        },
+        .Quit => .Quit,
+    }
+}
+
+pub fn handle_tui_event(mut state: kento.TuiState, ev: terminal.Event) -> tui.Action {
+    match ev {
+        .Key { code, mods, kind, .. } => {
+            if kind == terminal.KEY_RELEASE { return .None }
+            if (mods & terminal.MOD_CTRL) != 0 && (code == 'c' || code == 'C') {
+                return .Quit
+            }
+            if code == 'q' || code == terminal.KEY_ESCAPE {
+                return .Quit
+            }
+            if code == 'j' || code == terminal.KEY_DOWN {
+                return handle_tui_msg(mut state, .Next)
+            }
+            if code == 'k' || code == terminal.KEY_UP {
+                return handle_tui_msg(mut state, .Prev)
+            }
+            if code == 'g' || code == terminal.KEY_HOME {
+                return handle_tui_msg(mut state, .First)
+            }
+            if code == 'G' || code == terminal.KEY_END {
+                return handle_tui_msg(mut state, .Last)
+            }
+            .None
+        },
+        _ => .None,
+    }
+}
+
+pub fn render_tui_snapshot(state: kento.TuiState) -> str {
+    let preview = tui.TestApp.new<TuiMsg>(100, 28)
+    let _ = preview.draw { mut v => draw_kento_tui(state, mut v) }
+    preview.text()
+}
+
+pub fn run_tui_interactive(
+    mut state: kento.TuiState,
+) -> u8 needs { std.sys.Env, terminal.HostSys, terminal.TermWakeCtlSys, std.os.Libc, std.os.ExitCleanup } {
+    let caps = terminal.caps_from_env()
+    let cfg = tui.RunConfig {
+        alt_screen: true,
+        mouse: true,
+        title: "Kento TUI — ${state.project_name}",
+    }
+    let rt = tui.Runtime.new<TuiMsg>(100u16, 28u16, ui.tokens.Theme.Dark, caps, cfg)
+    let wch = terminal.WakeChannel.open()
+    let rx_ch = std.sync.Channel.new<TuiMsg>(16)
+    let rc = tui.run(
+        mut rt,
+        mut state,
+        cfg,
+        wch,
+        rx_ch,
+        { mut s, mut v => draw_kento_tui(s, mut v) },
+        { mut s, move m => handle_tui_msg(mut s, m) },
+        { mut s, ev, _rx => handle_tui_event(mut s, ev) },
+    )
+    std.sync.Channel.release(move rx_ch)
+    terminal.WakeChannel.close(move wch)
+    if rc == 0 { 0 } else { 1 }
+}
+
+test "kento tui renders token list, WCAG details, and navigates on key events" {
+    let raw = """
+{
+  "color": {
+    "$$type": "color",
+    "brand": { "$$value": { "colorSpace": "srgb", "components": [0.145, 0.388, 0.922], "alpha": 1, "hex": "#2563eb" } }
+  },
+  "spacing": {
+    "$$type": "dimension",
+    "md": { "$$value": { "value": 16, "unit": "px" } }
+  }
+}
+"""
+    let parsed = kento.parse_str(raw, .None)
+    let res = kento.resolve_graph(parsed.graph, true)
+    let st = kento.build_tui_state("acme", res.tokens)
+    let app = tui.TestApp.new<TuiMsg>(96, 24)
+    let _ = app.draw { mut v => draw_kento_tui(st, mut v) }
+    assert app.contains("Kento TUI")
+    assert app.contains("color.brand")
+    assert app.contains("#2563eb")
+    assert app.contains("WCAG")
+
+    let act1 = handle_tui_event(mut st, terminal.Event.Key { code: 'j', mods: 0, kind: terminal.KEY_PRESS })
+    assert act1 == .Redraw
+    assert st.selected == 1
+    let _ = app.draw { mut v => draw_kento_tui(st, mut v) }
+    assert app.contains("Selected: spacing.md")
+
+    let act2 = handle_tui_event(mut st, terminal.Event.Key { code: 'q', mods: 0, kind: terminal.KEY_PRESS })
+    assert act2 == .Quit
+}

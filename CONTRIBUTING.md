@@ -1,47 +1,45 @@
 # Contributing to Kento
 
-Thank you for contributing to Kento! This guide covers local development, testing, and code quality standards.
+Thank you for contributing to Kento! Kento is implemented in **Blood** (`blood-lang.org`), compiling to native binaries (`kento`, `kento-studio`) and a zero-`unsafe`, zero-host-imports `wasm32` core (`@tamesystems/kento`).
 
 ## Prerequisites
 
-- **Rust** `1.98+` (edition `2024`) with `rustfmt`, `clippy`, and the `wasm32-unknown-unknown` target:
-  ```bash
-  rustup target add wasm32-unknown-unknown
-  ```
-- **Node.js** `22+` and **`wasm-bindgen-cli`** `0.2.130` (for `@tamesystems/kento` WASM bundle tests):
-  ```bash
-  cargo install --locked wasm-bindgen-cli --version 0.2.130
-  ```
+- **Blood** toolchain (`blood` in `PATH` or `~/.blood/bin/blood`)
+- **LLVM `lld` (`wasm-ld`)** for building the `wasm32` package (`brew install lld` on macOS, `apt install lld` on Ubuntu)
+- **Node.js** `22+` (for `@tamesystems/kento`, offline Figma plugin, Playground, and VS Code extension)
 
 ## Local Verification Checklist
 
-Every pull request must pass all of the following checks with zero warnings:
+Every pull request must pass all of the following checks:
 
 ```bash
-# 1. Formatting
-cargo fmt --all -- --check
+# 1. Typecheck & capability-check the entire Blood workspace
+blood check --all-errors
 
-# 2. Native + wasm32 Clippy (pedantic warnings denied)
-cargo clippy --workspace --all-targets -- -D warnings
-cargo clippy -p kento-wasm --target wasm32-unknown-unknown -- -D warnings
+# 2. Run Blood unit & conformance tests
+blood test
 
-# 3. Conformance & Tear property-based test suite
-cargo test --workspace
+# 3. Build native CLI & desktop GPU Studio
+blood build kento_cli.main -o ./kento
+blood build kento_studio.main -o ./kento-studio
 
-# 4. @tamesystems/kento WASM bundle + Node CLI tests
+# 4. Build pure-Blood WASM bundle & test @tamesystems/kento + npx kento CLI
 npm --prefix packages/kento run build:wasm
 npm --prefix packages/kento test
 
-# 5. VS Code / Cursor LSP extension build
-npm --prefix editors/vscode install
-npm --prefix editors/vscode run build
+# 5. Build & test offline Figma plugin
+node apps/figma-plugin/scripts/build.mjs
+node --test apps/figma-plugin/test/*.test.mjs
+
+# 6. Build Playground & standalone real-world catalogs
+node apps/playground/scripts/build.mjs
 ```
 
 ## Coding Standards
 
-- **`unsafe_code = "forbid"`** is enabled workspace-wide. Only `kento-wasm` (for `#[wasm_bindgen]`) and `kento-plugin-sdk` (for the internal guest pointer shim) allow `unsafe` in narrowly scoped FFI glue.
-- **Property-Based Testing with Tear (`tear-pbt`):** New compiler, color, parser, resolver, or interop invariants should include Tear property tests in `crates/kento-conformance/tests/`. When Tear discovers a minimal counterexample to a real bug, pin it with `.example(...)` as a permanent regression test.
-- **Keep `kento-wasm` portable:** Never pull native-only crates (such as `wasmi`) into `wasm32` builds. Gate host-only integrations behind `#[cfg(not(target_arch = "wasm32"))]`.
+- **Zero `unsafe` & capability-enforced purity:** Keep `engine/` (`kento`) 100% pure Blood with zero FFI and zero OS dependencies so `wasm/` (`kento_wasm`) continues compiling cleanly to `wasm32` with `0` host imports.
+- **Capability-enforced plugins:** Custom `Generator` and `Validator` plugins in `engine/plugin.blood` carry an empty `needs {}` effect row — compile-time isolation with no runtime WASM sandbox overhead.
+- **Conformance coverage:** Add tests in `engine/conformance_tests.blood` alongside unit tests when changing parser, color, resolver, emitter, or interop behavior.
 
 ## Licensing
 
