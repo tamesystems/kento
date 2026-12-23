@@ -68,7 +68,7 @@ jobs:
 
       - name: Build Playground & 25 standalone catalogs
         run: |
-          npm --prefix apps/playground ci
+          npm --prefix apps/playground install --no-audit --no-fund
           node apps/playground/scripts/build.mjs
 
       - name: Verify npm tarball contents
