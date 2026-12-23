@@ -525,10 +525,13 @@ pub fn validate_resolver_header(
 fn apply_internal_source_ref(
     doc: std.json.Value,
     sref: str,
+    base_dir: str,
     move merged: std.json.Value,
+    mut file_cache: Map<str, std.json.Value>,
+    mut loaded_files: u64,
     mut seen_refs: Set<str>,
     mut diagnostics: Vec<Diagnostic>,
-) -> std.json.Value {
+) -> std.json.Value needs { std.sys.Fs } {
     if !seen_refs.insert(sref.clone()) {
         diagnostics.push(Diagnostic {
             severity: .Error,
@@ -538,6 +541,7 @@ fn apply_internal_source_ref(
         return merged
     }
     let .Some(target) = resolve_json_pointer(doc, sref) else {
+        let _ = seen_refs.remove(sref)
         diagnostics.push(Diagnostic {
             severity: .Error,
             code: "K302",
@@ -547,14 +551,18 @@ fn apply_internal_source_ref(
     }
     if target.get_view("$$ref") is .Some(rv) {
         let .Some(rs) = rv.as_str_view() else {
+            let _ = seen_refs.remove(sref)
             diagnostics.push(Diagnostic { severity: .Error, code: "K301", message: "internal $$ref must be a string" })
             return merged
         }
-        if rs.starts_with("#") {
-            return apply_internal_source_ref(doc, rs.to_owned(), move merged, mut seen_refs, mut diagnostics)
+        let rs_own = rs.to_owned()
+        let out = if rs_own.starts_with("#") {
+            apply_internal_source_ref(doc, rs_own, base_dir, move merged, mut file_cache, mut loaded_files, mut seen_refs, mut diagnostics)
+        } else {
+            apply_external_source_ref(rs_own, base_dir, move merged, mut file_cache, mut loaded_files, mut diagnostics)
         }
-        diagnostics.push(Diagnostic { severity: .Error, code: "K302", message: "unsupported chained external $$ref '$rs' inside internal reference '$sref'" })
-        return merged
+        let _ = seen_refs.remove(sref)
+        return out
     }
     if target.get_view("sources") is .Some(sv) {
         if sv is .List { items: srcs } {
@@ -562,8 +570,11 @@ fn apply_internal_source_ref(
                 let src = srcs.get(j)
                 if src.get_view("$$ref") is .Some(rv) {
                     if rv.as_str_view() is .Some(rs) {
-                        if rs.starts_with("#") {
-                            merged = apply_internal_source_ref(doc, rs.to_owned(), move merged, mut seen_refs, mut diagnostics)
+                        let rs_own = rs.to_owned()
+                        if rs_own.starts_with("#") {
+                            merged = apply_internal_source_ref(doc, rs_own, base_dir, move merged, mut file_cache, mut loaded_files, mut seen_refs, mut diagnostics)
+                        } else {
+                            merged = apply_external_source_ref(rs_own, base_dir, move merged, mut file_cache, mut loaded_files, mut diagnostics)
                         }
                     } else {
                         diagnostics.push(Diagnostic { severity: .Error, code: "K301", message: "source $$ref must be a string" })
@@ -581,6 +592,36 @@ fn apply_internal_source_ref(
         merged = deep_merge_json(move merged, target)
     } else {
         diagnostics.push(Diagnostic { severity: .Error, code: "K301", message: "internal source reference '$sref' must resolve to a JSON object" })
+    }
+    let _ = seen_refs.remove(sref)
+    merged
+}
+
+fn apply_external_source_ref(
+    sref: str,
+    base_dir: str,
+    move merged: std.json.Value,
+    mut file_cache: Map<str, std.json.Value>,
+    mut loaded_files: u64,
+    mut diagnostics: Vec<Diagnostic>,
+) -> std.json.Value needs { std.sys.Fs } {
+    let split = split_ref_fragment(sref)
+    let full = std.path.join(base_dir, split.0)
+    let layer_opt = load_cached_json(full.clone(), mut file_cache, mut diagnostics)
+    if layer_opt is .Some(layer) {
+        loaded_files += 1
+        match split.1 {
+            .Some(frag) => match resolve_json_pointer(layer, frag.clone()) {
+                .Some(sub) => return deep_merge_json(move merged, sub),
+                .None => diagnostics.push(Diagnostic {
+                    severity: .Error,
+                    code: "K302",
+                    message: "unresolved JSON fragment '$frag' in '$full'",
+                    source: .Some(full),
+                }),
+            },
+            .None => return deep_merge_json(move merged, layer),
+        }
     }
     merged
 }
@@ -678,6 +719,10 @@ pub fn resolve_document_parsed(
             } else if item.get_view("type") is .Some(tv) {
                 if tv.as_str_view() == .Some("set") {
                     sources_opt = item.get_view("sources")
+                    if sources_opt.is_none() {
+                        diagnostics.push(Diagnostic { severity: .Error, code: "K301", message: "inline set is missing required 'sources' array" })
+                        continue
+                    }
                 } else if tv.as_str_view() == .Some("modifier") {
                     let mod_name = match item.get_view("name") { .Some(nv) => nv.as_str() ?? "modifier", .None => "modifier" }
                     let ctx_name_opt: Option<str> = match ctx_overrides.get_view(mod_name) {
@@ -719,26 +764,9 @@ pub fn resolve_document_parsed(
                             let sref = sref_view.to_owned()
                             if sref.starts_with("#") {
                                 let seen_refs: Set<str> = Set.new()
-                                merged = apply_internal_source_ref(doc, sref, move merged, mut seen_refs, mut diagnostics)
+                                merged = apply_internal_source_ref(doc, sref, base_dir, move merged, mut file_cache, mut loaded_files, mut seen_refs, mut diagnostics)
                             } else {
-                                let split = split_ref_fragment(sref)
-                                let full = std.path.join(base_dir, split.0)
-                                let layer_opt = load_cached_json(full.clone(), mut file_cache, mut diagnostics)
-                                if layer_opt is .Some(layer) {
-                                    loaded_files += 1
-                                    match split.1 {
-                                        .Some(frag) => match resolve_json_pointer(layer, frag.clone()) {
-                                            .Some(sub) => merged = deep_merge_json(move merged, sub),
-                                            .None => diagnostics.push(Diagnostic {
-                                                severity: .Error,
-                                                code: "K302",
-                                                message: "unresolved JSON fragment '$frag' in '$full'",
-                                                source: .Some(full),
-                                            }),
-                                        },
-                                        .None => merged = deep_merge_json(move merged, layer),
-                                    }
-                                }
+                                merged = apply_external_source_ref(sref, base_dir, move merged, mut file_cache, mut loaded_files, mut diagnostics)
                             }
                         } else if src.is_object() {
                             merged = deep_merge_json(move merged, src)
@@ -749,6 +777,8 @@ pub fn resolve_document_parsed(
                 } else {
                     diagnostics.push(Diagnostic { severity: .Error, code: "K301", message: "resolver 'sources' must be a JSON array" })
                 }
+            } else {
+                diagnostics.push(Diagnostic { severity: .Error, code: "K301", message: "resolver set/context is missing 'sources'" })
             }
         }
     }

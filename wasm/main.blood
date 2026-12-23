@@ -4,6 +4,18 @@ namespace kento_wasm
 // Supports the complete `@tamesystems/kento`, Browser Playground, and offline Figma Plugin APIs
 // using pure in-memory virtual project resolution (zero OS/Fs/pthread imports!).
 
+fn normalize_vfs_out_path(p: str) -> str {
+    // Only collapse `.` and empty segments (`//`), NEVER `..`, because `dir/link/../file`
+    // may traverse a symlink on disk and resolve to a distinct path from `dir/file`.
+    let parts = p.replace("\\", "/").split("/")
+    let kept: Vec<str> = []
+    for seg in parts {
+        if seg.is_empty() || seg == "." { continue }
+        kept.push(seg.clone())
+    }
+    std.text.join(kept, "/")
+}
+
 fn json_str_field(obj: std.json.Value, key: str, fallback: str) -> str {
     match obj.get_view(key) {
         .Some(v) => v.as_str() ?? fallback.clone(),
@@ -329,7 +341,7 @@ fn handle_import(req: std.json.Value) -> str {
             let out = std.bytes.Bytes.with_capacity(doc.len() + 128)
             out.push_str("{\"ok\":true,\"token_count\":")
             out.push_u64(count)
-            out.push_str(",\"modes_imported\":1,\"output\":")
+            out.push_str(",\"sets_imported\":1,\"modes_imported\":1,\"output\":")
             std.json.push_str(mut out, doc)
             out.push_str(",\"files\":{\"tokens/primitives.tokens.json\":")
             std.json.push_str(mut out, doc)
@@ -460,7 +472,8 @@ fn handle_project_op(op: str, req: std.json.Value) -> str {
             let seen_paths: Set<str> = Set.new()
             let dup_path: Option<str> = .None
             for f in gen_files {
-                if !seen_paths.insert(f.path.clone()) {
+                let norm_p = normalize_vfs_out_path(f.path)
+                if !seen_paths.insert(norm_p) {
                     dup_path = .Some(f.path.clone())
                 }
             }

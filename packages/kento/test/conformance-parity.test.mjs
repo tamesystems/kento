@@ -286,7 +286,7 @@ test("native CLI end-to-end parity: diff manifests, format --check, audit exit 1
     assert.equal(badFlag.status, 2);
 
     // Codex re-audit blockers: --version, recursive discovery, normalized/symlinked outputs, FIFO safety, MCP single-line, LSP multi-doc + UTF-8
-    assert.ok(execFileSync(NATIVE_BIN, ["--version"], { encoding: "utf8" }).includes("0.7.0"));
+    assert.ok(execFileSync(NATIVE_BIN, ["--version"], { encoding: "utf8" }).includes("0.6.1"));
 
     mkdirSync(join(tmp, "rec/design/sub"), { recursive: true });
     writeFileSync(join(tmp, "rec/design/sub/t.tokens.json"), JSON.stringify({ color: { $type: "color", red: { $value: { colorSpace: "srgb", components: [1, 0, 0], alpha: 1 } } } }));

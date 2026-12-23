@@ -9,6 +9,7 @@ import {
   openSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   statSync,
   unlinkSync,
   writeFileSync,
@@ -215,6 +216,29 @@ export function loadProjectFromDisk(manifestPath) {
  * @param {{ path: string, contents: string }[]} files
  * @returns {string[]} the absolute paths written
  */
+function resolvePreservingSymlinks(baseDir, relPath) {
+  let cur = resolve(baseDir);
+  const segs = String(relPath).replace(/\\/g, "/").split("/");
+  if (segs[0] === "") {
+    cur = "/";
+    segs.shift();
+  }
+  for (const seg of segs) {
+    if (!seg || seg === ".") continue;
+    if (seg === "..") {
+      try {
+        cur = realpathSync(cur);
+      } catch {
+        // non-existent prefix; keep lexical path
+      }
+      cur = dirname(cur);
+    } else {
+      cur = resolve(cur, seg);
+    }
+  }
+  return cur;
+}
+
 export function writeOutputs(baseDir, files) {
   const identity = (st) => `${st.dev}:${st.ino}`;
   const outputs = [];
@@ -223,7 +247,7 @@ export function writeOutputs(baseDir, files) {
     const seen = new Map();
     const collisions = [];
     for (const file of files) {
-      const path = resolve(baseDir, file.path);
+      const path = resolvePreservingSymlinks(baseDir, file.path);
       mkdirSync(dirname(path), { recursive: true });
       let existing = null;
       try {
@@ -349,7 +373,7 @@ export function checkBuild(manifestOrOptions, maybeOptions) {
   const seen = new Map();
   const problems = [];
   for (const file of built.files) {
-    const absOut = resolve(baseDir, file.path);
+    const absOut = resolvePreservingSymlinks(baseDir, file.path);
     let st;
     try {
       st = statSync(absOut, { bigint: true });

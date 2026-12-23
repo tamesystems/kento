@@ -160,47 +160,67 @@ fn normalize_lex_path(p: str) -> str {
     if is_abs { "/$joined" } else if joined.is_empty() { "." } else { joined }
 }
 
-fn resolve_symlinks_lex(path: str) -> str needs { std.sys.Fs } {
-    let cur = normalize_lex_path(path)
+/// Walks path segments left-to-right, resolving existing symlinks BEFORE collapsing `..`,
+/// so `out/link/../t.css` follows `out/link` first and targets the real parent directory.
+fn resolve_path_with_symlinks(path: str) -> str needs { std.sys.Fs } {
+    let cur = path.replace("\\", "/")
     let hops: u64 = 0
-    while hops < 16 {
+    while hops < 32 {
         hops += 1
         let is_abs = cur.starts_with("/")
         let parts = cur.split("/")
-        let built = if is_abs { "/" } else { "" }
-        let expanded = false
+        let stack: Vec<str> = []
+        let restarted = false
         for i in 0..parts.len() {
             let seg = parts[i]
-            if seg.is_empty() { continue }
-            let next_p = if built.is_empty() { seg.clone() } else if built == "/" { "/$seg" } else { "$built/$seg" }
-            let link_opt: Option<str> = try { Option<str>.Some(std.sys.Fs.read_link(next_p)?) } catch {
+            if seg.is_empty() || seg == "." { continue }
+            if seg == ".." {
+                if !stack.is_empty() && stack[stack.len() - 1] != ".." {
+                    let _ = try { stack.pop()? } catch { NotFound => "" }
+                } else if !is_abs {
+                    stack.push("..")
+                }
+                continue
+            }
+            let head_str = if is_abs {
+                if stack.is_empty() { "/$seg" } else { "/${std.text.join(stack, "/")}/$seg" }
+            } else {
+                if stack.is_empty() { seg.clone() } else { "${std.text.join(stack, "/")}/$seg" }
+            }
+            let link_opt: Option<str> = try { Option<str>.Some(std.sys.Fs.read_link(head_str)?) } catch {
                 std.sys.IoError { .. } => .None,
             }
             if link_opt is .Some(target) {
                 let resolved_head = if target.starts_with("/") {
                     target
                 } else {
-                    let parent = if built.is_empty() { "." } else { built.clone() }
+                    let parent = if is_abs {
+                        if stack.is_empty() { "/" } else { "/${std.text.join(stack, "/")}" }
+                    } else {
+                        if stack.is_empty() { "." } else { std.text.join(stack, "/") }
+                    }
                     std.path.join(parent, target)
                 }
                 let rest: Vec<str> = []
                 for j in (i + 1)..parts.len() {
                     if !parts[j].is_empty() { rest.push(parts[j].clone()) }
                 }
-                let combined = if rest.is_empty() { resolved_head } else { std.path.join(resolved_head, std.text.join(rest, "/")) }
-                cur = normalize_lex_path(combined)
-                expanded = true
+                cur = if rest.is_empty() { resolved_head } else { "$resolved_head/${std.text.join(rest, "/")}" }
+                restarted = true
                 break
             }
-            built = next_p
+            stack.push(seg.clone())
         }
-        if !expanded { break }
+        if !restarted {
+            let joined = std.text.join(stack, "/")
+            return if is_abs { "/$joined" } else if joined.is_empty() { "." } else { joined }
+        }
     }
-    cur
+    normalize_lex_path(cur)
 }
 
 fn canonical_output_key(path: str) -> str needs { std.sys.Fs } {
-    resolve_symlinks_lex(path)
+    resolve_path_with_symlinks(path)
 }
 
 pub fn build_project(
@@ -249,9 +269,9 @@ pub fn build_project_fmt(
             return 1
         }
         for f in files {
-            let out_path = normalize_lex_path(std.path.join(base_dir, f.path))
-            let canon_key = canonical_output_key(out_path)
-            if !seen_paths.insert(canon_key) {
+            let raw_joined = std.path.join(base_dir, f.path)
+            let out_path = resolve_path_with_symlinks(raw_joined)
+            if !seen_paths.insert(out_path.clone()) {
                 std.sys.Stdio.eprintln("error: output file '$out_path' is written twice by multiple targets; no files were written")
                 return 1
             }
@@ -283,6 +303,79 @@ pub fn build_project_fmt(
             staged.push((f.path.clone(), out_path, f.contents.clone()))
         }
     }
+    // Pre-flight file-vs-directory prefix conflict across staged outputs (e.g. `out/a` and `out/a/b`)
+    for si in 0..staged.len() {
+        let p_i = staged[si].1
+        let pref_i = "$p_i/"
+        for sj in 0..staged.len() {
+            if si == sj { continue }
+            if staged[sj].1.starts_with(pref_i) {
+                std.sys.Stdio.eprintln("error: output '$p_i' conflicts with nested output '${staged[sj].1}'; no files were written")
+                return 1
+            }
+        }
+    }
+
+    if !check_only {
+        // Atomic probe pass: snapshot existing files, detect hard-link / case-insensitive aliases & write permission errors BEFORE writing real contents; roll back cleanly on ANY error!
+        let backups: Vec<(str, Option<str>)> = []
+        let touched: Vec<u64> = []
+        let probe_err: Option<str> = .None
+        for si in 0..staged.len() {
+            let p = staged[si].1.clone()
+            let existing: Option<str> = try { Option<str>.Some(std.sys.Fs.read_text(p)?) } catch {
+                std.sys.IoError { .. } => .None,
+                std.Malformed { .. } => .None,
+            }
+            backups.push((p, existing))
+        }
+        for si in 0..staged.len() {
+            let p = staged[si].1.clone()
+            // Check if a previous probe already wrote to this same underlying inode or case-folded path!
+            let cur_disk: Option<str> = try { Option<str>.Some(std.sys.Fs.read_text(p)?) } catch {
+                std.sys.IoError { .. } => .None,
+                std.Malformed { .. } => .None,
+            }
+            if cur_disk is .Some(cd) {
+                if cd.starts_with("__kento_atomic_probe_") && cd.ends_with("__") {
+                    probe_err = .Some("output file '$p' resolves to the same file on disk as another output (hard link or case-insensitive collision); no files were written")
+                    break
+                }
+            }
+            let marker = "__kento_atomic_probe_${std.text.show(si)}__"
+            let write_ok = try {
+                write_output_file(p, marker)?
+                true
+            } catch {
+                std.sys.IoError { .. } => false,
+            }
+            if !write_ok {
+                probe_err = .Some("failed to write '$p' (permission denied or invalid destination); no files were written")
+                break
+            }
+            touched.push(si)
+        }
+        if probe_err is .Some(emsg) {
+            // Roll back every touched path in reverse order
+            let ri = touched.len()
+            while ri > 0 {
+                ri -= 1
+                let idx = touched[ri]
+                let bp = backups[idx].0
+                match backups[idx].1 {
+                    .Some(orig) => {
+                        let _ = try { write_output_file(bp, orig)? } catch { std.sys.IoError { .. } => () }
+                    },
+                    .None => {
+                        let _ = try { std.sys.Fs.remove(bp)? } catch { std.sys.IoError { .. } => () }
+                    },
+                }
+            }
+            std.sys.Stdio.eprintln("error: $emsg")
+            return 1
+        }
+    }
+
     let drift_count: u64 = 0
     let stale_count: u64 = 0
     let missing_count: u64 = 0
@@ -521,7 +614,7 @@ fn run_cli() -> u8 needs {
         return 0
     }
     if cmd == "--version" || cmd == "-V" || cmd == "version" {
-        let _ = try { std.sys.Stdio.write_out("kento 0.7.0 (blood)\n")? } catch { std.sys.IoError { .. } => () }
+        let _ = try { std.sys.Stdio.write_out("kento 0.6.1 (blood)\n")? } catch { std.sys.IoError { .. } => () }
         return 0
     }
     let manifest_opt: Option<str> = .None

@@ -526,7 +526,7 @@ fn convert_legacy_font_weight(val: std.json.Value) -> std.json.Value {
         if st.starts_with("{") && st.ends_with("}") { return val.clone() }
         let n = try { std.num.parse_u64(st)? } catch { std.Malformed { .. } => 0, std.Overflow { .. } => 0 }
         if n >= 1 && n <= 1000 {
-            return std.json.Value.from_f64(n.to_f64())
+            return std.json.Value.from_i64(n.to_i64())
         }
     }
     val.clone()
@@ -885,6 +885,37 @@ fn classify_css_decl_leaf(prop_name: str, val_str: str, roles: bool) -> str {
     "{ \"$$value\": ${json_quote(val_str)} }"
 }
 
+fn promote_prefix_roots(decls: Map<str, str>) -> Vec<(str, str)> {
+    let keys: Vec<str> = []
+    for k in decls.keys_view() { keys.push(k.clone()) }
+    keys.sort()
+    let promoted: Set<str> = Set.new()
+    for p in keys {
+        let pref = "$p."
+        for other in keys {
+            if other.starts_with(pref) {
+                let _ = promoted.insert(p.clone())
+                break
+            }
+        }
+    }
+    let out: Vec<(str, str)> = []
+    for k in keys {
+        let .Some(val_v) = decls.get_view(k) else { continue }
+        let val = val_v.to_owned()
+        // Rewrite any direct alias targeting a promoted root token
+        if !promoted.is_empty() {
+            for pr in promoted.items_view() {
+                val = val.replace("{$pr}", "{$pr.$$root}")
+            }
+        }
+        let final_k = if promoted.contains(k) { "$k.$$root" } else { k.clone() }
+        out.push((final_k, val))
+    }
+    out.sort_by { a, b => std.text.cmp(a.0, b.0) }
+    out
+}
+
 /// Multi-selector CSS importer returning `(rel_path, contents)` pairs (with `system.resolver.json` when multiple selectors exist).
 pub fn import_css_project(raw: str, roles: bool) -> Result<Vec<(str, str)>, str> {
     let block_re = try { regex.Matcher.compile("([^{}]+)\\{([^{}]*)\\}", regex.CompileOptions {})? } catch {
@@ -894,43 +925,32 @@ pub fn import_css_project(raw: str, roles: bool) -> Result<Vec<(str, str)>, str>
         regex.Refused { .. } => return .Err("failed to compile CSS decl regex"),
     }
     let blocks = block_re.captures_all(raw)
-    let files: Vec<(str, str)> = []
-    let mode_names: Vec<str> = []
-    let mode_files: Vec<str> = []
-    let used_fnames: Set<str> = Set.new()
+    let mode_order: Vec<str> = []
+    let mode_decls: Map<str, Map<str, str>> = Map.new()
 
-    let b_idx: u64 = 0
     for blk in blocks {
         let .Some(sel_raw) = blk.text(raw, 1) else { continue }
         let .Some(body) = blk.text(raw, 2) else { continue }
         let sel = sel_raw.trim()
         let decls = decl_re.captures_all(body)
         if decls.is_empty() { continue }
-        let dedup: Map<str, str> = Map.new()
+        let mname = if sel.contains(":root") { "light" } else { sanitize_import_seg(sel) }
+        if !mode_decls.contains(mname) {
+            mode_order.push(mname.clone())
+            mode_decls.insert(mname.clone(), Map.new())
+        }
+        let cur_map: Map<str, str> = match mode_decls.get_view(mname) { .Some(m) => m.to_owned(), .None => Map.new() }
         for c in decls {
             let .Some(name_s) = c.text(body, 1) else { continue }
             let .Some(val_s) = c.text(body, 2) else { continue }
             let token_path = name_s.replace("-", ".")
-            dedup.insert(token_path, classify_css_decl_leaf(name_s, val_s.trim(), roles))
+            cur_map.insert(token_path, classify_css_decl_leaf(name_s, val_s.trim(), roles))
         }
-        let entries: Vec<(str, str)> = []
-        for k in dedup.keys_view() {
-            if dedup.get_view(k) is .Some(v) { entries.push((k.clone(), v.to_owned())) }
-        }
-        entries.sort_by { a, b => std.text.cmp(a.0, b.0) }
-        let mname = if b_idx == 0 && sel.contains(":root") { "light" } else { sanitize_import_seg(sel) }
-        let fname = if b_idx == 0 { "tokens/primitives.tokens.json" } else { "tokens/$mname.tokens.json" }
-        if !used_fnames.insert(fname.clone()) {
-            fname = "tokens/$mname-${std.text.show(b_idx)}.tokens.json"
-            let _ = used_fnames.insert(fname.clone())
-        }
-        files.push((fname.clone(), emit_nested_json_tree(entries.view_of())))
-        mode_names.push(mname)
-        mode_files.push(fname)
-        b_idx += 1
+        mode_decls.insert(mname, cur_map)
     }
 
-    if files.is_empty() {
+    let files: Vec<(str, str)> = []
+    if mode_order.is_empty() {
         // Fallback: bare `--var: val;` declarations without braces
         let decls = decl_re.captures_all(raw)
         let dedup: Map<str, str> = Map.new()
@@ -939,23 +959,29 @@ pub fn import_css_project(raw: str, roles: bool) -> Result<Vec<(str, str)>, str>
             let .Some(val_s) = c.text(raw, 2) else { continue }
             dedup.insert(name_s.replace("-", "."), classify_css_decl_leaf(name_s, val_s.trim(), roles))
         }
-        let entries: Vec<(str, str)> = []
-        for k in dedup.keys_view() {
-            if dedup.get_view(k) is .Some(v) { entries.push((k.clone(), v.to_owned())) }
-        }
-        entries.sort_by { a, b => std.text.cmp(a.0, b.0) }
+        let entries = promote_prefix_roots(dedup)
         files.push(("tokens/primitives.tokens.json", emit_nested_json_tree(entries.view_of())))
         return .Ok(files)
     }
 
-    if mode_names.len() > 1 {
+    let mode_files: Vec<str> = []
+    for mi in 0..mode_order.len() {
+        let mname = mode_order[mi]
+        let cur_map: Map<str, str> = match mode_decls.get_view(mname) { .Some(m) => m.to_owned(), .None => Map.new() }
+        let entries = promote_prefix_roots(cur_map)
+        let fname = if mi == 0 { "tokens/primitives.tokens.json" } else { "tokens/$mname.tokens.json" }
+        files.push((fname.clone(), emit_nested_json_tree(entries.view_of())))
+        mode_files.push(fname)
+    }
+
+    if mode_order.len() > 1 {
         let rb = std.bytes.Bytes.new()
         rb.push_str("{\n  \"version\": \"2025.10\",\n  \"sets\": { \"base\": { \"sources\": [{ \"$$ref\": \"tokens/primitives.tokens.json\" }] } },\n  \"modifiers\": { \"theme\": { \"default\": ")
-        std.json.push_str(mut rb, mode_names[0])
+        std.json.push_str(mut rb, mode_order[0])
         rb.push_str(", \"contexts\": { ")
-        for mi in 0..mode_names.len() {
+        for mi in 0..mode_order.len() {
             if mi > 0 { rb.push_str(", ") }
-            std.json.push_str(mut rb, mode_names[mi])
+            std.json.push_str(mut rb, mode_order[mi])
             if mi == 0 {
                 rb.push_str(": []")
             } else {

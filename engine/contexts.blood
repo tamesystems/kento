@@ -16,6 +16,7 @@ pub struct CompoundOverride {
     pub non_default: Vec<(str, str)>,
     pub graph: TokenGraph,
     pub tokens: Map<str, ResolvedToken>,
+    pub full_resolved: Map<str, ResolvedToken> = Map.new(),
 }
 
 pub struct MultiAxisIR {
@@ -93,12 +94,13 @@ pub fn build_multi_axis_ir_with_ctx(
                 next_combos.push(c.clone())
                 for val in axis.values {
                     if val == axis.default_value { continue }
-                    if next_combos.len() >= 64 { break }
+                    if next_combos.len() >= 512 {
+                        return .Err("context matrix exceeds maximum 512 combinations")
+                    }
                     let extended = c.clone()
                     extended.push((axis.name.clone(), val.clone()))
                     next_combos.push(extended)
                 }
-                if next_combos.len() >= 64 { break }
             }
             combos = next_combos
         }
@@ -145,14 +147,13 @@ pub fn build_multi_axis_ir_with_ctx(
                 }
             }
 
-            if !diff_toks.is_empty() {
-                compounds.push(CompoundOverride {
-                    key: std.text.join(key_parts, ","),
-                    non_default: combo.clone(),
-                    graph: run.graph,
-                    tokens: diff_toks,
-                })
-            }
+            compounds.push(CompoundOverride {
+                key: std.text.join(key_parts, ","),
+                non_default: combo.clone(),
+                graph: run.graph,
+                tokens: diff_toks,
+                full_resolved: run.resolved,
+            })
         }
     }
 
@@ -1567,7 +1568,8 @@ pub fn check_multi_context_invariants(target: TargetConfig, ir: MultiAxisIR) -> 
         }
     }
     for comp in ir.compounds {
-        let comp_cols = check_target_collisions(target, comp.tokens)
+        let comp_map = if !comp.full_resolved.is_empty() { comp.full_resolved } else { comp.tokens }
+        let comp_cols = check_target_collisions(target, comp_map)
         if !comp_cols.is_empty() {
             return .Err("compound context '${comp.key}': ${format_collisions(comp_cols.view_of())}")
         }
@@ -1599,12 +1601,14 @@ fn filter_ir_to_group(ir: MultiAxisIR, group: str) -> MultiAxisIR {
     let compounds: Vec<CompoundOverride> = []
     for c in ir.compounds {
         let ct = filter_map_to_group(c.tokens, group)
-        if !ct.is_empty() {
+        let cf = filter_map_to_group(c.full_resolved, group)
+        if !ct.is_empty() || !cf.is_empty() {
             compounds.push(CompoundOverride {
                 key: c.key.clone(),
                 non_default: c.non_default.clone(),
                 graph: c.graph.clone(),
                 tokens: ct,
+                full_resolved: cf,
             })
         }
     }
@@ -1617,6 +1621,36 @@ fn filter_ir_to_group(ir: MultiAxisIR, group: str) -> MultiAxisIR {
     }
 }
 
+fn collect_union_groups(ir: MultiAxisIR, target: TargetConfig) -> Vec<str> {
+    let gset: Set<str> = Set.new()
+    let bf = filter_resolved(ir.base_resolved, target)
+    for path in bf.keys_view() {
+        let segs = path.split(".")
+        let g = if !segs.is_empty() && !segs[0].is_empty() { segs[0].clone() } else { "tokens" }
+        let _ = gset.insert(g)
+    }
+    for sl in ir.slices {
+        let sf = filter_resolved(sl.resolved, target)
+        for path in sf.keys_view() {
+            let segs = path.split(".")
+            let g = if !segs.is_empty() && !segs[0].is_empty() { segs[0].clone() } else { "tokens" }
+            let _ = gset.insert(g)
+        }
+    }
+    for c in ir.compounds {
+        let cf = filter_resolved(if !c.full_resolved.is_empty() { c.full_resolved } else { c.tokens }, target)
+        for path in cf.keys_view() {
+            let segs = path.split(".")
+            let g = if !segs.is_empty() && !segs[0].is_empty() { segs[0].clone() } else { "tokens" }
+            let _ = gset.insert(g)
+        }
+    }
+    let out: Vec<str> = []
+    for g in gset.items_view() { out.push(g.clone()) }
+    out.sort()
+    out
+}
+
 /// Unified multi-context dispatcher for all targets when `contexts = true`.
 pub fn render_multi_context_target(
     plugin: str,
@@ -1625,11 +1659,9 @@ pub fn render_multi_context_target(
 ) -> Result<Vec<GeneratedFile>, str> {
     check_multi_context_invariants(target, ir)?
     if target.split_by_group && plugin != "xcassets" && plugin != "ios-xcassets" && plugin != "docs" && plugin != "html" && plugin != "html-docs" && plugin != "documentation" {
-        let base_filt = filter_resolved(ir.base_resolved, target)
-        let groups = split_resolved_by_group(base_filt)
+        let groups = collect_union_groups(ir, target)
         let all_files: Vec<GeneratedFile> = []
-        for gpair in groups {
-            let gname = gpair.0
+        for gname in groups {
             let sub_ir = filter_ir_to_group(ir, gname)
             let sub_target = TargetConfig {
                 output: split_group_output_path(target.output, gname),

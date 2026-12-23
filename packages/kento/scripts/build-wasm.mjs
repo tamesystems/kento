@@ -367,35 +367,58 @@ export function importCss(input, roles = false) {
     return null;
   };
 
-  const files = {};
-  let totalCount = 0;
-  const modeContexts = {};
-  const modeNames = [];
+  const modeOrder = [];
+  const modeMaps = new Map();
   blocks.forEach((b, idx) => {
-    const tree = {};
+    const modeName = b.sel === ":root" || b.sel.includes(":root")
+      ? "light"
+      : b.sel.replace(/^[.#\\[]+/, "").replace(/[^a-zA-Z0-9_-]+/g, "-").replace(/^-|-$/g, "") || ("mode" + idx);
+    if (!modeMaps.has(modeName)) {
+      modeOrder.push(modeName);
+      modeMaps.set(modeName, new Map());
+    }
+    const m = modeMaps.get(modeName);
     for (const [prop, val] of b.decls) {
       const tok = classifyCss(prop, val);
       if (!tok) continue;
-      setNested(tree, prop.split("-"), tok);
+      m.set(prop.replace(/-/g, "."), tok);
+    }
+  });
+
+  const files = {};
+  let totalCount = 0;
+  const modeContexts = {};
+  modeOrder.forEach((modeName, idx) => {
+    const m = modeMaps.get(modeName);
+    const keys = [...m.keys()];
+    const promoted = new Set();
+    for (const k of keys) {
+      if (keys.some((o) => o.startsWith(k + "."))) promoted.add(k);
+    }
+    const tree = {};
+    for (const k of keys) {
+      let tok = m.get(k);
+      if (promoted.size > 0 && typeof tok.$value === "string" && tok.$value.startsWith("{") && tok.$value.endsWith("}")) {
+        const inner = tok.$value.slice(1, -1);
+        if (promoted.has(inner)) tok = { ...tok, $value: "{" + inner + ".$root}" };
+      }
+      const parts = promoted.has(k) ? [...k.split("."), "$root"] : k.split(".");
+      setNested(tree, parts, tok);
       totalCount++;
     }
-    const modeName = idx === 0 && (b.sel === ":root" || b.sel.includes(":root"))
-      ? "light"
-      : b.sel.replace(/^[.#\\[]+/, "").replace(/[^a-zA-Z0-9_-]+/g, "-").replace(/^-|-$/g, "") || ("mode" + idx);
     const fname = idx === 0 ? "tokens/primitives.tokens.json" : ("tokens/" + modeName + ".tokens.json");
     files[fname] = JSON.stringify(tree, null, 2) + "\\n";
-    modeNames.push(modeName);
     modeContexts[modeName] = idx === 0 ? [] : [{ $ref: fname }];
   });
-  if (blocks.length > 1) {
+  if (modeOrder.length > 1) {
     files["system.resolver.json"] = JSON.stringify({
       version: "2025.10",
       sets: { base: { sources: [{ $ref: "tokens/primitives.tokens.json" }] } },
-      modifiers: { theme: { default: modeNames[0], contexts: modeContexts } },
+      modifiers: { theme: { default: modeOrder[0], contexts: modeContexts } },
       resolutionOrder: [{ $ref: "#/sets/base" }, { $ref: "#/modifiers/theme" }],
     }, null, 2) + "\\n";
   }
-  return JSON.stringify({ ok: true, token_count: totalCount, modes_imported: blocks.length, files, warnings: [] });
+  return JSON.stringify({ ok: true, token_count: totalCount, sets_imported: 1, modes_imported: modeOrder.length, files, warnings: [] });
 }
 
 export function importFigma(input, roles = false) {

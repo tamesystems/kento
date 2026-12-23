@@ -520,6 +520,36 @@ pub fn check_target_collisions(target: TargetConfig, resolved: Map<str, Resolved
         }
     }
 
+    // For React Native, also check generated `StyleSheet.create(...)` camelCase keys
+    if target.plugin == "react-native" || target.plugin == "rn" || target.plugin == "react-native-stylesheet" {
+        let rn_styles: Map<str, Vec<str>> = Map.new()
+        for path in sorted {
+            let .Some(tok_v) = filtered.get_view(path) else { continue }
+            let emits_style = match tok_v.typed {
+                .Some(.Color { .. }) | .Some(.Typography { .. }) | .Some(.Shadow { .. }) | .Some(.Border { .. }) => true,
+                _ => false,
+            }
+            if emits_style {
+                let sk = to_camel_ident(transform_token_path(path, target))
+                let prev: Vec<str> = match rn_styles.get_view(sk) { .Some(v) => v.to_owned(), .None => [] }
+                if !prev.contains(path) { prev.push(path.clone()) }
+                rn_styles.insert(sk, prev)
+            }
+        }
+        for sk in rn_styles.keys_view() {
+            if rn_styles.get_view(sk) is .Some(ps) {
+                if ps.len() > 1 {
+                    collisions.push(Collision {
+                        target: target.name.clone(),
+                        scope: "React Native StyleSheet keys",
+                        name: sk.clone(),
+                        paths: ps.to_owned(),
+                    })
+                }
+            }
+        }
+    }
+
     // For nested object formats (`dtcg-bundle`, `tokens-studio`), detect leaf vs group prefix collisions
     // and Tokens Studio reserved segment names (`value`, `type`, `description`).
     if rule == .Nested {

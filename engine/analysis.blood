@@ -1306,6 +1306,105 @@ fn discover_virtual_axes(doc: std.json.Value) -> Vec<ModifierAxis> {
     axes
 }
 
+fn apply_virtual_external_source_ref(
+    sref: str,
+    base_dir: str,
+    files: Map<str, str>,
+    move merged: std.json.Value,
+    mut loaded_files: u64,
+    mut diagnostics: Vec<Diagnostic>,
+) -> std.json.Value {
+    let split = split_ref_fragment(sref)
+    let full = join_vfs_path(base_dir, split.0)
+    match lookup_vfs_text(files, full.clone()) {
+        .Some(raw) => {
+            let parsed_layer = try { std.json.Value.parse(raw)? } catch {
+                std.json.Bad { .. } => {
+                    diagnostics.push(Diagnostic { severity: .Error, code: "K001", message: "invalid JSON in '$full'", source: .Some(full) })
+                    return merged
+                },
+            }
+            loaded_files += 1
+            match split.1 {
+                .Some(frag) => match resolve_json_pointer(parsed_layer, frag.clone()) {
+                    .Some(sub) => return deep_merge_json(move merged, sub),
+                    .None => diagnostics.push(Diagnostic { severity: .Error, code: "K302", message: "unresolved JSON fragment '$frag' in '$full'", source: .Some(full) }),
+                },
+                .None => return deep_merge_json(move merged, parsed_layer),
+            }
+        },
+        .None => diagnostics.push(Diagnostic { severity: .Error, code: "K001", message: "missing virtual file '$full'", source: .Some(full) }),
+    }
+    merged
+}
+
+fn apply_virtual_internal_source_ref(
+    doc: std.json.Value,
+    sref: str,
+    base_dir: str,
+    files: Map<str, str>,
+    move merged: std.json.Value,
+    mut loaded_files: u64,
+    mut seen_refs: Set<str>,
+    mut diagnostics: Vec<Diagnostic>,
+) -> std.json.Value {
+    if !seen_refs.insert(sref.clone()) {
+        diagnostics.push(Diagnostic { severity: .Error, code: "K303", message: "circular internal source reference '$sref'" })
+        return merged
+    }
+    let .Some(target) = resolve_json_pointer(doc, sref) else {
+        let _ = seen_refs.remove(sref)
+        diagnostics.push(Diagnostic { severity: .Error, code: "K302", message: "unresolved internal source reference '$sref'" })
+        return merged
+    }
+    if target.get_view("$$ref") is .Some(rv) {
+        let .Some(rs) = rv.as_str_view() else {
+            let _ = seen_refs.remove(sref)
+            diagnostics.push(Diagnostic { severity: .Error, code: "K301", message: "internal $$ref must be a string" })
+            return merged
+        }
+        let rs_own = rs.to_owned()
+        let out = if rs_own.starts_with("#") {
+            apply_virtual_internal_source_ref(doc, rs_own, base_dir, files, move merged, mut loaded_files, mut seen_refs, mut diagnostics)
+        } else {
+            apply_virtual_external_source_ref(rs_own, base_dir, files, move merged, mut loaded_files, mut diagnostics)
+        }
+        let _ = seen_refs.remove(sref)
+        return out
+    }
+    if target.get_view("sources") is .Some(sv) {
+        if sv is .List { items: srcs } {
+            for j in 0..srcs.len() {
+                let src = srcs.get(j)
+                if src.get_view("$$ref") is .Some(rv) {
+                    if rv.as_str_view() is .Some(rs) {
+                        let rs_own = rs.to_owned()
+                        if rs_own.starts_with("#") {
+                            merged = apply_virtual_internal_source_ref(doc, rs_own, base_dir, files, move merged, mut loaded_files, mut seen_refs, mut diagnostics)
+                        } else {
+                            merged = apply_virtual_external_source_ref(rs_own, base_dir, files, move merged, mut loaded_files, mut diagnostics)
+                        }
+                    } else {
+                        diagnostics.push(Diagnostic { severity: .Error, code: "K301", message: "source $$ref must be a string" })
+                    }
+                } else if src.is_object() {
+                    merged = deep_merge_json(move merged, src)
+                } else {
+                    diagnostics.push(Diagnostic { severity: .Error, code: "K301", message: "invalid source entry in '$sref'" })
+                }
+            }
+        } else {
+            diagnostics.push(Diagnostic { severity: .Error, code: "K301", message: "'sources' in '$sref' must be an array" })
+        }
+    } else if target.is_object() {
+        merged = deep_merge_json(move merged, target)
+    } else {
+        diagnostics.push(Diagnostic { severity: .Error, code: "K301", message: "internal source reference '$sref' must resolve to a JSON object" })
+    }
+    let _ = seen_refs.remove(sref)
+    merged
+}
+
 /// Pure in-memory resolver over a virtual file map (zero OS/Fs/mutex deps — works on wasm32!).
 pub fn resolve_virtual_document(
     doc: std.json.Value,
@@ -1385,6 +1484,10 @@ pub fn resolve_virtual_document(
             } else if item.get_view("type") is .Some(tv) {
                 if tv.as_str_view() == .Some("set") {
                     sources_opt = item.get_view("sources")
+                    if sources_opt.is_none() {
+                        diagnostics.push(Diagnostic { severity: .Error, code: "K301", message: "inline set is missing required 'sources' array" })
+                        continue
+                    }
                 } else if tv.as_str_view() == .Some("modifier") {
                     let mn = match item.get_view("name") { .Some(nv) => nv.as_str() ?? "modifier", .None => "modifier" }
                     let ctx_opt: Option<str> = match ctx_overrides.get_view(mn) {
@@ -1426,29 +1529,9 @@ pub fn resolve_virtual_document(
                             let sref = sref_view.to_owned()
                             if sref.starts_with("#") {
                                 let seen_refs: Set<str> = Set.new()
-                                merged = apply_internal_source_ref(doc, sref, move merged, mut seen_refs, mut diagnostics)
+                                merged = apply_virtual_internal_source_ref(doc, sref, base_dir, files, move merged, mut loaded_files, mut seen_refs, mut diagnostics)
                             } else {
-                                let split = split_ref_fragment(sref)
-                                let full = join_vfs_path(base_dir, split.0)
-                                match lookup_vfs_text(files, full.clone()) {
-                                    .Some(raw) => {
-                                        let parsed_layer = try { std.json.Value.parse(raw)? } catch {
-                                            std.json.Bad { .. } => {
-                                                diagnostics.push(Diagnostic { severity: .Error, code: "K001", message: "invalid JSON in '$full'", source: .Some(full) })
-                                                continue
-                                            },
-                                        }
-                                        loaded_files += 1
-                                        match split.1 {
-                                            .Some(frag) => match resolve_json_pointer(parsed_layer, frag.clone()) {
-                                                .Some(sub) => merged = deep_merge_json(move merged, sub),
-                                                .None => diagnostics.push(Diagnostic { severity: .Error, code: "K302", message: "unresolved JSON fragment '$frag' in '$full'", source: .Some(full) }),
-                                            },
-                                            .None => merged = deep_merge_json(move merged, parsed_layer),
-                                        }
-                                    },
-                                    .None => diagnostics.push(Diagnostic { severity: .Error, code: "K001", message: "missing virtual file '$full'", source: .Some(full) }),
-                                }
+                                merged = apply_virtual_external_source_ref(sref, base_dir, files, move merged, mut loaded_files, mut diagnostics)
                             }
                         } else if src.is_object() {
                             merged = deep_merge_json(move merged, src)
@@ -1459,6 +1542,8 @@ pub fn resolve_virtual_document(
                 } else {
                     diagnostics.push(Diagnostic { severity: .Error, code: "K301", message: "resolver 'sources' must be a JSON array" })
                 }
+            } else {
+                diagnostics.push(Diagnostic { severity: .Error, code: "K301", message: "resolver set/context is missing 'sources'" })
             }
         }
     }
@@ -1601,12 +1686,13 @@ pub fn build_virtual_multi_axis_ir(
                 next_combos.push(c.clone())
                 for val in axis.values {
                     if val == base_val { continue }
-                    if next_combos.len() >= 64 { break }
+                    if next_combos.len() >= 512 {
+                        return .Err("context matrix exceeds maximum 512 combinations")
+                    }
                     let extended = c.clone()
                     extended.push((axis.name.clone(), val.clone()))
                     next_combos.push(extended)
                 }
-                if next_combos.len() >= 64 { break }
             }
             combos = next_combos
         }
@@ -1649,14 +1735,13 @@ pub fn build_virtual_multi_axis_ir(
                     diff_toks.insert(path.clone(), actual_tok.to_owned())
                 }
             }
-            if !diff_toks.is_empty() {
-                compounds.push(CompoundOverride {
-                    key: std.text.join(key_parts, ","),
-                    non_default: combo.clone(),
-                    graph: run.graph,
-                    tokens: diff_toks,
-                })
-            }
+            compounds.push(CompoundOverride {
+                key: std.text.join(key_parts, ","),
+                non_default: combo.clone(),
+                graph: run.graph,
+                tokens: diff_toks,
+                full_resolved: run.resolved,
+            })
         }
     }
 
