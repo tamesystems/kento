@@ -882,6 +882,47 @@ function srgbToOklabJs(r, g, b) {
   ];
 }
 
+function expandBracesJs(pattern) {
+  const open = pattern.indexOf("{");
+  if (open === -1) return [pattern];
+  const close = pattern.indexOf("}", open + 1);
+  if (close === -1) return [pattern];
+  const prefix = pattern.slice(0, open);
+  const suffix = pattern.slice(close + 1);
+  const out = [];
+  for (const part of pattern.slice(open + 1, close).split(",")) {
+    out.push(...expandBracesJs(prefix + part + suffix));
+  }
+  return out;
+}
+
+function globToRegExpJs(glob) {
+  const norm = String(glob).replace(/\\\\/g, "/").replace(/^\\.\\//, "");
+  let re = "^";
+  for (let i = 0; i < norm.length; i++) {
+    const ch = norm[i];
+    if (ch === "*" && norm[i + 1] === "*") {
+      if (norm[i + 2] === "/") {
+        re += "(?:.*/)?";
+        i += 2;
+      } else {
+        re += ".*";
+        i += 1;
+      }
+    } else if (ch === "*") {
+      re += "[^/]*";
+    } else if (ch === "?") {
+      re += "[^/]";
+    } else if ("\\\\^$.|+()[]{}".includes(ch)) {
+      re += "\\\\" + ch;
+    } else {
+      re += ch;
+    }
+  }
+  re += "$";
+  return new RegExp(re);
+}
+
 export function auditProject(manifest, tokenFiles, sourceFiles, optionsJson = "{}") {
   const opts = JSON.parse(optionsJson || "{}");
   const ctxStr = JSON.stringify(opts.contexts ?? {});
@@ -894,6 +935,7 @@ export function auditProject(manifest, tokenFiles, sourceFiles, optionsJson = "{
   const allowColors = new Set((m.config?.allow_colors ?? []).map((c) => String(c).trim().toLowerCase()));
   const allowFs = new Set((m.config?.allow_font_sizes ?? []).map((f) => String(f).trim().toLowerCase()));
   const generatedOuts = new Set((m.generated_outputs ?? []).map((p) => String(p).replace(/\\\\/g, "/").replace(/^\\.\\//, "")));
+  const excludeRegexes = (m.config?.exclude ?? []).flatMap(expandBracesJs).map(globToRegExpJs);
   const maxDist = m.max_color_distance ?? 0.08;
   const remBase = m.rem_base ?? 16;
   const prefixNorm = m.css_var_prefix ? "--" + m.css_var_prefix.replace(/^[.-]+|[.-]+$/g, "") + "-" : null;
@@ -960,6 +1002,7 @@ export function auditProject(manifest, tokenFiles, sourceFiles, optionsJson = "{
   for (const [file, content] of Object.entries(sources)) {
     const normFile = file.replace(/\\\\/g, "/").replace(/^\\.\\//, "");
     if (generatedOuts.has(normFile)) continue;
+    if (excludeRegexes.some((r) => r.test(normFile))) continue;
     filesScanned++;
     const lines = String(content).split("\\n");
     let ignoreNext = false;

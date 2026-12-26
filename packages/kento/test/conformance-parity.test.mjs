@@ -268,11 +268,16 @@ test("native CLI end-to-end parity: diff manifests, format --check, audit exit 1
   const tmp = mkdtempSync(join(tmpdir(), "kento-native-parity-"));
   try {
     mkdirSync(join(tmp, "proj/src"), { recursive: true });
-    writeFileSync(join(tmp, "proj/kento.toml"), '[project]\nname = "p"\nsources = ["t.json"]\n');
+    writeFileSync(
+      join(tmp, "proj/kento.toml"),
+      '[project]\nname = "p"\nsources = ["t.json"]\n\n[audit]\nexclude = ["**/*.test.ts", "**/testing.ts"]\n',
+    );
     writeFileSync(join(tmp, "proj/t.json"), JSON.stringify({
       color: { $type: "color", blue: { $value: { colorSpace: "srgb", components: [0, 0, 1], alpha: 1 } } },
     }));
     writeFileSync(join(tmp, "proj/src/app.css"), ".x { color: #0000fe; z-index: 99; }\n");
+    writeFileSync(join(tmp, "proj/src/app.test.ts"), 'const c = "#ff0000";\n');
+    writeFileSync(join(tmp, "proj/src/testing.ts"), 'const c = "#00ff00";\n');
 
     const fmtCheck = spawnSync(NATIVE_BIN, ["format", "--manifest", join(tmp, "proj/kento.toml"), "--check"]);
     assert.equal(fmtCheck.status, 1);
@@ -281,6 +286,8 @@ test("native CLI end-to-end parity: diff manifests, format --check, audit exit 1
     assert.equal(aud.status, 1);
     const audRep = JSON.parse(aud.stdout);
     assert.equal(audRep.findings.find((f) => f.rule === "raw-color")?.suggestion, "color.blue");
+    assert.equal(audRep.files_scanned, 1);
+    assert.ok(audRep.findings.every((f) => f.file === "src/app.css"));
 
     const badFlag = spawnSync(NATIVE_BIN, ["check", "--bogus-flag"]);
     assert.equal(badFlag.status, 2);

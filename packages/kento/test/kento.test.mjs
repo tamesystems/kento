@@ -1442,3 +1442,135 @@ test("import reads names as words only with roles, in the API and the CLI", () =
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("[audit].exclude excludes matching files in auditProject, auditDirectory, kento audit CLI, and lint plugin", () => {
+  const manifestToml = `[project]
+name = "exclude-test"
+spec = "2025.10"
+sources = ["tokens/base.tokens.json"]
+
+[targets.css]
+plugin = "css"
+output = "dist/css/tokens.css"
+
+[audit]
+include = ["**/*.{ts,tsx,css}"]
+exclude = ["**/*.test.ts", "**/*.test.tsx", "**/testing.ts", "**/testing.tsx"]
+`;
+
+  const tokenFiles = {
+    "tokens/base.tokens.json": JSON.stringify({
+      color: {
+        $type: "color",
+        brand: {
+          primary: {
+            $value: { colorSpace: "srgb", components: [0.145, 0.388, 0.922], hex: "#2563eb" },
+          },
+        },
+      },
+    }),
+  };
+
+  // 1. Virtual `auditProject` enforces `[audit].exclude` directly
+  const virtualSources = {
+    "src/App.tsx": 'export const color = "#2564ec";\n',
+    "src/my-testing.ts": 'export const color = "#2564ec";\n',
+    "src/App.test.ts": 'export const color = "#ff0000";\n',
+    "src/Button.test.tsx": 'export const color = "#00ff00";\n',
+    "testing.ts": 'export const color = "#123456";\n',
+    "src/helpers/testing.ts": 'export const color = "#654321";\n',
+    "src/helpers/testing.tsx": 'export const color = "#abcdef";\n',
+  };
+
+  const virtualRes = auditProject(manifestToml, tokenFiles, virtualSources);
+  assert.equal(virtualRes.ok, false);
+  assert.equal(virtualRes.report.files_scanned, 2);
+  assert.deepEqual(
+    virtualRes.report.findings.map((f) => f.file).sort(),
+    ["src/App.tsx", "src/my-testing.ts"],
+  );
+
+  // When only excluded files have violations, `auditProject` passes cleanly
+  const excludedOnlyRes = auditProject(manifestToml, tokenFiles, {
+    "src/App.test.ts": 'export const color = "#ff0000";\n',
+    "src/Button.test.tsx": 'export const color = "#00ff00";\n',
+    "src/helpers/testing.ts": 'export const color = "#654321";\n',
+    "testing.tsx": 'export const color = "#abcdef";\n',
+    "src/Clean.tsx": 'export const color = "var(--color-brand-primary)";\n',
+  });
+  assert.equal(excludedOnlyRes.ok, true);
+  assert.equal(excludedOnlyRes.report.files_scanned, 1);
+  assert.equal(excludedOnlyRes.report.findings.length, 0);
+
+  // 2. `@tamesystems/kento/lint` respects `manifest.config.exclude` (beyond hardcoded `.test.`)
+  const manifestRes = exportAuditManifest(manifestToml, tokenFiles);
+  assert.equal(manifestRes.ok, true);
+  const plugin = createKentoLintPlugin({ manifest: manifestRes.manifest });
+  const makeContext = (filename) => ({
+    filename,
+    cwd: process.cwd(),
+    options: [],
+    sourceCode: { text: 'export const c = "#2564ec";' },
+    report() {},
+  });
+  assert.deepEqual(plugin.rules["no-raw-color"].create(makeContext("src/helpers/testing.ts")), {});
+  assert.deepEqual(plugin.rules["no-raw-color"].create(makeContext("testing.tsx")), {});
+  assert.ok("Literal" in plugin.rules["no-raw-color"].create(makeContext("src/my-testing.ts")));
+
+  // 3. Disk `auditDirectory` and `kento audit` CLI enforce `[audit].exclude` and `--exclude`
+  const root = mkdtempSync(join(tmpdir(), "kento-audit-exclude-"));
+  try {
+    mkdirSync(join(root, "tokens"), { recursive: true });
+    mkdirSync(join(root, "src/helpers"), { recursive: true });
+    writeFileSync(join(root, "kento.toml"), manifestToml);
+    writeFileSync(join(root, "tokens/base.tokens.json"), tokenFiles["tokens/base.tokens.json"]);
+    for (const [rel, body] of Object.entries(virtualSources)) {
+      writeFileSync(join(root, rel), body);
+    }
+
+    const dirRes = auditDirectory({ cwd: root });
+    assert.equal(dirRes.ok, false);
+    assert.equal(dirRes.report.files_scanned, 2);
+    assert.deepEqual(
+      dirRes.report.findings.map((f) => f.file).sort(),
+      ["src/App.tsx", "src/my-testing.ts"],
+    );
+
+    // Extra `exclude` option combines with `kento.toml` `[audit].exclude`
+    const extraExcluded = auditDirectory({ cwd: root, exclude: ["src/my-testing.ts"] });
+    assert.equal(extraExcluded.ok, false);
+    assert.equal(extraExcluded.report.files_scanned, 1);
+    assert.deepEqual(
+      extraExcluded.report.findings.map((f) => f.file),
+      ["src/App.tsx"],
+    );
+
+    // CLI `kento audit --format json` reports only non-excluded files
+    const cliFail = spawnSync(
+      process.execPath,
+      [cliBin, "audit", "--format", "json"],
+      { cwd: root, encoding: "utf8" },
+    );
+    assert.equal(cliFail.status, 1, cliFail.stderr);
+    const cliReport = JSON.parse(cliFail.stdout);
+    assert.equal(cliReport.files_scanned, 2);
+    assert.deepEqual(
+      cliReport.findings.map((f) => f.file).sort(),
+      ["src/App.tsx", "src/my-testing.ts"],
+    );
+
+    // CLI `--exclude` suppresses remaining violations and exits 0
+    const cliPass = spawnSync(
+      process.execPath,
+      [cliBin, "audit", "--exclude", "src/App.tsx", "--exclude", "src/my-testing.ts", "--format", "json"],
+      { cwd: root, encoding: "utf8" },
+    );
+    assert.equal(cliPass.status, 0, cliPass.stderr);
+    const cliPassReport = JSON.parse(cliPass.stdout);
+    assert.equal(cliPassReport.ok, true);
+    assert.equal(cliPassReport.files_scanned, 0);
+    assert.equal(cliPassReport.findings.length, 0);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

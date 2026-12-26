@@ -618,6 +618,7 @@ export function auditDirectory(options?: {
   cwd?: string;
   contexts?: Record<string, string>;
   include?: string[];
+  exclude?: string[];
   reportUnused?: boolean;
   baseline?: string | AuditBaseline;
   writeBaseline?: string;

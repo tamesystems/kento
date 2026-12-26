@@ -17,6 +17,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { basename, dirname, posix, relative, resolve, sep } from "node:path";
+import { compileGlobs } from "./glob.mjs";
 import {
   auditProject,
   buildProject,
@@ -659,49 +660,9 @@ export function loadAuditManifest(manifestPath, contexts = {}) {
   return { manifest: res.manifest, baseDir, manifestToml, files };
 }
 
-function expandBraces(pattern) {
-  const open = pattern.indexOf("{");
-  if (open === -1) return [pattern];
-  const close = pattern.indexOf("}", open + 1);
-  if (close === -1) return [pattern];
-  const prefix = pattern.slice(0, open);
-  const suffix = pattern.slice(close + 1);
-  const out = [];
-  for (const part of pattern.slice(open + 1, close).split(",")) {
-    out.push(...expandBraces(`${prefix}${part}${suffix}`));
-  }
-  return out;
-}
-
-function globToRegExp(glob) {
-  const norm = glob.replace(/^\.\//, "").replace(/\\/g, "/");
-  let re = "^";
-  for (let i = 0; i < norm.length; i++) {
-    const ch = norm[i];
-    if (ch === "*" && norm[i + 1] === "*") {
-      if (norm[i + 2] === "/") {
-        re += "(?:.*/)?";
-        i += 2;
-      } else {
-        re += ".*";
-        i += 1;
-      }
-    } else if (ch === "*") {
-      re += "[^/]*";
-    } else if (ch === "?") {
-      re += "[^/]";
-    } else if ("\\^$.|+()[]{}".includes(ch)) {
-      re += `\\${ch}`;
-    } else {
-      re += ch;
-    }
-  }
-  re += "$";
-  return new RegExp(re);
-}
-
-function collectSourceFiles(baseDir, includeGlobs) {
-  const regexes = includeGlobs.flatMap(expandBraces).map(globToRegExp);
+function collectSourceFiles(baseDir, includeGlobs, excludeGlobs = []) {
+  const includeRegexes = compileGlobs(includeGlobs);
+  const excludeRegexes = compileGlobs(excludeGlobs);
   const sources = {};
 
   function walk(dir) {
@@ -716,9 +677,10 @@ function collectSourceFiles(baseDir, includeGlobs) {
       }
       if (st.isDirectory()) {
         walk(full);
-      } else {
+      } else if (st.isFile()) {
         const rel = normalizeRel(baseDir, full);
-        if (regexes.length === 0 || regexes.some((r) => r.test(rel))) {
+        if (excludeRegexes.some((r) => r.test(rel))) continue;
+        if (includeRegexes.length === 0 || includeRegexes.some((r) => r.test(rel))) {
           sources[rel] = readFileSync(full, "utf8");
         }
       }
@@ -732,7 +694,7 @@ function collectSourceFiles(baseDir, includeGlobs) {
 /**
  * Audits application source files on disk against a Kento project's resolved token graph.
  *
- * @param {{ manifest?: string, cwd?: string, contexts?: Record<string, string>, include?: string[], reportUnused?: boolean, baseline?: string | { version: number, entries: string[] }, writeBaseline?: string }} [options]
+ * @param {{ manifest?: string, cwd?: string, contexts?: Record<string, string>, include?: string[], exclude?: string[], reportUnused?: boolean, baseline?: string | { version: number, entries: string[] }, writeBaseline?: string }} [options]
  */
 export function auditDirectory(options = {}) {
   const manifestPath = options.manifest ?? options.cwd ?? null;
@@ -746,7 +708,11 @@ export function auditDirectory(options = {}) {
     options.include && options.include.length > 0
       ? options.include
       : manifest.config.include;
-  const sourceFiles = collectSourceFiles(baseDir, includeGlobs);
+  const excludeGlobs = [
+    ...(manifest.config.exclude ?? []),
+    ...(options.exclude ?? []),
+  ];
+  const sourceFiles = collectSourceFiles(baseDir, includeGlobs, excludeGlobs);
 
   let baselineObj = null;
   if (!options.writeBaseline) {

@@ -11,6 +11,7 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, posix, relative, resolve, sep } from "node:path";
+import { matchesAnyGlob } from "./glob.mjs";
 import { loadAuditManifest } from "./node.mjs";
 
 const manifestCache = new Map();
@@ -91,6 +92,9 @@ function shouldSkipFile(context, manifest) {
         (g) => g === norm || norm.endsWith(`/${g}`),
       )
     ) {
+      return true;
+    }
+    if (matchesAnyGlob(manifest?.config?.exclude, norm)) {
       return true;
     }
   }

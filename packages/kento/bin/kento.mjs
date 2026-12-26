@@ -41,7 +41,7 @@ Usage:
   kento check [--manifest <kento.toml>] [-c key=value ...] [--format text|json]
   kento resolve [--manifest <kento.toml>] [-c key=value ...] [-o <file>]
   kento build [--manifest <kento.toml>] [-c key=value ...] [--check] [--format text|json]
-  kento audit [--manifest <kento.toml>] [-c key=value ...] [--include <glob> ...] [--unused] [--baseline <file>] [--write-baseline <file>] [--format text|json|sarif|markdown]
+  kento audit [--manifest <kento.toml>] [-c key=value ...] [--include <glob> ...] [--exclude <glob> ...] [--unused] [--baseline <file>] [--write-baseline <file>] [--format text|json|sarif|markdown]
   kento inspect <token> [--manifest <kento.toml>] [-c key=value ...] [--format text|json]
   kento diff <base> <head> [-c key=value ...] [--base-context k=v] [--head-context k=v] [--fail-on-breaking] [--format text|json|markdown]
   kento lint [--manifest <kento.toml>] [-c key=value ...] [--deny-warnings] [--format text|json|markdown]
@@ -68,6 +68,7 @@ function parseArgs(argv) {
     roles: false,
     rootKey: null,
     include: [],
+    exclude: [],
     baseline: null,
     writeBaseline: null,
     contexts: [],
@@ -119,6 +120,8 @@ function parseArgs(argv) {
       flags.rootKey = name;
     } else if (arg === "--include") {
       flags.include.push(argv[++i]);
+    } else if (arg === "--exclude") {
+      flags.exclude.push(argv[++i]);
     } else if (arg === "--baseline") {
       flags.baseline = argv[++i];
     } else if (arg === "--write-baseline") {
@@ -371,6 +374,7 @@ function main() {
       manifest: flags.manifest ?? undefined,
       contexts,
       include: flags.include,
+      exclude: flags.exclude,
       reportUnused: flags.unused,
       baseline: flags.baseline ?? undefined,
       writeBaseline: flags.writeBaseline ?? undefined,

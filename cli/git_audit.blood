@@ -56,6 +56,117 @@ fn is_auditable_ext(path: str) -> bool {
         || path.ends_with(".swift") || path.ends_with(".kt") || path.ends_with(".dart")
 }
 
+fn normalize_glob_path(p: str) -> str {
+    let s = p.replace("\\", "/")
+    if s.starts_with("./") {
+        let rest: view str = s[2..s.len()]
+        return rest.to_owned()
+    }
+    s
+}
+
+fn expand_glob_braces(pattern: str, depth: u64) -> Vec<str> {
+    if depth >= 8 { return [pattern.clone()] }
+    let open = try { pattern.find("{")? } catch { NotFound => pattern.len() }
+    if open >= pattern.len() { return [pattern.clone()] }
+    let after_open: view str = pattern[open + 1..pattern.len()]
+    let rel_close = try { after_open.find("}")? } catch { NotFound => after_open.len() }
+    if rel_close >= after_open.len() { return [pattern.clone()] }
+    let close = open + 1 + rel_close
+    let prefix: view str = pattern[0..open]
+    let inside: view str = pattern[open + 1..close]
+    let suffix: view str = pattern[close + 1..pattern.len()]
+    let out: Vec<str> = []
+    for part in inside.to_owned().split(",") {
+        let combined = "${prefix.to_owned()}$part${suffix.to_owned()}"
+        for expanded in expand_glob_braces(combined, depth + 1) {
+            out.push(expanded.clone())
+            if out.len() >= 256 { return out }
+        }
+    }
+    out
+}
+
+fn path_glob_match_single(pat: str, text: str) -> bool {
+    let pn = pat.len()
+    let tn = text.len()
+    let dp: Vec<bool> = []
+    for _ in 0..(tn + 1) { dp.push(false) }
+    dp[0] = true
+    let pi: u64 = 0
+    while pi < pn {
+        let next_dp: Vec<bool> = []
+        for _ in 0..(tn + 1) { next_dp.push(false) }
+        if pi + 1 < pn && pat.byte(pi) == '*' && pat.byte(pi + 1) == '*' {
+            if pi + 2 < pn && pat.byte(pi + 2) == '/' {
+                let any_prev = false
+                for ti in 0..(tn + 1) {
+                    if dp[ti] {
+                        next_dp[ti] = true
+                        any_prev = true
+                    }
+                    if any_prev && ti > 0 && text.byte(ti - 1) == '/' {
+                        next_dp[ti] = true
+                    }
+                }
+                pi += 3
+            } else {
+                let seen = false
+                for ti in 0..(tn + 1) {
+                    if dp[ti] { seen = true }
+                    if seen { next_dp[ti] = true }
+                }
+                pi += 2
+            }
+        } else if pat.byte(pi) == '*' {
+            let active = false
+            for ti in 0..(tn + 1) {
+                if ti > 0 && text.byte(ti - 1) == '/' { active = false }
+                if dp[ti] { active = true }
+                if active { next_dp[ti] = true }
+            }
+            pi += 1
+        } else if pat.byte(pi) == '?' {
+            for ti in 0..tn {
+                if dp[ti] && text.byte(ti) != '/' {
+                    next_dp[ti + 1] = true
+                }
+            }
+            pi += 1
+        } else {
+            let b = pat.byte(pi)
+            for ti in 0..tn {
+                if dp[ti] && text.byte(ti) == b {
+                    next_dp[ti + 1] = true
+                }
+            }
+            pi += 1
+        }
+        dp = next_dp
+    }
+    dp[tn]
+}
+
+pub fn path_glob_match(pattern: str, rel_path: str) -> bool {
+    let norm_path = normalize_glob_path(rel_path)
+    let norm_pat = normalize_glob_path(pattern)
+    for exp in expand_glob_braces(norm_pat, 0) {
+        if path_glob_match_single(exp, norm_path) {
+            return true
+        }
+    }
+    false
+}
+
+fn matches_any_path_glob(globs: [str], rel_path: str) -> bool {
+    for g in globs {
+        if path_glob_match(g, rel_path) {
+            return true
+        }
+    }
+    false
+}
+
 fn lower_ascii(s: str) -> str {
     let out = std.bytes.Bytes.with_capacity(s.len())
     for i in 0..s.len() {
@@ -263,10 +374,15 @@ pub fn audit_project_dir(
     loop {
         let .Some(entry) = w.next() else { break }
         if entry.kind != .File { continue }
-        if !is_auditable_ext(entry.path) { continue }
-        let rel_norm = entry.rel.replace("\\", "/")
+        let rel_norm = normalize_glob_path(entry.rel)
         if rel_norm.contains("node_modules/") || rel_norm.starts_with("dist/") || rel_norm.contains("/dist/") || rel_norm.starts_with("target/") || rel_norm.contains("/target/") { continue }
         if generated_outs.contains(rel_norm) { continue }
+        if !cfg.audit.exclude.is_empty() && matches_any_path_glob(cfg.audit.exclude.view_of(), rel_norm) { continue }
+        if !cfg.audit.include.is_empty() {
+            if !matches_any_path_glob(cfg.audit.include.view_of(), rel_norm) { continue }
+        } else {
+            if !is_auditable_ext(entry.path) { continue }
+        }
         let text = try { std.sys.Fs.read_text(entry.path)? } catch {
             std.sys.IoError { .. } => continue,
             std.Malformed { .. } => continue,
@@ -561,4 +677,21 @@ pub fn render_audit_sarif(findings: [AuditFinding]) -> str {
     }
     out.push_str("]}]}\n")
     out.to_str() ?? "{}\n"
+}
+
+test "path_glob_match supports **, *, ?, braces, and [audit].exclude patterns" {
+    assert path_glob_match("**/*.test.ts", "foo.test.ts")
+    assert path_glob_match("**/*.test.ts", "src/foo.test.ts")
+    assert path_glob_match("**/*.test.ts", "packages/ui/src/foo.test.ts")
+    assert !path_glob_match("**/*.test.ts", "src/foo.ts")
+    assert !path_glob_match("**/*.test.ts", "src/foo.test.tsx")
+    assert path_glob_match("**/*.test.tsx", "src/Button.test.tsx")
+    assert path_glob_match("**/testing.ts", "testing.ts")
+    assert path_glob_match("**/testing.ts", "src/helpers/testing.ts")
+    assert !path_glob_match("**/testing.ts", "src/my-testing.ts")
+    assert path_glob_match("**/*.{test,spec}.{ts,tsx}", "src/a.spec.tsx")
+    assert !path_glob_match("**/*.{test,spec}.{ts,tsx}", "src/a.tsx")
+    assert path_glob_match("src/__tests__/**", "src/__tests__/a/b.ts")
+    assert !path_glob_match("*.ts", "src/a.ts")
+    assert path_glob_match("*.ts", "a.ts")
 }
