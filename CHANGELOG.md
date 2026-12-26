@@ -4,6 +4,12 @@ All notable changes to Kento are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.1] - 2026-12-26
+
+### Fixed
+
+- **Enforce `[audit].exclude` across every audit entrypoint:** `auditDirectory` / `collectSourceFiles` (`packages/kento/src/node.mjs`), WASM `auditProject` (`packages/kento/scripts/build-wasm.mjs`), the Oxlint/ESLint plugin (`packages/kento/src/lint.mjs`), and the native Blood CLI `audit_project_dir` (`cli/git_audit.blood`) now all respect `[audit].exclude` globs from `kento.toml` (plus CLI `--exclude <glob>` and `auditDirectory({ exclude })`), preventing test and fixture files from being flagged during audits.
+
 ## [0.7.0] - 2026-12-23
 
 ### Added & Hardened — Full Pre-Rewrite Parity (13/13 Audited Areas)
