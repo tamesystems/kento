@@ -622,7 +622,7 @@ pub fn render_multi_context_ts(ir: MultiAxisIR, target: TargetConfig, is_rn: boo
         out.push_str("  },\n")
     }
     out.push_str("};\n\nexport type ThemeName = keyof typeof themes;\nexport function getTheme(name: ThemeName) { return themes[name]; }\n")
-    out.push_str("export function resolveTokens(ctx: Record<string, string> = {}) {\n  const out: Record<string, unknown> = { ...tokens };\n  const tmap = themes as Record<string, Record<string, unknown>>;\n  for (const [axis, val] of Object.entries(ctx)) {\n    const slice = tmap[axis + \"=\" + val];\n    if (slice) Object.assign(out, slice);\n  }\n  for (const [ckey, overrides] of Object.entries(compoundOverrides)) {\n    const ok = ckey.split(\",\").every((p) => { const [a, v] = p.split(\"=\"); return ctx[a] === v; });\n    if (ok) Object.assign(out, overrides);\n  }\n  return out as typeof tokens;\n}\n")
+    out.push_str("export function resolveTokens(ctx: Record<string, string> = {}) {\n  const out: Record<string, unknown> = { ...tokens };\n  const tmap = themes as Record<string, Record<string, unknown>>;\n  for (const [axis, val] of Object.entries(ctx)) {\n    const slice = tmap[axis + \"=\" + val];\n    if (slice) Object.assign(out, slice);\n  }\n  for (const [ckey, overrides] of Object.entries(compoundOverrides)) {\n    const ok = ckey.split(\",\").every((p) => { const [a, v] = p.split(\"=\"); return a !== undefined && ctx[a] === v; });\n    if (ok) Object.assign(out, overrides);\n  }\n  return out as typeof tokens;\n}\n")
     if !is_rn {
         if target.css_vars {
             out.push_str("export function cssVar(name: TokenName): string { return cssVars[name]; }\n")

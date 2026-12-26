@@ -733,11 +733,13 @@ allow_z_index = [-1, 0, 1]
   assert.match(ts, /export const axes = \{/);
   assert.match(ts, /"color\.brand\.primary": "var\(--rw-color-brand-primary\)"/);
   assert.match(ts, /export function resolveTokens\(/);
+  assert.match(ts, /return a !== undefined && ctx\[a\] === v;/);
   assert.match(ts, /export function contextAttributes\(/);
   assert.match(rn, /"font\.size\.sm": 14,/);
   assert.match(rn, /"zIndex\.modal": 500,/);
-  assert.match(rn, /elevation: 5/);
+  assert.match(rn, /shadowColor: "#000000",.*shadowOpacity: 0\.2, elevation: 5/);
   assert.match(rn, /export function resolveTokens\(/);
+  assert.match(rn, /return a !== undefined && ctx\[a\] === v;/);
 
   // 2. Multi-axis WASM testProject (3 themes × 2 densities = 6 contexts + AAA high-contrast)
   const testRes = testProject(manifestToml, files);

@@ -62,6 +62,11 @@ fn xml_escape(s: str) -> str {
 // 12. React Native (`plugin = "react-native"` / `"rn"`)
 // ---------------------------------------------------------------------------
 
+fn format_rn_opaque_color(c: ColorValue) -> str {
+    let hex = try { c.to_hex()? } catch { ColorError { .. } => "#000000" }
+    json_quote(hex)
+}
+
 fn format_rn_color(c: ColorValue) -> str {
     if c.is_opaque() {
         let hex = try { c.to_hex()? } catch { ColorError { .. } => "#000000" }
@@ -95,7 +100,7 @@ pub fn format_rn_value(tok: ResolvedToken, rem_base: f64) -> str {
                 let l = layers[0]
                 let blur_dp = dimension_to_dp(l.blur, rem_base)
                 let elev = (blur_dp / 2.0).round().to_i64()
-                "{ shadowColor: ${format_rn_color(l.color)}, shadowOffset: { width: ${fmt_f64(dimension_to_dp(l.offset_x, rem_base))}, height: ${fmt_f64(dimension_to_dp(l.offset_y, rem_base))} }, shadowRadius: ${fmt_f64(blur_dp)}, shadowOpacity: ${fmt_f64(l.color.alpha)}, elevation: ${std.text.show(elev)} }"
+                "{ shadowColor: ${format_rn_opaque_color(l.color)}, shadowOffset: { width: ${fmt_f64(dimension_to_dp(l.offset_x, rem_base))}, height: ${fmt_f64(dimension_to_dp(l.offset_y, rem_base))} }, shadowRadius: ${fmt_f64(blur_dp)}, shadowOpacity: ${fmt_f64(l.color.alpha)}, elevation: ${std.text.show(elev)} }"
             }
         },
         .Gradient { stops } => {
