@@ -1,6 +1,6 @@
 Package {
     name: "kento_wasm"
-    version: "0.7.1"
+    version: "0.7.2"
     ffi: Ffi {
         symbols: ["kento_call"]
     }

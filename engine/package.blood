@@ -1,6 +1,6 @@
 Package {
     name: "kento"
-    version: "0.7.1"
+    version: "0.7.2"
     deps: [
         Dep { name: "toml", source: .Blood }
         Dep { name: "regex", source: .Blood }

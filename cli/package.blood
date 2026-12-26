@@ -1,6 +1,6 @@
 Package {
     name: "kento_cli"
-    version: "0.7.1"
+    version: "0.7.2"
     entry: "kento_cli.main"
     ffi: Ffi {}
     deps: [

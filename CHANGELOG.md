@@ -4,6 +4,13 @@ All notable changes to Kento are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.2] - 2026-12-26
+
+### Fixed
+
+- **Strict TypeScript `noUncheckedIndexedAccess` in generated `resolveTokens`:** `render_multi_context_ts` (`engine/contexts.blood`) now guards `a !== undefined` before indexing `ctx[a]`, preventing `TS2538: Type 'undefined' cannot be used as an index type` in projects compiled with `noUncheckedIndexedAccess: true`.
+- **Avoid double-applying opacity in React Native shadow tokens:** `format_rn_value` (`engine/emit_native.blood`) now emits an opaque 6-digit hex `shadowColor` alongside `shadowOpacity: <alpha>` instead of an `rgba(...)` string with alpha already baked in.
+
 ## [0.7.1] - 2026-12-26
 
 ### Fixed
